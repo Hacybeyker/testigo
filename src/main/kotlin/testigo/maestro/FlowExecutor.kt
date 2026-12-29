@@ -288,7 +288,7 @@ class FlowExecutor(
                     reinstallDriver = reinstallDriver,
                     timeout = timeout,
                 ),
-                onStart = { stale?.record(it, work) },
+                onStart = { stale?.record(it, work, video?.remote) },
             )
         } catch (e: Exception) {
             // La corrida se corta aquí y no llega a finish(): sin esto logcat seguiría corriendo y los buffers del dispositivo
@@ -296,9 +296,9 @@ class FlowExecutor(
             val _ = runCatching { logCollector?.abort() }
             deleteTree(work)
             Cleanup.unregister(work)
+            stale?.clear()
             throw e
         } finally {
-            stale?.clear()
             video?.close()
         }
         Cleanup.stopIfClosing()
@@ -308,6 +308,8 @@ class FlowExecutor(
         // El flow ya corrió: si adb deja de contestar al guardar su evidencia, falta esa parte y se anota, pero el resultado de
         // este flow y los de los anteriores no se pierden.
         val videoOutcome = video?.let { orNote({ note -> VideoOutcome(emptyList(), "no se pudo guardar el video: $note") }) { it.finish(dir) } }
+        // Recién aquí: hasta traerlo, el video sigue en el dispositivo.
+        stale?.clear()
         val logOutcome = logCollector?.let { collector ->
             orNote({ note ->
                 collector.abort()

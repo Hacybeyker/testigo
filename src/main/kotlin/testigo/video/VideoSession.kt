@@ -32,6 +32,8 @@ class VideoSession(private val recorder: Recorder, flow: FlowFile, appId: String
     @Volatile
     private var stopper: Thread? = null
 
+    val remote: String? get() = recorder.remote
+
     /** El archivo que se le pasa a `maestro test` en lugar del flow. */
     val wrapper: Path
 

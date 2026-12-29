@@ -23,7 +23,8 @@ class StaleMaestroTest {
     lateinit var tmp: Path
 
     private val orphan = ProcessBuilder("sleep", "60").start()
-    private val state get() = StaleMaestro.of(tmp, "emulator-5554")
+    private val deleted = mutableListOf<String>()
+    private val state get() = StaleMaestro.of(tmp, "emulator-5554") { deleted.add(it) }
     private val folder get() = tmp.resolve("maestro-emulator-5554")
 
     @AfterEach
@@ -35,7 +36,7 @@ class StaleMaestroTest {
     private fun leftBehind(edit: (String) -> String = { it }): Path {
         val work = tmp.resolve("testigo-maestro-123").createDirectories()
         work.resolve("console.txt").writeText("PASSWORD sin sanitizar")
-        state.record(orphan.toHandle(), work)
+        state.record(orphan.toHandle(), work, "/sdcard/testigo-video-1a2b3c4d")
         val dead = ProcessBuilder("true").start().also { it.waitFor() }.pid()
         val file = folder.listDirectoryEntries().single()
         file.writeText(edit(file.readText().replace(Regex("owner=\\d+"), "owner=$dead")))
@@ -50,7 +51,9 @@ class StaleMaestroTest {
 
         assertFalse(orphan.isAlive)
         assertFalse(closed.forced)
-        assertTrue(closed.notes.single().contains("pid ${orphan.pid()}"), closed.notes.toString())
+        assertTrue(closed.notes.first().contains("pid ${orphan.pid()}"), closed.notes.toString())
+        assertEquals("borré del dispositivo el video que dejó una corrida anterior", closed.notes.last())
+        assertEquals(listOf("/sdcard/testigo-video-1a2b3c4d"), deleted)
         assertFalse(work.exists())
         assertEquals(emptyList<Path>(), folder.listDirectoryEntries())
         assertEquals(emptyList<String>(), state.close().notes, "la segunda vez no hay nada")
@@ -62,6 +65,7 @@ class StaleMaestroTest {
 
         assertEquals(emptyList<String>(), state.close().notes)
         assertTrue(orphan.isAlive)
+        assertEquals(emptyList<String>(), deleted)
         state.clear()
         assertEquals(emptyList<Path>(), folder.listDirectoryEntries())
     }
@@ -71,7 +75,9 @@ class StaleMaestroTest {
         val other = tmp.resolve("documentos").createDirectories()
         leftBehind { text -> text.replace(Regex("maestroStart=\\d+"), "maestroStart=1000").replace(Regex("work=.*"), "work=$other") }
 
-        assertEquals(emptyList<String>(), state.close().notes)
+        val closed = state.close()
+
+        assertTrue(closed.notes.none { "pid" in it }, closed.notes.toString())
         assertTrue(orphan.isAlive)
         assertTrue(other.exists())
     }

@@ -80,6 +80,19 @@ class VideoTest {
     }
 
     @Test
+    fun `borra la grabacion que dejo otra corrida, y solo si el nombre es de testigo`() {
+        val adb = FakeAdb()
+        fun delete(remote: String) = ScreenRecorder.deleteLeftover(Path.of("adb"), "emulator-5554", adb, remote)
+
+        assertTrue(delete("/sdcard/testigo-video-1a2b3c4d"))
+        val (kill, remove) = adb.commands.map { it.last() }
+        assertTrue(kill.startsWith("pkill -INT -f") && "testigo-video-1a2b3c4d" !in kill, "si no, pkill -f cierra también su propio shell: $kill")
+        assertTrue(remove.endsWith("rm -f /sdcard/testigo-video-1a2b3c4d-*.mp4"), remove)
+        assertEquals(listOf(false, false), listOf(delete("/sdcard/DCIM/fiesta"), delete("/sdcard/testigo-video-; rm -rf /sdcard")))
+        assertEquals(2, adb.commands.size)
+    }
+
+    @Test
     fun `una grabacion corta es un solo video mp4 y se detiene con SIGINT`() {
         var process: Process? = null
         val adb = FakeAdb(onPkill = { process?.destroy() })

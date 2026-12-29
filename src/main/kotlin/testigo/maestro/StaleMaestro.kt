@@ -11,27 +11,28 @@ import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
-/** Lo que cerró [StaleMaestro.close]: una nota por cada Maestro, y si a alguno hubo que matarlo. */
+/** Lo que limpió [StaleMaestro.close]: una nota por cada cosa, y si a algún Maestro hubo que matarlo. */
 internal data class ClosedMaestro(val notes: List<String>, val forced: Boolean)
 
 /**
  * El Maestro de una corrida que murió sin poder limpiar (`kill -9`) sigue tocando el dispositivo, y sus flows se mezclarían
- * con los de la siguiente. Cada corrida anota el suyo en [dir] mientras corre; la siguiente cierra los que quedaron sin dueño y
- * borra su carpeta temporal, que tiene lo de Maestro sin sanitizar. Con el dueño vivo es otra corrida en marcha: no se toca.
+ * con los de la siguiente. Cada corrida anota el suyo en [dir] mientras corre; la siguiente cierra los que quedaron sin dueño,
+ * borra su carpeta temporal, que tiene lo de Maestro sin sanitizar, y su video del dispositivo ([deleteVideo]). Con el dueño vivo
+ * es otra corrida en marcha: no se toca.
  *
  * Un pid solo no identifica un proceso, porque el sistema lo reusa: se compara también cuándo arrancó. Ver [Identity].
  */
-class StaleMaestro(private val dir: Path) {
+class StaleMaestro(private val dir: Path, private val deleteVideo: (String) -> Boolean = { false }) {
     private val self = ProcessHandle.current()
     private val file = dir.resolve("${self.pid()}.maestro")
 
-    internal fun record(process: ProcessHandle, work: Path) {
+    internal fun record(process: ProcessHandle, work: Path, video: String? = null) {
         // Sin la anotación solo se pierde esta red de seguridad: no es motivo para no correr el flow.
         val _ = runCatching {
             Files.createDirectories(dir)
             val values = listOf(
                 OWNER to self.pid(), OWNER_START to Identity.startOf(self),
-                PID to process.pid(), START to Identity.startOf(process), WORK to work,
+                PID to process.pid(), START to Identity.startOf(process), WORK to work, VIDEO to video,
             )
             file.writeText(values.filter { it.second != null }.joinToString("\n") { (key, value) -> "$key=$value" })
         }
@@ -55,6 +56,7 @@ class StaleMaestro(private val dir: Path) {
                 notes += "cerré el Maestro de una corrida anterior que seguía usando el dispositivo (pid ${handle.pid()})"
             }
             deleteWork(values[WORK])
+            if (values[VIDEO]?.let(deleteVideo) == true) notes += "borré del dispositivo el video que dejó una corrida anterior"
             val _ = runCatching { entry.deleteIfExists() }
         }
         return ClosedMaestro(notes, forced)
@@ -84,8 +86,10 @@ class StaleMaestro(private val dir: Path) {
         private const val PID = "maestro"
         private const val START = "maestroStart"
         private const val WORK = "work"
+        private const val VIDEO = "video"
 
         /** El de [serial] dentro de [stateDir] (`~/.testigo/run`). */
-        fun of(stateDir: Path, serial: String) = StaleMaestro(stateDir.resolve("maestro-" + serial.replace(Regex("[^A-Za-z0-9._-]"), "_")))
+        fun of(stateDir: Path, serial: String, deleteVideo: (String) -> Boolean = { false }) =
+            StaleMaestro(stateDir.resolve("maestro-" + serial.replace(Regex("[^A-Za-z0-9._-]"), "_")), deleteVideo)
     }
 }

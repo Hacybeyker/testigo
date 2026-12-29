@@ -58,6 +58,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Un bloqueo de deslizar lento ya no se reporta como un PIN ni corta la corrida.
 - Se entiende el serial de la depuración inalámbrica con espacios, y con un teléfono sin permisos en Linux el mensaje dice cómo arreglarlo.
 - `testigo doctor` avisa de un AAB cuyas libs nativas quedarían sin alinear a 16 KB en los APKs que saca `bundletool`.
+- Tras un `kill -9`, la corrida siguiente borra también el video que quedó en el dispositivo, y Ctrl+C durante la instalación ya no deja archivos temporales.
 
 ## 0.4.0 - 2026-11-09
 

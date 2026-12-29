@@ -24,6 +24,9 @@ interface Recorder {
     /** Trae los videos a [dir] y borra del dispositivo los que trajo. */
     fun pull(dir: Path): List<Path>
 
+    /** Cómo empiezan en el dispositivo los archivos de esta grabación. null si no deja ninguno. */
+    val remote: String? get() = null
+
     /** Qué le falta al video: dejó de grabar antes que el flow, o una parte no se pudo traer. null si está completo. */
     val problem: String? get() = null
 }
@@ -55,7 +58,7 @@ class ScreenRecorder(
         ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
     },
 ) : Recorder {
-    private val remoteBase = "/sdcard/testigo-video-${UUID.randomUUID().toString().take(8)}"
+    private val remoteBase = "$REMOTE_PREFIX${UUID.randomUUID().toString().take(8)}"
     private val lock = Any()
     private val segments = mutableListOf<String>()
     private var current: Process? = null
@@ -65,6 +68,7 @@ class ScreenRecorder(
     private val pointerKey = Any()
     private val problems = mutableListOf<String>()
 
+    override val remote: String get() = remoteBase
     override val problem: String? get() = synchronized(lock) { problems.joinToString("; ") }.ifEmpty { null }
 
     override fun start() {
@@ -199,7 +203,20 @@ class ScreenRecorder(
         /** Menos que los 180 s que permite screenrecord en Android 13. */
         const val SEGMENT_SECONDS = 170
 
+        private const val REMOTE_PREFIX = "/sdcard/testigo-video-"
         private const val POINTER_LOCATION = "pointer_location"
+
+        /**
+         * Termina y borra la grabación [remote] de una corrida que murió sin hacerlo. false si no quedaba nada, si no es un nombre de testigo o si adb no
+         * contestó. `pkill -f` mira también el comando del shell que lo ejecuta: por eso el corchete, y el borrado va en otro.
+         */
+        fun deleteLeftover(adb: Path, serial: String, runner: CommandRunner, remote: String): Boolean {
+            val id = remote.removePrefix(REMOTE_PREFIX)
+            if (id == remote || !Regex("[0-9a-f]{8}").matches(id)) return false
+            fun shell(command: String) = runCatching { runner.run(listOf(adb.toString(), "-s", serial, "shell", command), 30.seconds).ok }.getOrDefault(false)
+            shell("pkill -INT -f '[t]estigo-video-$id' && sleep 1")
+            return shell("ls $remote-*.mp4 > /dev/null 2>&1 && rm -f $remote-*.mp4")
+        }
 
         /** Cada ciclo son 2 cambios de pantalla; los encoders de hardware retienen unos pocos cuadros. */
         private const val FLUSH_CYCLES = 3
