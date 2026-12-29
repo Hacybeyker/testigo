@@ -157,6 +157,11 @@ class RunCommandTest {
         val several = cli().test("run --save --config $config --flows $two --flows ${tmp.resolve("flows")}")
         assertTrue(several.stderr.contains("--save no guardó --flows: testigo.yaml guarda una sola ruta"), several.output)
 
+        val byHand = cli().test("run --save --config $config --network none --flow-timeout 77 --keep-raw")
+        listOf("--network: escríbelo en network.capture", "--flow-timeout: escríbelo en defaults.flow_timeout_s", "--keep-raw: escríbelo en evidence.keep_raw").forEach {
+            assertTrue(byHand.stderr.contains("--save no guardó $it"), byHand.output)
+        }
+
         val nothing = cli().test("run --save --config $config --record")
         assertTrue(nothing.stderr.contains("--save: no hay nada que guardar"), nothing.output)
 

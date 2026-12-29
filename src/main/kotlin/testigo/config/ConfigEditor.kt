@@ -60,18 +60,19 @@ object ConfigEditor {
         edits.firstOrNull { !it.applied(config) }?.let {
             throw TestigoException("No pude dejar ${it.key} en ${file.name}; no lo cambié. Edítalo a mano: ${it.key}: ${it.value}")
         }
-        // El archivo real, si testigo.yaml es un enlace; con sus permisos: el temporal nace solo para su dueño.
-        val target = file.toRealPath()
-        val temp = Files.createTempFile(target.parent, ".${target.name}.", ".tmp")
+        var temp: Path? = null
         try {
+            // El archivo real, si testigo.yaml es un enlace; con sus permisos: el temporal nace solo para su dueño.
+            val target = file.toRealPath()
+            temp = Files.createTempFile(target.parent, ".${target.name}.", ".tmp")
             temp.writeText(updated)
             runCatching { Files.setPosixFilePermissions(temp, Files.getPosixFilePermissions(target)) }
                 .onFailure { if (it !is UnsupportedOperationException) throw it }
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (e: IOException) {
-            throw TestigoException("No pude escribir ${target.name}: ${e.reason()}")
+            throw TestigoException("No pude escribir ${file.name}: ${e.reason()}")
         } finally {
-            Files.deleteIfExists(temp)
+            temp?.let(Files::deleteIfExists)
         }
     }
 
@@ -79,8 +80,9 @@ object ConfigEditor {
         ConfigLoader.parse(text, file.toString()).also { ProjectValidator.validate(it, file.toString()) }
 
     fun apply(text: String, edits: List<ConfigEdit>): String {
+        val bom = if (text.startsWith(EnvFile.BOM)) EnvFile.BOM else ""
         val newline = if ("\r\n" in text) "\r\n" else "\n"
-        val lines = text.split(Regex("\r?\n")).toMutableList()
+        val lines = text.removePrefix(bom).split(Regex("\r?\n")).toMutableList()
         edits.forEach { edit ->
             val parts = edit.key.split('.')
             when (parts.size) {
@@ -89,7 +91,7 @@ object ConfigEditor {
                 else -> throw TestigoException("No sé editar ${edit.key}.")
             }
         }
-        return lines.joinToString(newline)
+        return lines.joinToString(newline, prefix = bom)
     }
 
     private fun keyLine(key: String) = Regex("^${Regex.escape(key)}:(?=\\s|$)")
@@ -173,15 +175,32 @@ object ConfigEditor {
         return rest.substring(0, start).trim() to rest.substring(start)
     }
 
+    /** Una comilla a la mitad de un valor sin comillas (`D'A/app.apk`) es una letra más. */
+    private fun opensQuote(text: String, at: Int): Boolean =
+        text[at] in "\"'" && text.substring(0, at).trimEnd().lastOrNull().let { it == null || it in "{[,:" }
+
+    /** Dónde cierra la comilla que abre en [open]; el final, si no cierra. `''` y `\"` son una letra del valor. */
+    private fun closingQuote(text: String, open: Int): Int {
+        val quote = text[open]
+        var i = open + 1
+        while (i < text.length) {
+            when {
+                quote == '"' && text[i] == '\\' -> i++
+                text[i] == quote && quote == '\'' && text.getOrNull(i + 1) == quote -> i++
+                text[i] == quote -> return i
+            }
+            i++
+        }
+        return text.length
+    }
+
     /** Dónde empieza el comentario. Un `#` dentro de comillas o pegado a una palabra no es comentario. */
     private fun commentStart(rest: String): Int? {
-        var quote: Char? = null
-        rest.forEachIndexed { i, c ->
-            when {
-                quote != null && c == quote -> quote = null
-                quote == null && (c == '"' || c == '\'') -> quote = c
-                quote == null && c == '#' && (i == 0 || rest[i - 1].isWhitespace()) -> return i
-            }
+        var i = 0
+        while (i < rest.length) {
+            if (rest[i] == '#' && (i == 0 || rest[i - 1].isWhitespace())) return i
+            if (opensQuote(rest, i)) i = closingQuote(rest, i)
+            i++
         }
         return null
     }
@@ -202,17 +221,16 @@ object ConfigEditor {
 
     private fun splitTopLevel(text: String): List<String> {
         val parts = mutableListOf<String>()
-        var quote: Char? = null
         var start = 0
-        text.forEachIndexed { i, c ->
-            when {
-                quote != null && c == quote -> quote = null
-                quote == null && (c == '"' || c == '\'') -> quote = c
-                quote == null && c == ',' -> {
-                    parts += text.substring(start, i)
-                    start = i + 1
-                }
+        var i = 0
+        while (i < text.length) {
+            if (text[i] == ',') {
+                parts += text.substring(start, i)
+                start = i + 1
+            } else if (opensQuote(text, i)) {
+                i = closingQuote(text, i)
             }
+            i++
         }
         parts += text.substring(start)
         return parts

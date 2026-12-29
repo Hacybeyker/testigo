@@ -109,8 +109,8 @@ class InitFlowTest {
         val text = output.joinToString("\n")
         assertTrue("casos/   (ya tiene flows" in text, text)
         assertTrue(
-            "--app y --network no se aplicaron: testigo.yaml ya existía. Para guardarlo ahí: " +
-                "testigo run --app ../MiApp/app/build/outputs/apk/debug/app-debug.apk --network chucker --save" in text,
+            "--app y --network no se aplicaron: testigo.yaml ya existía. Para guardarlo: " +
+                "testigo run --app ../MiApp/app/build/outputs/apk/debug/app-debug.apk --save y escribe network.capture: chucker" in text,
             text,
         )
         assertTrue("Falta la app" in text, "sigue pendiente en testigo.yaml")

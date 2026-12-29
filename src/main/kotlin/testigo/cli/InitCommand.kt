@@ -161,12 +161,12 @@ class InitFlow(
         out("Siguiente: testigo doctor" + if (dir != cwd) " (desde ${dir.displayFrom(cwd)})" else "")
         val ignored = if (existing) listOfNotNull("--app".takeIf { appFlag != null }, "--network".takeIf { network != null }) else emptyList()
         if (ignored.isNotEmpty()) {
-            // Desde la carpeta de la suite, que es donde se corre.
-            val flags = listOfNotNull(
-                appFlag?.let { "--app " + EquivalentCommand.shellQuote(ConfigPaths.relative(dir, it)) },
-                network?.let { "--network ${it.cliName}" },
+            val how = listOfNotNull(
+                // Desde la carpeta de la suite, que es donde se corre.
+                appFlag?.let { "testigo run --app ${EquivalentCommand.shellQuote(ConfigPaths.relative(dir, it))} --save" },
+                network?.let { "escribe network.capture: ${it.cliName}" },
             )
-            out("  · ${ignored.joinToString(" y ")} no se ${if (ignored.size == 1) "aplicó" else "aplicaron"}: ${Scaffold.CONFIG} ya existía. Para guardarlo ahí: testigo run ${flags.joinToString(" ")} --save")
+            out("  · ${ignored.joinToString(" y ")} no se ${if (ignored.size == 1) "aplicó" else "aplicaron"}: ${Scaffold.CONFIG} ya existía. Para guardarlo: ${how.joinToString(" y ")}")
         }
         if (loaded?.isFailure == true) {
             out("  · ${Scaffold.CONFIG} tiene un error: testigo doctor dice cuál. Al corregirlo, testigo init agrega el flow de demo si hace falta.")

@@ -3,8 +3,11 @@ package testigo.config
 import testigo.TestigoException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -129,6 +132,30 @@ class ConfigEditorTest {
         assertThrows<TestigoException> { ConfigEditor.save(file, listOf(ConfigEdit.artifact("x.apk"))) { throw TestigoException("línea 3: inválido") } }
         assertEquals(before, file.readText())
         assertEquals(listOf("testigo.yaml"), tmp.listDirectoryEntries().map { it.fileName.toString() })
+    }
+
+    @Test
+    fun `conserva el BOM y el comentario de un valor con apostrofo`() {
+        assertEquals("\uFEFFflows: b/\n", ConfigEditor.apply("\uFEFFflows: a/\n", listOf(ConfigEdit("flows", "b/", "b/") { true })))
+        assertEquals("app:\n  artifact: b.apk       # de QA\n", ConfigEditor.apply("app:\n  artifact: D'A/app.apk # de QA\n", listOf(ConfigEdit.artifact("b.apk"))))
+        // `''` y `\"` son una comilla del valor, no su final.
+        assertEquals("app:\n  artifact: b.apk                # de QA\n", ConfigEditor.apply("app:\n  artifact: 'D''A, B/app #1.apk' # de QA\n", listOf(ConfigEdit.artifact("b.apk"))))
+        assertEquals("app: { artifact: b.apk, package: auto }\n", ConfigEditor.apply("app: { artifact: 'D''A, B.apk', package: auto }\n", listOf(ConfigEdit.artifact("b.apk"))))
+        assertEquals("app: { artifact: b.apk, package: auto }\n", ConfigEditor.apply("app: { artifact: \"a\\\", b.apk\", package: auto }\n", listOf(ConfigEdit.artifact("b.apk"))))
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `una carpeta donde no se puede escribir es un mensaje, no un stacktrace`() {
+        val dir = tmp.resolve("solo-lectura").createDirectories()
+        val file = dir.resolve("testigo.yaml").also { it.writeText("version: 1\n") }
+        assumeTrue(dir.toFile().setWritable(false) && !Files.isWritable(dir), "root escribe en cualquier carpeta")
+        try {
+            val error = assertThrows<TestigoException> { ConfigEditor.save(file, listOf(ConfigEdit.profile(Profile.SMOKE))) }
+            assertTrue("No pude escribir testigo.yaml" in error.message.orEmpty(), error.message)
+        } finally {
+            dir.toFile().setWritable(true)
+        }
     }
 
     @Test
