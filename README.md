@@ -272,9 +272,9 @@ Está escrito en Kotlin, con Gradle. Se necesita Java 17 o más. La primera comp
 ./gradlew build          # tests, y en build/distributions/ el .zip y el .tar.gz, el .sha256 de cada uno y SHA256SUMS
 ./gradlew installDist    # el CLI en build/install/testigo/bin/testigo, sin archivos
 sh scripts/test-install.sh build/distributions   # prueba install.sh con ese build, sin tocar tu ~/.testigo
-TESTIGO_ARCHIVE=build/distributions/testigo-0.4.1-dev.tar.gz sh install.sh   # lo instala como uno publicado
+TESTIGO_ARCHIVE=build/distributions/testigo-0.5.0-dev.tar.gz sh install.sh   # lo instala como uno publicado
 ```
 
 En cada push y pull request, la [CI](https://github.com/Hacybeyker/testigo/blob/master/.github/workflows/ci.yml) compila, corre los tests, revisa los scripts con ShellCheck y prueba `install.sh` en Linux (x64 y arm64) y macOS (Apple Silicon e Intel).
 
-La versión de `testigo` está solo en `version` de `build.gradle.kts`: `testigo --version` y el nombre de los archivos salen de ahí. Entre un release y el siguiente lleva `-dev` (por ejemplo `0.4.1-dev`), y se quita al publicar. Cómo está organizado el código y las versiones de cada dependencia: [guía de uso › Desarrollo](docs/USO.md#desarrollo).
+La versión de `testigo` está solo en `version` de `build.gradle.kts`: `testigo --version` y el nombre de los archivos salen de ahí. Entre un release y el siguiente lleva `-dev` (por ejemplo `0.5.0-dev`), y se quita al publicar. Cómo está organizado el código y las versiones de cada dependencia: [guía de uso › Desarrollo](docs/USO.md#desarrollo).
