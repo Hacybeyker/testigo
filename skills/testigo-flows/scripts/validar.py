@@ -5,9 +5,10 @@
 2. Sintaxis: maestro check-syntax del flow y de cada subflow que llama (runFlow), con el entorno local-only.
 
 Uso (desde la suite): python3 -I validar.py flows/x/caso.yaml [otro.yaml ...]
-Sale con 0 si todo pasa. Si algo falla, muestra solo la parte de la salida que explica el fallo.
+Sale con 0 si todo pasa, con 1 si algo falla y con 2 si no encuentra testigo. Si algo falla, muestra solo la parte de la salida que explica el fallo.
 """
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -19,8 +20,22 @@ missing = [str(f) for f in flows if not f.is_file()]
 if missing:
     sys.exit(f"No es un archivo: {', '.join(missing)}. Ejecuta el script desde la carpeta de la suite, con la ruta de cada flow.")
 maestro_local = Path(__file__).with_name("maestro-local.sh")
-# `runFlow: x.yaml`, y `file: x.yaml` en su línea o dentro de `{ }` (runFlow y retry).
-RUNFLOW = re.compile(r"""(?:runFlow:\s*|(?:^|[{,])\s*file:\s*)["']?([^"'\s#{},]+\.ya?ml)""", re.M)
+if not shutil.which("testigo"):
+    print("No encuentro testigo. Abre otra terminal o agrega ~/.local/bin al PATH.", file=sys.stderr)
+    sys.exit(2)
+# `runFlow: x.yaml`, y `file: x.yaml` en su línea o dentro de `{ }` (runFlow y retry). La ruta, con o sin comillas, con
+# espacios, en la línea siguiente o en un bloque (`>-`).
+RUNFLOW = re.compile(
+    r"""(?:["']?runFlow["']?\s*:|(?:^|[{,])\s*["']?file["']?\s*:)[ \t]*(?:[>|][-+0-9]*)?[ \t]*(?:#.*)?\s*"""
+    r"""(?:"([^"\n]+\.ya?ml)"|'([^'\n]+\.ya?ml)'|((?!-\s)[^"'\s#{},](?:(?!:\s)[^"'#{},\n])*?\.ya?ml)(?=\s|[,}]|$))""",
+    re.M,
+)
+COMMENT = re.compile(r"^\s*#.*$", re.M)
+
+
+def read(path):
+    """Un archivo que no es UTF-8 no corta la revisión: si eso importa, lo dice Maestro."""
+    return Path(path).read_text(encoding="utf-8", errors="replace")
 
 
 def referenced(flow, seen):
@@ -29,7 +44,8 @@ def referenced(flow, seen):
     if flow in seen or not flow.is_file():
         return
     seen.append(flow)
-    for target in RUNFLOW.findall(flow.read_text(encoding="utf-8")):
+    for match in RUNFLOW.finditer(COMMENT.sub("", read(flow))):
+        target = next(g for g in match.groups() if g)
         if "${" not in target:
             referenced(flow.parent / target, seen)
 
@@ -62,7 +78,7 @@ ASSERT = re.compile(r"^(\s*)-\s*(assertVisible|assertNotVisible|extendedWaitUnti
 RELATIVE = re.compile(r"\b(leftOf|rightOf|above|below)\s*:")
 warnings = []
 for f in files:
-    lines = Path(f).read_text(encoding="utf-8").splitlines()
+    lines = read(f).splitlines()
     for i, line in enumerate(lines):
         m = ASSERT.match(line)
         if not m:
@@ -115,7 +131,7 @@ def screenshot_targets(text):
 
 
 for f in files:
-    for number, target in screenshot_targets(Path(f).read_text(encoding="utf-8")):
+    for number, target in screenshot_targets(read(f)):
         target = target.strip()
         if target.startswith(("/", "\\")) or re.match(r"[A-Za-z]:", target) or ".." in re.split(r"[/\\]", target):
             failed = True
@@ -141,7 +157,7 @@ def top_level_steps(text):
 DEFAULT_SPEED = 40
 TAPS = ("tapOn", "longPressOn", "doubleTapOn")
 for f in files:
-    steps = top_level_steps(Path(f).read_text(encoding="utf-8"))
+    steps = top_level_steps(read(f))
     names = [(re.match(r"-\s*(\w+)", body) or [None, ""])[1] for _, body in steps]
     for index, (number, body) in enumerate(steps):
         if names[index] == "scrollUntilVisible":

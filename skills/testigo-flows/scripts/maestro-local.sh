@@ -73,6 +73,7 @@ if [ "$command" = test ]; then
     esac
   done
   [ "$flows" -gt 0 ] || incomplete "test necesita la ruta de un flow (.yaml)."
+  command -v testigo >/dev/null || incomplete "No encuentro testigo, que revisa el flow antes de ejecutarlo. Abre otra terminal o agrega ~/.local/bin al PATH."
   code=0
   output=$(testigo "${review[@]}" 2>&1) || code=$?
   if [ "$code" -ne 0 ]; then

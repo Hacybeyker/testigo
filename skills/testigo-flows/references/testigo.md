@@ -48,7 +48,7 @@ testigo revisa cada flow, sus subflows, sus scripts y cada `${...}`, y bloquea:
 - **Credenciales escritas:**
   - un `inputText` con texto fijo justo después de tocar un campo cuyo selector sugiere secreto (password, pass, pwd, pin, otp, cvv, cvc, clave, contraseña, secret, token);
   - una clave de `env` con nombre de secreto y valor fijo;
-  - cualquier texto que parezca un token o una clave.
+  - un token JWT, un `Bearer …` o una clave privada, en cualquier texto. Otros formatos (`AIza…`, `ghp_…`) no los reconoce: no los escribas en el flow.
 
 La salida es siempre la misma: el valor va en `.env.testigo` y el flow usa `${VARIABLE}`.
 

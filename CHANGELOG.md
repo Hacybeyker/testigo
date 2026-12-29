@@ -88,6 +88,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - `--redact` enmascara también `<string name="token">…`, un JSON entero codificado en una URL, una clave privada o un XML cortados, y una variable de varias líneas con sangría.
 - La revisión local-only mira también las variables `MAESTRO_*` de tu terminal, que Maestro le pasa a cada flow, y no deja pasar un comando escondido tras un salto de línea invisible.
 - La política local-only ya no bloquea flows válidos: tocar «Secretaría» o «Buscar por palabra clave» antes de un texto fijo, `i++ / 2`, `['http', 'https'].includes(x)`, o un archivo guardado con BOM.
+- Scripts de la skill: `validar.py` revisa también los subflows con espacios en la ruta o escritos en un bloque, y no los comentados; sin `testigo` en el PATH, `validar.py` y `maestro-local.sh` lo dicen y terminan con 2; `mapa.py` avisa si no reconoce una pantalla.
 
 ## 0.4.0 - 2026-11-09
 

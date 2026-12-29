@@ -66,7 +66,8 @@ except ET.ParseError:
 def shown(value):
     if not value:
         return "-"
-    return f"<{len(value)} caracteres>" if mask else value
+    # Un nodo por línea, aunque su texto tenga varias.
+    return f"<{len(value)} caracteres>" if mask else "\\n".join(value.splitlines())
 
 
 lines = []
