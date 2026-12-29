@@ -325,4 +325,15 @@ class LogCaptureTest {
         assertNull(outcome.crash)
         assertTrue(outcome.note!!.contains("no pude revisar si la app se cerró por un error"), outcome.note)
     }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `un volcado de crashes que falla a medias no lleva datos de la app a la nota`() {
+        val outcome = outcome { command, _ ->
+            if ("-d" in command) CommandResult(1, "I MiApp: token=abc123", "") else CommandResult(0, if ("-g" in command) EMULATOR_SIZES else "", "")
+        }
+
+        assertFalse(outcome.note!!.contains("abc123"), outcome.note)
+        assertTrue(outcome.note!!.contains("adb terminó con código 1"), outcome.note)
+    }
 }

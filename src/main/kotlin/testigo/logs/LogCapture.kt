@@ -114,10 +114,11 @@ class LogCapture(
         // Primero se lee el buffer de crashes: devolver los buffers a un tamaño menor poda lo más viejo de cada uno.
         val crash = try {
             val buffer = crashBuffer()
-            if (!buffer.ok) throw TestigoException(buffer.output.lines().last())
+            // Solo stderr: en stdout puede haber parte del volcado, con datos de la app.
+            if (!buffer.ok) throw TestigoException(buffer.stderr.trim().lines().last().ifEmpty { "adb terminó con código ${buffer.exitCode}" })
             CrashLog.extract(buffer.stdout.lines().filter { it !in earlierCrashes }.joinToString("\n"), packageName)
         } catch (e: TestigoException) {
-            notes += "no pude revisar si la app se cerró por un error: ${e.message}"
+            notes += "no pude revisar si la app se cerró por un error: ${redactor.text(e.message.orEmpty())}"
             null
         } finally {
             if (!release()) notes += "no pude devolver los buffers de logcat a su tamaño (adb no contestó): la próxima corrida lo hace"
