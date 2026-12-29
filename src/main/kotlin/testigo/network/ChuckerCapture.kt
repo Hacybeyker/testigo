@@ -113,7 +113,7 @@ class ChuckerCapture(
             if (!raw.resolve(name).isRegularFile()) return NetworkOutcome(note = "no se pudo copiar la base de Chucker con ${app.mode.label}")
 
             val transactions = ChuckerDatabase.read(raw.resolve(name), since).map { it.redacted(redactor) }
-            val summary = NetworkSummary.of(transactions, hosts, slowMs)
+            val summary = NetworkSummary.of(transactions, hosts.map(redactor::text), slowMs)
             val har = if (format.har) {
                 dir.resolve("network.har").also { it.writeText(Json.write(Har.build(transactions, BuildInfo.VERSION))) }
             } else {

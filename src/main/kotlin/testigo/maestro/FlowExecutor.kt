@@ -390,7 +390,7 @@ class FlowExecutor(
             val destination = target.resolve(root.relativize(file).toString())
             destination.parent.createDirectories()
             if (EvidenceFiles.isText(file)) {
-                destination.writeText(redactor.text(EvidenceFiles.read(file)))
+                destination.writeText(redactor.document(EvidenceFiles.read(file)))
             } else {
                 Files.copy(file, destination, StandardCopyOption.REPLACE_EXISTING)
             }

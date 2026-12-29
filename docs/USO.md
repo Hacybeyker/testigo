@@ -419,17 +419,21 @@ Con `--redact`, Maestro, logcat y la base de Chucker escriben primero fuera de `
 
 | Regla | Qué cubre | Queda |
 | --- | --- | --- |
-| Variables de los flows | Los valores de `.env.testigo` y `--env` (3 caracteres o más) | `****` |
-| Preset `base` | Headers `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `X-Auth-Token`; claves `password`, `pin`, `otp`, `token`, `accessToken`, `refreshToken`, `idToken`, `secret`, `apiKey` y parecidas; patrones jwt, bearer y clave privada | `***` |
+| Variables de los flows | Los valores de `.env.testigo` y `--env` (3 caracteres o más), también escapados en JSON, en HTML o en una URL | `****` |
+| Preset `base` | Headers `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `X-Auth-Token`; claves `password`, `newPassword`, `passwordConfirmation`, `pin`, `otp`, `token`, `accessToken`, `refreshToken`, `idToken`, `secret`, `apiKey` y parecidas; patrones jwt, bearer y clave privada | `***` |
 | Preset `pii` | Claves `email`, `phone`, `phoneNumber`, `document`, `documentNumber`, `dni`, `ssn`, `birthDate`, `dateOfBirth`; patrón email | `***` |
 | Preset `payments` | Claves `cardNumber`, `pan`, `cvv`, `cvc`, `securityCode`, `expirationDate`; patrón card_luhn (prefijo y largo de una marca real, y Luhn) | `***` y los últimos 4 dígitos de la tarjeta |
 | `redact.headers` y `redact.json_keys` | Lo propio del dominio: número de póliza, ID de cliente | `***` |
 
-Las claves se buscan a cualquier profundidad y sin distinguir mayúsculas ni separadores (`access_token` = `accessToken`): en JSON (un objeto o una lista se enmascara entero), en `clave=valor` (query strings, `toString()` de Kotlin), en `clave: valor` y en JSON escapado dentro de un log. Un JSON queda igual byte a byte salvo los valores enmascarados. `true`, `false` y `null` no se enmascaran.
+Las claves se buscan a cualquier profundidad y sin distinguir mayúsculas ni separadores (`access_token` = `accessToken`): en JSON (un objeto o una lista se enmascara entero), en el nombre de un header, en `clave=valor` (query strings, formularios, `toString()` de Kotlin), en `clave: valor`, en multipart, en XML y en JSON escapado dentro de un log. Un JSON queda igual byte a byte salvo los valores enmascarados. `true`, `false` y `null` no se enmascaran. Los números de los archivos que arman `testigo` y Maestro (duraciones, códigos de estado) tampoco, aunque una variable valga lo mismo.
 
 Después, el **leak scan** vuelve a revisar cada archivo de texto del flow (salvo `raw/`): valores de variables, claves declaradas con su valor a la vista y los patrones activos. Jwt, bearer y clave privada se buscan siempre, aunque el preset `base` esté desactivado. Si encuentra algo, la consola dice archivo, línea y regla (nunca el valor), la evidencia queda **no apta** y la corrida termina con código 4, aunque los flows hayan pasado.
 
-El video y los screenshots no se pueden sanitizar: usa solo usuarios ficticios de QA.
+Lo que no puede reconocer, y por eso tampoco avisa:
+
+- El video y los screenshots. Usa solo usuarios ficticios de QA.
+- La segunda parte de un valor que logcat partió en dos líneas: la primera se enmascara hasta el final de su línea, pero la que sigue ya no dice de qué clave es.
+- Un secreto codificado (base64, cifrado) sin una clave declarada delante, y una clave propia de tu app que no esté en `redact.json_keys`. Las tarjetas, los emails, los jwt y los bearer sí se buscan en cualquier parte.
 
 ## Preflight: dispositivo y app
 

@@ -1,26 +1,19 @@
 package testigo.redact
 
 import testigo.util.Json
-import java.util.regex.Pattern
 
 /**
  * Valor de una clave declarada dentro de un texto. [start]..[end] es el valor tal como está escrito (con sus
- * comillas) y [replacement] lo que va en su lugar. [masked]: ya estaba enmascarado o no había nada que ocultar.
+ * comillas) y [replacement] lo que va en su lugar. [masked]: ya estaba enmascarado.
  */
 internal data class KeyHit(val start: Int, val end: Int, val key: String, val replacement: String, val masked: Boolean)
 
-/** Busca los valores de las claves declaradas: en JSON a cualquier profundidad y, si no es JSON, en texto. */
 internal object KeyValues {
     private val MASKED = Regex("""\*{3,}\d{0,4}""")
     private const val MIN_CARD_DIGITS = 12
 
     /** No son secretos: `"password": false` dice que un campo es de contraseña, no la contraseña. */
     val LITERALS = setOf("null", "true", "false")
-
-    fun find(text: String, rules: RedactRules): List<KeyHit> {
-        if (rules.keys.isEmpty()) return emptyList()
-        return JsonKeys.find(text, rules) ?: TextKeys.find(text, rules)
-    }
 
     fun isMasked(value: String): Boolean = value.isEmpty() || MASKED.matches(value)
 
@@ -32,18 +25,37 @@ internal object KeyValues {
         }
         return Redactor.MASK
     }
+
+    /** La clave de un campo de formulario: de `user[password]`, `password`. */
+    fun normalizeField(name: String): String =
+        RedactRules.normalize(if (name.endsWith("]")) name.substringAfterLast('[').removeSuffix("]") else name)
+}
+
+/** Una parte de un JSON que hay que mirar. [start]..[end] es como está escrita, con sus comillas. */
+internal sealed interface JsonPart {
+    val start: Int
+    val end: Int
+
+    /** El valor completo de una clave declarada; si es un objeto o una lista, entero. */
+    data class Declared(val hit: KeyHit) : JsonPart {
+        override val start get() = hit.start
+        override val end get() = hit.end
+    }
+
+    /** Un string que no es de una clave declarada, ya decodificado. [isKey]: es el nombre de un campo. */
+    data class Text(override val start: Int, override val end: Int, val content: String, val isKey: Boolean) : JsonPart
+
+    data class Number(override val start: Int, override val end: Int, val raw: String) : JsonPart
 }
 
 /**
- * JSON completo (un body, `commands.json`, la jerarquía de la pantalla). Recorre el texto sin re-escribirlo:
- * solo cambian los valores enmascarados, el resto queda byte a byte. Un valor que es objeto o lista se reemplaza
- * entero. Los textos que no son de una clave declarada se revisan como texto (una URL con `?token=`, un JSON
- * escapado dentro de un string).
+ * Recorre un JSON completo (un body, `commands.json`, la jerarquía de la pantalla) sin re-escribirlo: quien lo usa cambia
+ * solo las partes que enmascara, y el resto queda byte a byte.
  */
-internal object JsonKeys {
+internal object JsonParts {
 
     /** null si [text] no es JSON. */
-    fun find(text: String, rules: RedactRules): List<KeyHit>? {
+    fun of(text: String, rules: RedactRules): List<JsonPart>? {
         val first = text.firstOrNull { !it.isWhitespace() }
         if (first != '{' && first != '[') return null
         if (runCatching { Json.parse(text) }.isFailure) return null
@@ -52,15 +64,14 @@ internal object JsonKeys {
 
     private class Walker(private val text: String, private val rules: RedactRules) {
         private var pos = 0
-        private val hits = mutableListOf<KeyHit>()
+        private val parts = mutableListOf<JsonPart>()
 
-        fun run(): List<KeyHit> {
-            value(nested = true)
-            return hits
+        fun run(): List<JsonPart> {
+            value()
+            return parts
         }
 
-        /** [nested]: revisar como texto un string suelto (que no es valor de una clave declarada). */
-        private fun value(nested: Boolean) {
+        private fun value() {
             ws()
             when (text[pos]) {
                 '{' -> obj()
@@ -68,9 +79,14 @@ internal object JsonKeys {
                 '"' -> {
                     val start = pos
                     pos = stringEnd(pos)
-                    if (nested) nestedText(start, pos)
+                    parts += JsonPart.Text(start, pos, decode(start, pos), isKey = false)
                 }
-                else -> while (pos < text.length && text[pos] !in ",]} \t\r\n") pos++
+                else -> {
+                    val start = pos
+                    while (pos < text.length && text[pos] !in ",]} \t\r\n") pos++
+                    val raw = text.substring(start, pos)
+                    if (raw !in KeyValues.LITERALS) parts += JsonPart.Number(start, pos, raw)
+                }
             }
         }
 
@@ -81,32 +97,31 @@ internal object JsonKeys {
                 pos++
                 return
             }
+            // `{"name": "token", "value": "abc"}`: así van los headers y la query de un HAR, y muchos formularios.
+            var name: String? = null
+            var paired: IntRange? = null
             while (true) {
                 ws()
-                val keyEnd = stringEnd(pos)
-                val key = decode(pos, keyEnd)
-                pos = keyEnd
+                val keyStart = pos
+                pos = stringEnd(pos)
+                val key = decode(keyStart, pos)
+                parts += JsonPart.Text(keyStart, pos, key, isKey = true)
                 ws()
                 pos++ // ':'
                 ws()
                 val start = pos
-                val before = hits.size
+                value()
                 val normalized = RedactRules.normalize(key)
-                val declared = normalized in rules.keys
-                value(nested = !declared)
-                if (declared) {
-                    // Se reemplaza el valor completo: lo encontrado adentro ya no aplica.
-                    hits.subList(before, hits.size).clear()
-                    hit(key, normalized, start, pos)?.let { hits += it }
-                }
+                if (normalized in rules.keys) declare(key, normalized, start, pos)
+                if (key == "name" && text[start] == '"') name = decode(start, pos)
+                if (key == "value") paired = start until pos
                 ws()
-                if (text[pos] == ',') {
-                    pos++
-                } else {
-                    pos++ // '}'
-                    return
-                }
+                val last = text[pos] != ','
+                pos++ // ',' o '}'
+                if (last) break
             }
+            val normalized = name?.let(KeyValues::normalizeField)
+            if (normalized != null && paired != null && normalized in rules.keys) declare(name, normalized, paired.first, paired.last + 1)
         }
 
         private fun array() {
@@ -117,33 +132,26 @@ internal object JsonKeys {
                 return
             }
             while (true) {
-                value(nested = true)
+                value()
                 ws()
-                if (text[pos] == ',') {
-                    pos++
-                } else {
-                    pos++ // ']'
-                    return
-                }
+                val last = text[pos] != ','
+                pos++ // ',' o ']'
+                if (last) return
             }
         }
 
-        private fun hit(key: String, normalized: String, start: Int, end: Int): KeyHit? {
+        /** El valor de una clave declarada se reemplaza completo: lo que se encontró adentro ya no aplica. */
+        private fun declare(key: String, normalized: String, start: Int, end: Int) {
+            parts.removeAll { it.start >= start && it.end <= end }
             val raw = text.substring(start, end)
             val value = when (raw.first()) {
                 '"' -> decode(start, end)
                 '{', '[' -> if (raw.count { !it.isWhitespace() } == 2) "" else raw
-                else -> if (raw in KeyValues.LITERALS) return null else raw
+                else -> if (raw in KeyValues.LITERALS) return else raw
             }
-            return KeyHit(start, end, key, Json.quote(KeyValues.mask(normalized, value, rules)), KeyValues.isMasked(value))
-        }
-
-        /** Un string que no es valor de una clave declarada puede traer `clave=valor` o un JSON escapado. */
-        private fun nestedText(start: Int, end: Int) {
-            val content = decode(start, end)
-            val inner = KeyValues.find(content, rules).filterNot { it.masked }
-            if (inner.isEmpty()) return
-            hits += KeyHit(start, end, inner.first().key, Json.quote(Redactor.apply(content, inner)), masked = false)
+            if (value.isEmpty()) return
+            val replacement = Json.quote(KeyValues.mask(normalized, value, rules))
+            parts += JsonPart.Declared(KeyHit(start, end, key, replacement, KeyValues.isMasked(value)))
         }
 
         private fun decode(start: Int, end: Int): String {
@@ -160,92 +168,5 @@ internal object JsonKeys {
         private fun ws() {
             while (pos < text.length && text[pos].isWhitespace()) pos++
         }
-    }
-}
-
-/**
- * Texto libre (logcat, consola, HTML). Reconoce:
- * - `"clave": valor` y `\"clave\": \"valor\"` (JSON dentro de un log, también escapado),
- * - `clave=valor` (query strings, `toString()` de Kotlin) y `clave: valor`,
- * - `Header: valor` hasta el fin de la línea, para los headers declarados (logs de OkHttp).
- */
-internal object TextKeys {
-    private val WORD: Pattern = Pattern.compile("""(?<![A-Za-z0-9_\-])[A-Za-z][A-Za-z0-9_\-]*""")
-
-    /** Valor sin comillas: termina en un espacio o en un separador. */
-    private val BARE: Pattern = Pattern.compile("""[^\s,;&"'<>()\[\]{}]+""")
-
-    /** Número, true o false después de una clave entre comillas. */
-    private val SCALAR: Pattern = Pattern.compile("""[^\s,{}\[\]"\\]+""")
-
-    private enum class Quote(val mark: String) { NONE(""), PLAIN("\""), ESCAPED("\\\"") }
-
-    fun find(text: String, rules: RedactRules): List<KeyHit> {
-        val hits = mutableListOf<KeyHit>()
-        val words = WORD.matcher(text)
-        var from = 0
-        while (from < text.length && words.find(from)) {
-            val start = words.start()
-            val end = words.end()
-            from = end
-            val normalized = RedactRules.normalize(text.substring(start, end))
-            if (normalized !in rules.keys) continue
-            val hit = valueAfter(text, start, end, normalized, rules) ?: continue
-            hits += hit
-            from = hit.end
-        }
-        return hits
-    }
-
-    private fun valueAfter(text: String, start: Int, end: Int, normalized: String, rules: RedactRules): KeyHit? {
-        val quote = when {
-            text.startsWith("\\\"", end) && start >= 2 && text.startsWith("\\\"", start - 2) -> Quote.ESCAPED
-            text.getOrNull(end) == '"' && text.getOrNull(start - 1) == '"' -> Quote.PLAIN
-            else -> Quote.NONE
-        }
-        var p = blanks(text, end + quote.mark.length)
-        val separator = text.getOrNull(p) ?: return null
-        if (separator != ':' && (separator != '=' || quote != Quote.NONE)) return null
-        p = blanks(text, p + 1)
-        if (p >= text.length) return null
-
-        val key = text.substring(start, end)
-        fun hit(valueEnd: Int, value: String, mark: String): KeyHit? {
-            if (value.isEmpty() || value in KeyValues.LITERALS) return null
-            val replacement = mark + KeyValues.mask(normalized, value, rules) + mark
-            return KeyHit(p, valueEnd, key, replacement, KeyValues.isMasked(value))
-        }
-
-        return when {
-            quote == Quote.NONE && separator == ':' && normalized in rules.headers -> {
-                // `Authorization: Bearer …`: el valor es el resto de la línea (o hasta una comilla, dentro de un string).
-                var e = p
-                while (e < text.length && text[e] != '\n' && text[e] != '\r' && text[e] != '"') e++
-                val value = text.substring(p, e).trimEnd()
-                hit(p + value.length, value, "")
-            }
-            quote == Quote.PLAIN && text[p] == '"' -> {
-                var e = p + 1
-                while (e < text.length && text[e] != '"' && text[e] != '\n') e += if (text[e] == '\\') 2 else 1
-                if (e >= text.length || text[e] != '"') return null
-                hit(e + 1, text.substring(p + 1, e), "\"")
-            }
-            quote == Quote.ESCAPED && text.startsWith("\\\"", p) -> {
-                val close = text.indexOf("\\\"", p + 2)
-                if (close < 0 || text.indexOf('\n', p).let { it in 0 until close }) return null
-                hit(close + 2, text.substring(p + 2, close), "\\\"")
-            }
-            else -> {
-                val matcher = (if (quote == Quote.NONE) BARE else SCALAR).matcher(text).region(p, text.length)
-                if (!matcher.lookingAt()) return null
-                hit(matcher.end(), text.substring(p, matcher.end()), quote.mark)
-            }
-        }
-    }
-
-    private fun blanks(text: String, from: Int): Int {
-        var i = from
-        while (i < text.length && (text[i] == ' ' || text[i] == '\t')) i++
-        return i
     }
 }

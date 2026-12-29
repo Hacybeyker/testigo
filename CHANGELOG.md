@@ -7,6 +7,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 ### Cambiado
 
 - Dependencias al día: Kotlin 2.5.0, Clikt 5.2.1, kotlinx.serialization 1.13.0 y sqlite-jdbc 3.55.0.0.
+- El preset `base` de `--redact` suma `newPassword`, `oldPassword`, `currentPassword`, `confirmPassword` y `passwordConfirmation`.
 
 ### Corregido
 
@@ -28,6 +29,8 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Un crash en un proceso propio de la app (`android:process=":push"`) también hace fallar el flow. Y si el dispositivo no deja limpiar logcat, el crash de un flow ya no se le carga al siguiente.
 - Un video incompleto lo dice (la grabación se cortó o una parte no se pudo traer), y lo que no se copió ya no se borra del dispositivo. Dos corridas con video de la misma suite, una por dispositivo, ya no se mezclan.
 - Si una corrida anterior murió sin poder limpiar (`kill -9`), la siguiente cierra también el Maestro que quedó tocando el dispositivo y borra sus archivos temporales.
+- `--redact` enmascara, y su leak scan encuentra, formas que se escapaban en silencio: un header llamado como una clave (`apikey`, `token`), `Authorization=Bearer …`, valores entre comillas o con espacios en un `toString()`, objetos y listas dentro de una línea de log, JSON cortado o con varios niveles de escape, formularios, XML y valores codificados en HTML, JSON o una URL.
+- Con `--redact`, una variable numérica (`PIN=1234`) ya no rompe el JSON de la evidencia ni destapa otros datos, y una que coincide con el host o con un código de estado no deja la evidencia como no apta.
 
 ## 0.4.0 - 2026-11-09
 
