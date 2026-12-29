@@ -157,6 +157,114 @@ class FlowExecutorTest {
         assertEquals("20261016-143012_PROJ-123_a1b2c3d", result.id)
         assertEquals("2026-10-16T14:30:12", result.startedAt.toLocalDateTime().toString())
         assertEquals(FlowExecutor.GITIGNORE, tmp.resolve("evidence/.gitignore").readText(), "la evidencia nunca entra a un commit")
+        assertEquals(FlowExecutor.GITIGNORE, result.dir.resolve(".gitignore").readText())
+    }
+
+    @Test
+    fun `en una carpeta que no creo testigo, el gitignore va solo dentro de la corrida`() {
+        val suite = tmp.resolve("suite").createDirectories()
+
+        val result = FlowExecutor(MaestroCli(fakeMaestro())).run(listOf(flow("ok.yaml", null)), "emulator-5554", emptyMap(), suite, "com.empresa.app")
+
+        assertFalse(suite.resolve(".gitignore").exists(), "con --out . git ignoraría testigo.yaml y los flows")
+        assertEquals(FlowExecutor.GITIGNORE, result.dir.resolve(".gitignore").readText())
+    }
+
+    @Test
+    fun `si no se puede crear la carpeta de la evidencia, lo dice con codigo 2`() {
+        val file = tmp.resolve("evidence").also { it.writeText("no es una carpeta") }
+
+        val error = assertThrows(TestigoException::class.java) {
+            FlowExecutor(MaestroCli(fakeMaestro())).run(listOf(flow("ok.yaml", null)), "emulator-5554", emptyMap(), file, "com.empresa.app")
+        }
+
+        assertEquals(ExitCode.ENVIRONMENT, error.exitCode)
+        assertTrue("No se pudo crear la carpeta de la evidencia" in error.message!! && "--out" in error.message!!, error.message)
+    }
+
+    /** No deja guardar lo de Maestro, como un disco que se llena: su carpeta ya es un archivo. */
+    private class FullDisk : LogCollector {
+        override fun start(dir: Path) = Unit
+
+        override fun finish(dir: Path, redactor: Redactor) = LogOutcome(null, null, null).also { dir.resolve("maestro").writeText("") }
+    }
+
+    @Test
+    fun `si no se puede guardar la evidencia, el flow conserva su resultado y la corrida se detiene con codigo 2`() {
+        for (repeat in 1..2) {
+            val progress = mutableListOf<String>()
+            val result = FlowExecutor(
+                MaestroCli(fakeMaestro()), logs = { FullDisk() }, rules = RedactRules.DEFAULT, progress = { progress += it },
+            ).run(listOf(flow("ok.yaml", "abrir_app"), flow("dos.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("e$repeat"), "com.empresa.app", repeat = repeat)
+
+            val flow = result.flows.single()
+            assertEquals(FlowStatus.PASSED, flow.status, "Maestro dijo que pasó: ${flow.reason}")
+            assertTrue(flow.evidenceNote != null && "maestro)" in flow.evidenceNote, flow.evidenceNote)
+            assertEquals("la evidencia de abrir_app no se pudo guardar: ${flow.evidenceNote}", result.aborted)
+            assertEquals(2 * repeat - 1, result.notRun, "el que ya corrió no cuenta, y con --repeat faltan todas las rondas")
+            assertEquals(ExitCode.ENVIRONMENT, result.exitCode)
+            assertEquals(listOf("Maestro"), result.missing.map { it.what })
+            assertTrue("  ✗ ${result.aborted}" in progress, progress.toString())
+        }
+    }
+
+    @Test
+    fun `un fallo de Maestro conserva su motivo aunque no se pueda guardar la evidencia`() {
+        val result = FlowExecutor(MaestroCli(fakeMaestro()), logs = { FullDisk() })
+            .run(listOf(flow("falla.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+
+        assertTrue("Assertion is false" in result.flows.single().reason!!, result.flows.single().reason)
+    }
+
+    @Test
+    fun `si un flow no se puede ni crear su carpeta, la corrida se detiene y conserva los anteriores`() {
+        val guard = object : DeviceGuard {
+            private var flows = 0
+
+            override fun beforeFlow(): DeviceCheck {
+                if (++flows == 2) tmp.resolve("evidence").listDirectoryEntries("2*").single().resolve("dos").writeText("")
+                return DeviceCheck()
+            }
+
+            override fun restartedDuringFlow() = false
+        }
+        val result = FlowExecutor(MaestroCli(fakeMaestro()), guard = guard)
+            .run(listOf(flow("uno.yaml", null), flow("dos.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+
+        assertEquals(listOf("uno"), result.flows.map { it.name })
+        assertTrue(result.aborted!!.startsWith("dos no se pudo empezar: "), result.aborted)
+        assertEquals(1, result.notRun)
+    }
+
+    @Test
+    fun `algo que Maestro dejo escribiendo en su carpeta temporal no corta la corrida`() {
+        val maestro = fakeMaestro()
+        maestro.writeText(
+            maestro.readText().replace(
+                "name=\"${'$'}(basename",
+                "( i=0; while [ ${'$'}i -lt 400 ]; do i=${'$'}((i+1)); mkdir -p \"${'$'}out\" && echo x >\"${'$'}out/${'$'}i\"; done ) >/dev/null 2>&1 &\nname=\"${'$'}(basename",
+            ),
+        )
+
+        val result = FlowExecutor(MaestroCli(maestro)).run(List(3) { flow("f$it.yaml", null) }, "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+
+        assertEquals(3, result.passed, "${result.aborted} ${result.flows.map { it.reason }}")
+    }
+
+    @Test
+    fun `sin poder escribir junto al flow no hay video, pero el flow corre`() {
+        val file = flow("ok.yaml", null)
+        val folder = file.path.parent.toFile()
+        folder.setWritable(false)
+        try {
+            val result = FlowExecutor(MaestroCli(fakeMaestro()), recorder = { FakeRecorder() })
+                .run(listOf(file), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+
+            assertEquals(FlowStatus.PASSED, result.flows.single().status)
+            assertTrue("no tienes permiso" in result.flows.single().videoNote!!, result.flows.single().videoNote)
+        } finally {
+            folder.setWritable(true)
+        }
     }
 
     @Test
@@ -482,6 +590,8 @@ class FlowExecutorTest {
         val flows = listOf(flow("a.yaml", "Actualizar datos"), flow("b.yaml", "Actualizar datos"), flow("perfil.yaml", null))
 
         assertEquals(listOf("Actualizar_datos", "Actualizar_datos-2", "perfil"), FlowExecutor.uniqueNames(flows))
+        val long = "a".repeat(300)
+        assertEquals(listOf("a".repeat(80), "a".repeat(80) + "-2"), FlowExecutor.uniqueNames(listOf(flow("c.yaml", long), flow("d.yaml", long + "b"))))
     }
 
     @Test
@@ -782,7 +892,7 @@ class FlowExecutorTest {
         assertEquals(listOf("a", "a-2", "a-2-2"), names("a", "a", "a-2"))
         assertEquals(listOf("a-2", "a", "a-3"), names("a-2", "a", "a"))
         assertEquals(listOf("a", "a-2", "a-3"), names("a", "a", "a"))
-        assertEquals(listOf("flow", "summary.md-2"), names("..", "summary.md"), "ni salen de la carpeta de la corrida ni pisan sus archivos")
+        assertEquals(listOf("flow", "summary.md-2", ".gitignore-2"), names("..", "summary.md", ".gitignore"), "ni salen de la carpeta de la corrida ni pisan sus archivos")
     }
 
     @Test
@@ -844,8 +954,10 @@ class FlowExecutorTest {
             }
             val executor = FlowExecutor(MaestroCli(tmp.resolve("no-existe")), recorder = { recorder }, stale = StaleMaestro.of(state, "emulator-5554", home = tmp))
 
-            assertThrows(Exception::class.java) { executor.run(listOf(flow("ok.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app") }
+            val result = executor.run(listOf(flow("ok.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
 
+            assertEquals(ExitCode.ENVIRONMENT, result.exitCode)
+            assertEquals(1, result.notRun)
             assertEquals(if (leftover) 1 else 0, state.listDirectoryEntries().sumOf { it.listDirectoryEntries().size })
         }
     }

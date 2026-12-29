@@ -201,7 +201,7 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/    fecha, ticket del branch y commit
 
 Con `--repeat 3`, cada flow tiene una carpeta por ronda (`login/1/`, `login/2/`, `login/3/`), y `summary.md` dice cuántas veces pasó cada uno.
 
-El runner le crea a `evidence/` su propio `.gitignore`, para que nunca termine en un commit.
+`evidence/` y la carpeta de cada corrida traen su propio `.gitignore`, para que nunca terminen en un commit.
 
 ## Versión de Maestro
 

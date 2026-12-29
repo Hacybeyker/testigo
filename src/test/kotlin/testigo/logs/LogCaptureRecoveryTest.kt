@@ -19,7 +19,6 @@ import testigo.process.CommandResult
 import testigo.process.CommandRunner
 import testigo.redact.RedactRules
 import testigo.redact.Redactor
-import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
@@ -137,12 +136,12 @@ class LogCaptureRecoveryTest {
         val launched = mutableListOf<Process>()
         val flowPath = tmp.resolve("flows").createDirectories().resolve("uno.yaml").also { it.writeText("appId: com.empresa.app\n---\n- launchApp\n") }
         val flow = FlowFile(flowPath, FlowHeader(appId = "com.empresa.app", name = null))
-        // Un maestro que no existe: ProcessBuilder.start() lanza IOException, como cualquier fallo de Maestro que no es un flow fallido.
+        // Un maestro que no existe: no es un flow fallido, y la corrida no llega a finish().
         val executor = FlowExecutor(MaestroCli(tmp.resolve("no-hay-maestro")), logs = { capture(logd, raws, launched) })
 
-        assertThrows(IOException::class.java) {
-            executor.run(listOf(flow), "NJ4", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
-        }
+        val result = executor.run(listOf(flow), "NJ4", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+
+        assertTrue(result.aborted!!.startsWith("No se pudo ejecutar Maestro"), result.aborted)
 
         assertEquals(original, logd.sizes, "los buffers vuelven a como estaban: la corrida no llegó a finish()")
         assertTrue(launched.single().waitFor(5, TimeUnit.SECONDS), "el adb logcat se cerró")
@@ -282,7 +281,9 @@ class LogCaptureRecoveryTest {
         val owner = sleeper() // el pid está vivo, pero lo tiene un proceso que arrancó mucho después de la corrida anotada
         val orphan = fakeLogcat()
         store.write(store.file(owner.pid()), recordOf(owner.pid(), startOf(owner) - 3_600_000, orphan))
-        assertEquals(1, StaleCapture.close(store, "NJ4") { true }.size, "su dueño de verdad ya no existe: cierra el logcat")
+        // Falló una vez en una corrida completa y no se pudo repetir: los datos del proceso, para saber por qué si vuelve a pasar.
+        val facts = Identity.facts(orphan.toHandle())
+        assertEquals(1, StaleCapture.close(store, "NJ4") { true }.size, "su dueño de verdad ya no existe: cierra el logcat. ${store.entries()} $facts")
         assertTrue(orphan.waitFor(5, TimeUnit.SECONDS))
 
         val stillOrphan = fakeLogcat()

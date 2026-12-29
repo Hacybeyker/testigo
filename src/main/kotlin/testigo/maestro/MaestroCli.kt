@@ -4,6 +4,7 @@ import testigo.TestigoException
 import testigo.policy.MaestroProcess
 import testigo.process.Cleanup
 import testigo.util.userHome
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -13,7 +14,6 @@ import kotlin.io.path.readText
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
-import java.io.IOException
 
 /** Una invocación de `maestro test` para un solo flow. */
 data class MaestroTest(
@@ -77,7 +77,11 @@ class MaestroCli(
             .redirectErrorStream(true)
             .redirectOutput(test.console.toFile())
         // Un kill a testigo no le llega a Maestro (Ctrl+C en la terminal, sí): sin esto seguiría tocando el dispositivo.
-        val process = Cleanup.start(builder::start) { close(it.toHandle(), closeGrace) }
+        val process = try {
+            Cleanup.start(builder::start) { close(it.toHandle(), closeGrace) }
+        } catch (e: IOException) {
+            throw TestigoException("No se pudo ejecutar Maestro (${executable.fileName}): ${e.message}. Revisa testigo doctor.")
+        }
         onStart(process.toHandle())
         try {
             if (!process.waitFor(test.timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) {

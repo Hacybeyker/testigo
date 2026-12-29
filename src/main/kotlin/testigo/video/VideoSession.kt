@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import testigo.maestro.FlowFile
 import testigo.process.Cleanup
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.file.Path
 import java.util.UUID
@@ -54,15 +55,20 @@ class VideoSession(private val recorder: Recorder, flow: FlowFile, appId: String
         val base = "http://127.0.0.1:${server.address.port}"
         // Con el pid: dos corridas a la vez sobre la misma suite (una por dispositivo) no se pisan el wrapper.
         deleteStale(flow.path)
-        val copy = VideoFlow.copy(
-            text = flow.path.readText(),
-            fileName = flow.path.nameWithoutExtension,
-            appId = appId,
-            startUrl = "$base/start?$TOKEN_QUERY$token",
-            stopUrl = "$base/stop?$TOKEN_QUERY$token",
-        )
-        wrapper = copy?.let { flow.path.resolveSibling("$PREFIX${ProcessHandle.current().pid()}-${flow.path.fileName}").apply { writeText(it) } }
-        if (copy == null) error = "no pude agregar los avisos de la grabación a la configuración del flow (lo que va antes de ---)"
+        wrapper = try {
+            VideoFlow.copy(
+                text = flow.path.readText(),
+                fileName = flow.path.nameWithoutExtension,
+                appId = appId,
+                startUrl = "$base/start?$TOKEN_QUERY$token",
+                stopUrl = "$base/stop?$TOKEN_QUERY$token",
+            )?.let { copy -> flow.path.resolveSibling("$PREFIX${ProcessHandle.current().pid()}-${flow.path.fileName}").apply { writeText(copy) } }
+        } catch (e: IOException) {
+            // Su hilo no dejaría terminar a testigo.
+            server.stop(0)
+            throw e
+        }
+        if (wrapper == null) error = "no pude agregar los avisos de la grabación a la configuración del flow (lo que va antes de ---)"
         // Si la corrida se corta (Ctrl+C), el wrapper no debe quedar junto al flow.
         Cleanup.register(this) {
             server.stop(0)

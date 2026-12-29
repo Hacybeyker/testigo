@@ -74,6 +74,7 @@ object RunResultRenderer {
                 }
                 network.note?.let { appendLine("      ! red: $it") }
             }
+            flow.evidenceNote?.let { appendLine("      ! lo de Maestro no se guardó entero: $it") }
             flow.videos.forEach { appendLine("      video: ${it.displayFrom(cwd)}") }
             flow.videoNote?.let { appendLine("      ! video: $it") }
             flow.logsNote?.let { appendLine("      ! logs: $it") }

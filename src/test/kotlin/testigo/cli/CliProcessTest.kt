@@ -49,6 +49,7 @@ class CliProcessTest {
             "bin/maestro",
             """
             [ "${'$'}1" = --version ] && { echo 2.11.0; exit 0; }
+            [ -f '$device/maestro.sh' ] && . '$device/maestro.sh'
             while [ ${'$'}# -gt 0 ]; do
                 case "${'$'}1" in --output) report=${'$'}2; shift ;; --test-output-dir) out=${'$'}2; shift ;; esac
                 shift
@@ -245,5 +246,16 @@ class CliProcessTest {
         assertEquals(143, code, output)
         assertFalse(install.isAlive, "seguiría cambiando la app del dispositivo")
         assertFalse("Error" in output || "Exception" in output, output)
+    }
+
+    @Test
+    fun `si no se puede escribir el resumen, la consola igual dice como termino cada flow`() {
+        device.resolve("maestro.sh").writeText("mkdir \"$(echo ../evidence/2*)/summary.md\"\n")
+
+        val (code, output) = run()
+
+        assertEquals(2, code, output)
+        assertTrue("No se pudo escribir el resumen de la corrida: " in output && "1 de 1 flows pasaron" in output, output)
+        assertFalse("Exception" in output, output)
     }
 }

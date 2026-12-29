@@ -53,8 +53,10 @@ import testigo.redact.Redactor
 import testigo.report.Git
 import testigo.report.RunContext
 import testigo.report.RunReport
+import testigo.util.detail
 import testigo.video.Recorder
 import testigo.video.ScreenRecorder
+import java.io.IOException
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 import kotlin.io.path.exists
@@ -350,22 +352,28 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
             runSuffix = Git.runSuffix(git),
             repeat = plan.repeat,
         )
-        val report = RunReport.write(
-            result,
-            RunContext(
-                profile = plan.profile.value.cliName,
-                device = preflight.device,
-                app = preflight.app,
-                maestroVersion = installed,
-                git = git,
-                options = options(plan),
-                ci = plan.ci,
-            ),
-            cwd,
-            rules?.let { Redactor(it, terminalEnv + plan.env.values) } ?: Redactor.NONE,
-        )
-        echo(RunResultRenderer.render(result, cwd, report.summary))
+        val report = try {
+            RunReport.write(
+                result,
+                RunContext(
+                    profile = plan.profile.value.cliName,
+                    device = preflight.device,
+                    app = preflight.app,
+                    maestroVersion = installed,
+                    git = git,
+                    options = options(plan),
+                    ci = plan.ci,
+                ),
+                cwd,
+                rules?.let { Redactor(it, terminalEnv + plan.env.values) } ?: Redactor.NONE,
+            )
+        } catch (e: IOException) {
+            echo("! No se pudo escribir el resumen de la corrida: ${e.detail(result.dir)}", err = true)
+            null
+        }
+        echo(RunResultRenderer.render(result, cwd, report?.summary))
         if (result.exitCode != ExitCode.OK) throw ProgramResult(result.exitCode.code)
+        if (report == null) throw ProgramResult(ExitCode.ENVIRONMENT.code)
     }
 
     /** Sin flags de selección, con `--ci` apagado y en una terminal: se pregunta qué ejecutar. */

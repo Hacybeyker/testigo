@@ -19,9 +19,14 @@ import testigo.redact.RawEvidence
 import testigo.redact.RedactRules
 import testigo.redact.Redactor
 import testigo.report.SelfContainedReport
+import testigo.util.deleteTree
+import testigo.util.detail
+import testigo.util.ensureDirectory
+import testigo.util.reason
 import testigo.video.Recorder
 import testigo.video.VideoOutcome
 import testigo.video.VideoSession
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -85,6 +90,8 @@ data class FlowResult(
     val deviceNote: String? = null,
     /** Cómo se muestra: el `name` tal cual. [name] es el de la carpeta. */
     val title: String = name,
+    /** Por qué no se pudo guardar lo de Maestro (un disco lleno, por ejemplo). El resultado del flow vale igual. */
+    val evidenceNote: String? = null,
 )
 
 data class RunResult(
@@ -129,6 +136,7 @@ data class RunResult(
     val missing: List<MissingEvidence>
         get() = flows.flatMap { flow ->
             listOfNotNull(
+                flow.evidenceNote?.let { ("Maestro" to it) to flow },
                 flow.network?.note?.let { ("Red" to it) to flow },
                 flow.logsNote?.let { ("Logs" to it) to flow },
                 flow.videoNote?.let { ("Video" to it) to flow },
@@ -152,7 +160,7 @@ data class RunResult(
         }
 }
 
-/** [what] (`Red`, `Logs` o `Video`) no está completo en [runs], por [reason]. */
+/** [what] (`Maestro`, `Red`, `Logs` o `Video`) no está completo en [runs], por [reason]. */
 data class MissingEvidence(val what: String, val reason: String, val runs: List<String>)
 
 /** Las corridas de un flow con `--repeat`: si pasó siempre, a veces o nunca. */
@@ -269,6 +277,11 @@ class FlowExecutor(
                     aborted = e.message
                     progress("  ✗ ${e.message}")
                     break@rounds
+                } catch (e: IOException) {
+                    Cleanup.settle()
+                    aborted = "$name no se pudo empezar: ${e.detail(evidenceRoot)}"
+                    progress("  ✗ $aborted")
+                    break@rounds
                 }
                 freshDriver = result.timedOut || result.deviceNote != null
                 results += result
@@ -281,6 +294,12 @@ class FlowExecutor(
                 val timedOut = if (result.timedOut) " · cortado por el tiempo máximo" else ""
                 progress("  ${result.status.symbol} ${result.status.label}$crash$timedOut · ${format(result.duration)}$leaks")
                 result.deviceNote?.let { progress("  ! $it") }
+                if (result.evidenceNote != null) {
+                    // Un disco lleno o una carpeta de solo lectura: los siguientes tampoco se podrían guardar.
+                    aborted = "la evidencia de $name no se pudo guardar: ${result.evidenceNote}"
+                    progress("  ✗ $aborted")
+                    break@rounds
+                }
             }
         }
         return RunResult(
@@ -320,7 +339,15 @@ class FlowExecutor(
         }
         val rawOutput = work.resolve(RAW_OUTPUT).createDirectories()
         val console = work.resolve(RAW_CONSOLE)
-        val video = recording?.let { VideoSession(it, flow, appId) }
+        var noVideo: String? = null
+        val video = recording?.let {
+            try {
+                VideoSession(it, flow, appId)
+            } catch (e: IOException) {
+                noVideo = "no se grabó video: para grabar hay que escribir un archivo temporal junto al flow, y no se pudo (${e.reason()})"
+                null
+            }
+        }
         stale?.record(process = null, work, video?.remote, video?.wrapper)
         val logCollector = logs?.invoke(device)
         val networkCollector = network?.invoke(device)
@@ -375,15 +402,25 @@ class FlowExecutor(
         logOutcome?.note?.let { progress("  ! logcat: $it") }
         val networkOutcome = networkCollector?.let { orNote({ note -> NetworkOutcome(note = note) }) { it.finish(dir, redactor) } }
         var stepsFile: Path? = null
-        var bodySkipped = false
-        val screenshotFile = captured?.let { Files.move(it, dir.resolve(SCREENSHOT), StandardCopyOption.REPLACE_EXISTING) }
+        // Desde aquí, un error de archivos no borra el resultado: el flow ya corrió.
+        var evidenceNote: String? = null
+        fun <T> saving(action: () -> T): T? = try {
+            action()
+        } catch (e: IOException) {
+            evidenceNote = evidenceNote ?: e.detail(dir.parent)
+            null
+        }
+        val screenshotFile = captured?.let { saving { Files.move(it, dir.resolve(SCREENSHOT), StandardCopyOption.REPLACE_EXISTING) } }
         val lastStep = if (outcome.timedOut) LastStep.describe(rawOutput, terminalEnv + env, redactor::text) else null
-        val consoleText = try {
+        // Antes de recoger, que con --keep-raw mueve los crudos: el motivo de un fallo tiene que salir aunque no se pueda guardar nada.
+        val consoleText = saving { console.takeIf { it.exists() }?.let { redactor.text(EvidenceFiles.read(it)) } }.orEmpty()
+        var bodySkipped = false
+        try {
             // Antes de recoger: con --keep-raw, collect() mueve los crudos de donde se leen los pasos.
-            val commands = commandsJson(rawOutput)
-            stepsFile = stepNetwork(name, networkOutcome, dir, commands, redactor)
+            val commands = saving { commandsJson(rawOutput) }
+            stepsFile = saving { stepNetwork(name, networkOutcome, dir, commands, redactor) }
             bodySkipped = outcome.exitCode == 0 && commands != null && FlowBody.skipped(commands, flow.path)
-            collect(dir, work, redactor, copyName = video?.wrapper?.nameWithoutExtension, flowName = flow.path.nameWithoutExtension)
+            saving { collect(dir, work, redactor, consoleText, copyName = video?.wrapper?.nameWithoutExtension, flowName = flow.path.nameWithoutExtension) }
         } finally {
             deleteTree(work)
             Cleanup.unregister(work)
@@ -396,7 +433,7 @@ class FlowExecutor(
                 "Maestro quedó colgado o el flow es más largo; si es lo segundo, sube --flow-timeout"
             bodySkipped -> "Maestro terminó bien, pero no ejecutó los comandos del flow (lo que va después de ---): solo los de onFlowStart y " +
                 "onFlowComplete. No probó nada"
-            outcome.exitCode == 0 && hasReport -> null
+            outcome.exitCode == 0 && (hasReport || evidenceNote != null) -> null
             outcome.exitCode == 0 -> "Maestro terminó sin generar report.html"
             else -> lastLines(consoleText) ?: "Maestro terminó con código ${outcome.exitCode}"
         }
@@ -418,7 +455,7 @@ class FlowExecutor(
         val reason = (listOfNotNull(deviceNote?.takeIf { failure.isNotEmpty() }?.let { "$it: no lo tomes como un defecto de la app" }) + failure)
             .takeIf { it.isNotEmpty() }
             ?.joinToString("\n")
-        val scan = rules?.let { LeakScanner.scan(dir, redactor) }
+        val scan = rules?.let { saving { LeakScanner.scan(dir, redactor) } }
         return FlowResult(
             name = name,
             flow = flow,
@@ -428,7 +465,7 @@ class FlowExecutor(
             report = report.takeIf { hasReport },
             reason = reason,
             videos = videoOutcome?.files.orEmpty(),
-            videoNote = videoOutcome?.note,
+            videoNote = noVideo ?: videoOutcome?.note,
             logsNote = logOutcome?.note,
             logcat = logOutcome?.logcat,
             crash = logOutcome?.crash,
@@ -443,6 +480,7 @@ class FlowExecutor(
             timedOut = outcome.timedOut,
             screenshot = screenshotFile,
             deviceNote = deviceNote,
+            evidenceNote = evidenceNote,
         )
     }
 
@@ -458,7 +496,7 @@ class FlowExecutor(
     private fun <T> orNote(failed: (String) -> T, action: () -> T): T = try {
         action()
     } catch (e: Exception) {
-        failed(e.message ?: e.javaClass.simpleName)
+        failed((e as? IOException)?.reason() ?: e.message ?: e.javaClass.simpleName)
     }
 
     /**
@@ -467,7 +505,7 @@ class FlowExecutor(
      * Los binarios (capturas) se copian tal cual: no se pueden sanitizar. Sin `--redact`, todo: lo que no es UTF-8 se perdería.
      * Al grabar, Maestro corrió [copyName]: el reporte dice el nombre del flow de verdad, [flowName]. Sin extensión, que es como lo escribe Maestro.
      */
-    private fun collect(dir: Path, work: Path, redactor: Redactor, copyName: String?, flowName: String): String {
+    private fun collect(dir: Path, work: Path, redactor: Redactor, console: String, copyName: String?, flowName: String) {
         val target = dir.resolve("maestro").createDirectories()
         val output = work.resolve(RAW_OUTPUT)
         val root = output.listDirectoryEntries().singleOrNull()?.takeIf { it.isDirectory() } ?: output
@@ -487,9 +525,7 @@ class FlowExecutor(
             walk(work.resolve(RAW_SESSION)).firstOrNull { it.fileName.toString() == LastStep.LOG }?.let { copy(it, target.resolve(LastStep.LOG)) }
         }
 
-        val console = work.resolve(RAW_CONSOLE)
-        val text = if (console.exists()) redactor.text(EvidenceFiles.read(console)) else ""
-        target.resolve("console.txt").writeText(text)
+        target.resolve("console.txt").writeText(console)
 
         val report = work.resolve(RAW_REPORT)
         if (report.isRegularFile()) {
@@ -503,7 +539,6 @@ class FlowExecutor(
                 RawEvidence.keepOrDelete(file, dir, "maestro/" + work.relativize(file).toString(), keep = true)
             }
         }
-        return text
     }
 
     /**
@@ -523,10 +558,18 @@ class FlowExecutor(
 
     private fun commandsJson(output: Path): String? = walk(output).firstOrNull { it.fileName.toString() == COMMANDS_FILE }?.let(EvidenceFiles::read)
 
-    private fun createRunDir(root: Path, base: String): Path {
-        root.createDirectories()
-        // La evidencia trae tokens y datos de la app: nunca debe terminar en un commit, aunque falte en el .gitignore.
-        root.resolve(".gitignore").takeIf { !it.exists() }?.writeText(GITIGNORE)
+    private fun createRunDir(root: Path, base: String): Path = try {
+        val new = !root.exists()
+        root.ensureDirectory()
+        // La evidencia trae tokens y datos de la app: nunca debe terminar en un commit. El de la raíz, solo si la carpeta es de
+        // testigo: con `--out .` haría que git ignore la suite entera.
+        if (new) root.resolve(".gitignore").writeText(GITIGNORE)
+        newRunDir(root, base).also { it.resolve(".gitignore").writeText(GITIGNORE) }
+    } catch (e: IOException) {
+        throw TestigoException("No se pudo crear la carpeta de la evidencia: ${e.detail(root)}. Elige otra con --out o evidence.dir.")
+    }
+
+    private fun newRunDir(root: Path, base: String): Path {
         var dir = root.resolve(base)
         var suffix = 2
         while (true) {
@@ -544,8 +587,8 @@ class FlowExecutor(
         private const val COMMANDS_FILE = "commands.json"
         internal const val GITIGNORE = "# Generado por testigo: la evidencia no se sube al repo.\n*\n"
 
-        /** Lo que `RunReport` escribe en la carpeta de la corrida, junto a las de los flows. */
-        private val RUN_FILES = setOf("summary.md", "metadata.json", "junit.xml")
+        /** Los archivos de testigo en la carpeta de la corrida, junto a las de los flows. */
+        private val RUN_FILES = setOf("summary.md", "metadata.json", "junit.xml", ".gitignore")
         private const val RAW_OUTPUT = "output"
         private const val RAW_SESSION = "session"
         private const val RAW_CONSOLE = "console.txt"
@@ -565,6 +608,8 @@ class FlowExecutor(
                     .replace(ACCENTS, "")
                     .replace(Regex("[^A-Za-z0-9._-]+"), "_")
                     .trim('_')
+                    // Un nombre de carpeta admite 255 bytes, y adentro todavía van rutas largas.
+                    .take(MAX_NAME)
                     .takeUnless { name -> name.all { it == '.' } } ?: "flow"
                 val name = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base-$it" }.first { it.lowercase() !in used }
                 used += name.lowercase()
@@ -581,6 +626,7 @@ class FlowExecutor(
             return titles.mapIndexed { index, title -> title.takeIf { it.isNotEmpty() && titles.count(it::equals) == 1 } ?: names[index] }
         }
 
+        private const val MAX_NAME = 80
         private val FAILURE_MARKERS = listOf("[Failed]", "❌", "Assertion is false", "Element not found", "Error", "Exception")
 
         /** Lo que dice la consola de Maestro sobre el fallo: las líneas con error o, si no hay, las últimas. */
@@ -601,9 +647,15 @@ class FlowExecutor(
             }
         }
 
+        /**
+         * Tiene los crudos sin sanitizar: se insiste, porque algo que lanzó Maestro puede seguir escribiendo ahí. Si aun así no se
+         * puede, no es motivo para perder la corrida.
+         */
         private fun deleteTree(path: Path) {
-            if (!path.exists()) return
-            Files.walk(path).use { stream -> stream.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
+            repeat(3) { attempt ->
+                if (attempt > 0) Thread.sleep(100)
+                if (runCatching { path.deleteTree() }.isSuccess) return
+            }
         }
     }
 }

@@ -276,6 +276,7 @@ object RunReport {
                     },
                 )
             },
+            "evidence_note" to flow.evidenceNote,
             "network_note" to flow.network?.note,
             "logs_note" to flow.logsNote,
             "video_note" to flow.videoNote,

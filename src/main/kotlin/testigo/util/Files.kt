@@ -62,6 +62,12 @@ fun IOException.reason(): String = when (this) {
     else -> message ?: javaClass.simpleName
 }
 
+/** El motivo y el archivo, desde [root] si está ahí: `No space left on device (login/logcat.txt)`. */
+fun IOException.detail(root: Path): String {
+    val file = (this as? FileSystemException)?.let { it.otherFile ?: it.file }?.let(Path::of) ?: return reason()
+    return "${reason()} (${if (file.startsWith(root)) root.relativize(file) else file})"
+}
+
 /** El texto del archivo; si no se puede leer, un error con el nombre [shown] y el motivo, sin stacktrace. */
 fun Path.readTextOrFail(shown: String = toString()): String = try {
     readText()
