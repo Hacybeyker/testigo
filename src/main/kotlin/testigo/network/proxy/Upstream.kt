@@ -1,6 +1,7 @@
 package testigo.network.proxy
 
 import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
@@ -33,11 +34,14 @@ internal class Upstream(
     /** A dónde ir de verdad: `10.0.2.2` de un emulador es esta máquina. */
     private val redirect: (String, Int) -> InetSocketAddress? = { _, _ -> null },
     private val trust: Array<TrustManager> = systemTrust(),
+    /** Cómo se llega a un puerto del `127.0.0.1` del dispositivo. */
+    private val deviceLoopback: (Int) -> InetSocketAddress = { throw IOException("127.0.0.1 es el dispositivo, y no hay cómo llegar") },
+    private val resolve: (String) -> InetAddress = InetAddress::getByName,
 ) {
     fun connect(host: String, port: Int, tls: Boolean): Route {
-        val local = redirect(host, port)
+        val local = redirect(host, port) ?: if (isLoopback(host)) deviceLoopback(port) else null
         val proxy = if (local == null) proxyFor(host, tls) else null
-        val socket = open(local ?: proxy?.address ?: InetSocketAddress(host, port), host)
+        val socket = open(local ?: proxy?.address ?: resolved(host, port), host)
         if (proxy == null) return Route(socket, absolute = false)
         if (!tls) return Route(socket, absolute = true)
         try {
@@ -50,6 +54,23 @@ internal class Upstream(
             throw e
         }
         return Route(socket, absolute = false)
+    }
+
+    /**
+     * Un nombre cualquiera puede apuntar a `127.0.0.1`. Se decide con la dirección a la que se va a conectar, y no con el
+     * nombre: si no, una app llegaría a lo que esta máquina solo escucha para sí misma.
+     */
+    private fun resolved(host: String, port: Int): InetSocketAddress {
+        val address = resolve(host)
+        return if (address.isLoopbackAddress || address.isAnyLocalAddress) deviceLoopback(port) else InetSocketAddress(address, port)
+    }
+
+    /** Lo que ya dice que es `127.0.0.1` sin preguntarle a un DNS: `localhost`, `127.1` o `::1`. */
+    private fun isLoopback(host: String): Boolean {
+        if (host.equals("localhost", ignoreCase = true) || host.endsWith(".localhost", ignoreCase = true)) return true
+        if (!LITERAL.matches(host)) return false
+        val address = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return false
+        return address.isLoopbackAddress || address.isAnyLocalAddress
     }
 
     fun tls(socket: Socket, host: String, port: Int): SSLSocket {
@@ -111,6 +132,9 @@ internal class Upstream(
 
     companion object {
         private const val CONNECT_TIMEOUT_MS = 15_000
+
+        /** Una dirección escrita con números: Java la lee sin salir a la red. */
+        private val LITERAL = Regex("""\d+(?:\.\d+){0,3}|[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*""")
 
         private fun systemTrust(): Array<TrustManager> =
             TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(null as KeyStore?) }.trustManagers

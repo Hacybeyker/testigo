@@ -61,7 +61,7 @@ class ProxyCapture(
         val loopback = DeviceLoopback(adb, serial, runner)
         val proxy = InterceptingProxy(
             authority = session.authority,
-            upstream = Upstream(environment, { host, port -> redirect(host, port, loopback) }),
+            upstream = Upstream(environment, ::machine, deviceLoopback = loopback::address),
             reads = { host -> if (hosts.isEmpty()) !isGoogle(host) else filter.accepts(host) },
             sealed = Unread.BUILD.takeIf { session.sealed },
             memory = session.memory,
@@ -117,12 +117,9 @@ class ProxyCapture(
             "no se pudo leer $shown: ${reason.reason}" + reason.remedy?.let { " ($it)" }.orEmpty()
         }.joinToString("; ").ifEmpty { null }
 
-    private fun redirect(host: String, port: Int, loopback: DeviceLoopback): InetSocketAddress? = when {
-        host.equals("localhost", ignoreCase = true) || host == "127.0.0.1" || host == "::1" -> loopback.address(port)
-        // Los nombres con los que un emulador llama a la máquina donde corre.
-        session.emulator && host in MACHINE -> InetSocketAddress(InetAddress.getLoopbackAddress(), port)
-        else -> null
-    }
+    /** Los nombres con los que un emulador llama a la máquina donde corre. */
+    private fun machine(host: String, port: Int): InetSocketAddress? =
+        if (session.emulator && host in MACHINE) InetSocketAddress(InetAddress.getLoopbackAddress(), port) else null
 
     companion object {
         private const val SETTLE_MS = 2_000L
