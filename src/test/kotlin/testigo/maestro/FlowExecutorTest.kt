@@ -34,6 +34,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readLines
+import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -74,6 +75,7 @@ class FlowExecutorTest {
             echo "{}" > "${'$'}out/2026-10-16_143012/${'$'}name/commands.json"
             case "${'$'}name" in *captura*) mkdir -p "${'$'}out/2026-10-16_143012/${'$'}name/takeScreenshot/antes"; printf 'PNG' > "${'$'}out/2026-10-16_143012/${'$'}name/takeScreenshot/antes/paso1.png";; esac
             case "${'$'}name" in *pasos*) cp "${'$'}(dirname "${'$'}0")/commands-pasos.json" "${'$'}out/2026-10-16_143012/${'$'}name/commands.json";; esac
+            printf 'a\377\376b' > "${'$'}out/2026-10-16_143012/bytes.txt"
             mkdir -p "${'$'}out/2026-10-16_143012/${'$'}name/logs"
             echo "logs de otras apps" > "${'$'}out/2026-10-16_143012/${'$'}name/logs/device-logcat.txt"
             echo "<html>reporte</html>" > "${'$'}report"
@@ -273,6 +275,9 @@ class FlowExecutorTest {
         assertEquals(ExitCode.OK, result.exitCode)
         assertEquals(EvidenceStatus.SIN_SANITIZAR, result.evidenceStatus)
         assertTrue(result.flows.single().dir.resolve("maestro/console.txt").readText().contains("Respuesta: $JWT"))
+        // Byte a byte: lo que no es UTF-8 no se cambia por un signo de reemplazo.
+        val bytes = result.flows.single().dir.resolve("maestro/bytes.txt").readBytes()
+        assertEquals(listOf<Byte>(97, -1, -2, 98), bytes.toList())
     }
 
     @Test

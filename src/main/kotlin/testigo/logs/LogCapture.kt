@@ -9,6 +9,7 @@ import testigo.redact.Redactor
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import kotlin.io.path.copyTo
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
@@ -107,7 +108,10 @@ class LogCapture(
             if (!it.waitFor(5, TimeUnit.SECONDS)) it.destroyForcibly()
         }
         val logcat = raw?.takeIf { it.exists() }?.let { file ->
-            dir.resolve("logcat.txt").also { it.writeText(redactor.text(EvidenceFiles.read(file))) }
+            dir.resolve("logcat.txt").also {
+                // Sin sanitizar, byte a byte: un log puede traer bytes que no son UTF-8.
+                if (redactor.active) it.writeText(redactor.text(EvidenceFiles.read(file))) else file.copyTo(it, overwrite = true)
+            }
         }
         raw?.let { RawEvidence.keepOrDelete(it, dir, "logcat.txt", keepRaw) }
 

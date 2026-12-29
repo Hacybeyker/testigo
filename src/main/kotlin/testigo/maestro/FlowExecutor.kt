@@ -377,7 +377,7 @@ class FlowExecutor(
     /**
      * Pasa lo de Maestro a la carpeta del flow, sanitizado: `report.html` (además autocontenido) y, en
      * `<flow>/maestro/`, lo que escribió en `--test-output-dir` (que agrega una carpeta con fecha) y su consola.
-     * Los binarios (capturas) se copian tal cual: no se pueden sanitizar.
+     * Los binarios (capturas) se copian tal cual: no se pueden sanitizar. Sin `--redact`, todo: lo que no es UTF-8 se perdería.
      */
     private fun collect(dir: Path, work: Path, redactor: Redactor): String {
         val target = dir.resolve("maestro").createDirectories()
@@ -389,7 +389,7 @@ class FlowExecutor(
         files.forEach { file ->
             val destination = target.resolve(root.relativize(file).toString())
             destination.parent.createDirectories()
-            if (EvidenceFiles.isText(file)) {
+            if (redactor.active && EvidenceFiles.isText(file)) {
                 destination.writeText(redactor.document(EvidenceFiles.read(file)))
             } else {
                 Files.copy(file, destination, StandardCopyOption.REPLACE_EXISTING)

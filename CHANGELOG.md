@@ -34,6 +34,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - La nota de por qué no hay red distingue una app que aún no guardó nada de un error de `adb`, y si `network.chucker_db` no existe, nombra la base que sí hay.
 - El `#n` de una llamada en `network-steps.txt` es el mismo que en `network.txt`, y el HAR trae el destino de una redirección.
 - `junit.xml` es XML válido aunque el motivo de un fallo traiga caracteres que XML no admite, y la rama y el commit son los de la app también cuando `testigo` corre desde un hook de git.
+- Sin `--redact`, los logs y los archivos de Maestro se copian byte a byte: los que no eran UTF-8 cambiaban.
 
 ## 0.4.0 - 2026-11-09
 
