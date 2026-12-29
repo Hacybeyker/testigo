@@ -164,7 +164,7 @@ Qué revisa y qué hace con cada cosa:
 | **Debug key** (`~/.android/debug.keystore`) | La crea con `keytool`, igual que Android Studio. Con ella se firman los APKs que salen de un AAB. |
 | **Terminal** | Escribe `~/.testigo/env.sh` con `JAVA_HOME`, `ANDROID_HOME`, las variables `MAESTRO_*` que dejan a Maestro sin analytics, y las carpetas de `testigo`, `maestro` y `adb` en el PATH (para `testigo`, `~/.testigo/cli/current/bin`, que sigue a cada actualización). Agrega al final de `~/.zshrc` una línea que lo carga, y antes guarda una copia del original en `~/.zshrc.testigo-backup`. |
 
-**Licencia del Android SDK.** Antes de instalar, `sdkmanager` muestra la licencia de Google y pregunta si la aceptas: escribe `y`. `testigo` nunca la acepta por ti; si dices que no, no se instala nada.
+**Licencia del Android SDK.** Antes de instalar, `sdkmanager` muestra la licencia de Google y pregunta si la aceptas: escribe `y`. El de las command-line tools más nuevas ya no la muestra: en ese caso `testigo setup` te da el enlace y te pregunta. `testigo` nunca la acepta por ti: si dices que no, o si con ellas usas `--yes`, no se instala nada del SDK. Es normal que `sdkmanager` avise que está obsoleto.
 
 **Lo que se descarga.** Cada archivo sale de su sitio oficial, por HTTPS, y se verifica con su SHA-256 antes de usarlo. Si no coincide, se borra sin usar.
 

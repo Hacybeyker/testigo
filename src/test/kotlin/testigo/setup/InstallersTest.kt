@@ -241,6 +241,25 @@ class InstallersTest {
     }
 
     @Test
+    fun `con el sdkmanager que ya no muestra la licencia, sin un sí no instala nada, y con él no manda datos de uso`() {
+        val root = tmp.resolve("sdk")
+        androidCliWrapper(root.resolve("cmdline-tools/latest/bin"))
+        val shell = FakeSetupShell()
+        val installer = AndroidSdkInstaller(FakeFetcher(emptyMap()), shell, emptyMap())
+        val packages = listOf("platform-tools", "build-tools;36.0.0")
+
+        val error = assertThrows<TestigoException> { installer.install(root, packages, null, tmp.resolve("jdk"), acceptLicense = { false }) }
+        assertTrue(SDK_LICENSE in error.message.orEmpty() && "testigo setup" in error.message.orEmpty(), error.message)
+        assertTrue(shell.interactive.isEmpty(), "sin el sí no ejecuta nada")
+
+        installer.install(root, packages, null, tmp.resolve("jdk"), acceptLicense = { true })
+        assertEquals(
+            listOf(root.resolve("cmdline-tools/latest/bin/android").toString(), "--no-metrics", "--sdk=$root", "sdk", "install", "platform-tools", "build-tools/36.0.0"),
+            shell.interactive.single().first,
+        )
+    }
+
+    @Test
     fun `sdkmanager recibe el proxy de la terminal, que solo lee en mayusculas`() {
         val root = tmp.resolve("sdk")
         root.resolve("cmdline-tools/latest/bin").createDirectories().resolve("sdkmanager").writeText("#!/bin/sh\n")

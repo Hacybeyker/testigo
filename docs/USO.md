@@ -127,7 +127,7 @@ Prepara la máquina para `testigo`. Revisa cada cosa, muestra qué falta y, con 
 ```bash
 testigo setup           # revisa, te deja elegir qué hacer y pide confirmación
 testigo setup --check   # solo revisa; código 2 si falta algo que testigo necesita
-testigo setup --yes     # hace todo lo pendiente sin preguntar (la licencia del SDK la pide igual sdkmanager)
+testigo setup --yes     # hace todo lo pendiente sin preguntar (la licencia del SDK la aceptas tú igual)
 testigo setup --print-env  # muestra las variables, sin cambiar nada: eval "$(testigo setup --print-env)"
 ```
 
@@ -136,7 +136,7 @@ testigo setup --print-env  # muestra las variables, sin cambiar nada: eval "$(te
 | Java | 17 o más | Usa el que encuentra `bin/testigo`. Si no hay ninguno, `bin/testigo setup` ofrece descargar Eclipse Temurin 21 antes de arrancar la JVM. | `~/.testigo/jdk/current` |
 | Maestro | instalado; con `testigo.yaml`, en su versión | Descarga `maestro.zip` del release oficial y deja `bin/` y `lib/`, como su instalador, sin tocar otros archivos que haya en esa carpeta. De un Maestro anterior cambia `bin/maestro` y todos los `.jar` de `lib/`, porque los carga todos. Con `testigo.yaml`, cambia de versión el Maestro que está ahí, también si lo dejó su instalador oficial. Uno instalado con otra herramienta (Homebrew) no se toca. | `~/.maestro` (o `MAESTRO_DIR`) |
 | Android SDK | carpeta con sus herramientas | Si falta `sdkmanager`, descarga las command-line tools de Google. | `ANDROID_HOME` o `ANDROID_SDK_ROOT`; si no están definidas o esa carpeta no existe, `~/Library/Android/sdk` (macOS) y `~/Android/Sdk` (Linux) |
-| adb, aapt2 | `platform-tools`, `build-tools` | `sdkmanager --sdk_root=<sdk> platform-tools "build-tools;36.0.0"`, solo lo que falta. Antes muestra la licencia del SDK: la aceptas tú. | dentro del SDK |
+| adb, aapt2 | `platform-tools`, `build-tools` | `sdkmanager --sdk_root=<sdk> platform-tools "build-tools;36.0.0"`, solo lo que falta. Antes muestra la licencia del SDK: la aceptas tú. En las command-line tools más nuevas (la 24.0), `sdkmanager` ya no la muestra ni la pide: la pregunta la hace `testigo setup`, y usa el `android` que está al lado con `--no-metrics`, para no mandar datos de uso a Google. Con esas y `--yes`, no la da por aceptada: no instala el SDK y lo dice. | dentro del SDK |
 | Debug key | existe | La crea con `keytool`, igual que Android Studio. Solo hace falta para un AAB. | `~/.android/debug.keystore` |
 | Terminal | las variables ya están | Escribe el entorno y una línea que lo carga en el perfil (ver abajo). | `~/.testigo/env.sh` y el perfil |
 | En el PATH | el `testigo` de la terminal es este | Avisa si otro va antes, como un zip descomprimido a mano. La configuración de la terminal pone este primero. | — |

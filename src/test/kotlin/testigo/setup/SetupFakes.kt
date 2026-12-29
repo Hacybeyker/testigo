@@ -40,7 +40,13 @@ class FakeFetcher(private val files: Map<String, Path>, private val texts: Map<S
     override fun text(url: String): String = texts[url] ?: error("URL inesperada: $url")
 }
 
-/** Procesos de mentira: sdkmanager deja adb y aapt2 en el SDK; keytool crea el keystore. */
+/** El sdkmanager que solo llama al Android CLI: ya no muestra la licencia del SDK, y manda datos de uso a Google. */
+fun androidCliWrapper(bin: Path): Path {
+    bin.createDirectories().resolve("android").writeText("binario")
+    return bin.resolve("sdkmanager").also { it.writeText("#!/bin/sh\nLEGACY_SDKMANAGER=1 \"\$SCRIPT_DIR/android\" --sdk=\"\$SDK_ROOT\" sdk \"\$@\"\n") }
+}
+
+/** Procesos de mentira: sdkmanager y el Android CLI dejan adb y aapt2 en el SDK; keytool crea el keystore. */
 class FakeSetupShell(
     private val sdkmanagerCode: Int = 0,
     private val sdkmanagerInstalls: Boolean = true,
@@ -52,12 +58,12 @@ class FakeSetupShell(
     override fun interactive(command: List<String>, env: Map<String, String>): Int {
         interactive += command to env
         if (command.first() == "curl") return curl(command)
-        if (command.first().endsWith("sdkmanager")) {
+        if (command.first().substringAfterLast('/') in setOf("sdkmanager", "android")) {
             if (sdkmanagerCode != 0 || !sdkmanagerInstalls) return sdkmanagerCode
-            val root = Path.of(command.first { it.startsWith("--sdk_root=") }.removePrefix("--sdk_root="))
+            val root = Path.of(command.first { it.startsWith("--sdk") }.substringAfter('='))
             if ("platform-tools" in command) root.resolve("platform-tools").createDirectories().resolve("adb").writeText("adb")
-            command.firstOrNull { it.startsWith("build-tools;") }?.let {
-                root.resolve("build-tools/${it.removePrefix("build-tools;")}").createDirectories().resolve("aapt2").writeText("aapt2")
+            command.firstOrNull { it.startsWith("build-tools") }?.let {
+                root.resolve(it.replace(';', '/')).createDirectories().resolve("aapt2").writeText("aapt2")
             }
             return 0
         }

@@ -36,6 +36,9 @@ object MaestroRelease {
     fun isVersion(value: String): Boolean = value.matches(Regex("\\d+\\.\\d+\\.\\d+"))
 }
 
+/** Donde Google publica la licencia del Android SDK. */
+const val SDK_LICENSE = "https://developer.android.com/studio/terms"
+
 /**
  * Las command-line tools oficiales del Android SDK (traen `sdkmanager`), con el SHA-256 que publica
  * developer.android.com/studio. Con ellas se instala lo único que usa testigo: platform-tools (`adb`) y build-tools (`aapt2`).

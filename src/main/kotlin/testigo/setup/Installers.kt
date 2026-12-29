@@ -16,6 +16,7 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
+import kotlin.io.path.readText
 import kotlin.io.path.setPosixFilePermissions
 import kotlin.time.Duration.Companion.minutes
 
@@ -104,8 +105,12 @@ class MaestroInstaller(private val downloader: Fetcher, private val progress: (S
 
 /**
  * Lo mínimo del Android SDK que usa testigo, con las herramientas oficiales de Google: si falta `sdkmanager`, descarga
- * las command-line tools en `<sdk>/cmdline-tools/latest`; luego `sdkmanager` instala [packages] y, antes, muestra
+ * las command-line tools en `<sdk>/cmdline-tools/latest`; luego `sdkmanager` instala lo que falta y, antes, muestra
  * la licencia del SDK para que el usuario la acepte (testigo nunca la acepta por él).
+ *
+ * En las más nuevas (la 24.0; la 22.0 no), `sdkmanager` solo llama al Android CLI (`android`), que da la licencia por aceptada y
+ * manda datos de uso a Google. Con esas, la pregunta la hace testigo, y llama directo a `android`: el envoltorio no acepta
+ * `--no-metrics`.
  */
 class AndroidSdkInstaller(
     private val downloader: Fetcher,
@@ -113,7 +118,8 @@ class AndroidSdkInstaller(
     private val terminal: Map<String, String> = System.getenv(),
     private val progress: (String) -> Unit = {},
 ) {
-    fun install(root: Path, packages: List<String>, cmdlineTools: Download?, javaHome: Path) {
+    /** [acceptLicense] pregunta por la licencia cuando `sdkmanager` no lo hace. Sin nadie a quien preguntar, es que no. */
+    fun install(root: Path, packages: List<String>, cmdlineTools: Download?, javaHome: Path, acceptLicense: () -> Boolean = { false }) {
         val created = !root.exists()
         val sdkmanager = sdkmanager(root) ?: try {
             val download = cmdlineTools ?: throw TestigoException("No hay command-line tools del Android SDK para este sistema: instálalo con Android Studio.")
@@ -126,8 +132,24 @@ class AndroidSdkInstaller(
             throw e
         }
         if (packages.isEmpty()) return
-        progress("sdkmanager instala ${packages.joinToString(" y ")} en $root")
-        val code = shell.interactive(listOf(sdkmanager.toString(), "--sdk_root=$root") + packages, mapOf("JAVA_HOME" to javaHome.toString()) + proxy())
+        val androidCli = androidCli(sdkmanager)
+        if (androidCli != null && !acceptLicense()) {
+            throw TestigoException(
+                "No instalé nada en $root: tu sdkmanager ya no muestra la licencia del Android SDK, y aceptarla te toca a ti. " +
+                    "Léela en $SDK_LICENSE. Ejecuta testigo setup en una terminal para aceptarla, o instala lo que falta desde Android Studio.",
+            )
+        }
+        val command = if (androidCli != null) {
+            progress("El Android CLI de tu SDK instala ${packages.joinToString(" y ")} en $root, sin mandar datos de uso a Google")
+            listOf(androidCli.toString(), "--no-metrics", "--sdk=$root", "sdk", "install") + packages.map { it.replace(';', '/') }
+        } else {
+            progress("sdkmanager instala ${packages.joinToString(" y ")} en $root. Si avisa que está obsoleto, es normal.")
+            listOf(sdkmanager.toString(), "--sdk_root=$root") + packages
+        }
+        val code = shell.interactive(command, mapOf("JAVA_HOME" to javaHome.toString()) + proxy())
+        if (code != 0 && androidCli != null) {
+            throw TestigoException("El Android CLI terminó con código $code: revisa lo que dijo arriba. También puedes instalar lo que falta desde Android Studio.")
+        }
         if (code != 0) {
             throw TestigoException(
                 "sdkmanager terminó con código $code. Si no aceptaste la licencia, vuelve a ejecutar testigo setup y acéptala: " +
@@ -177,6 +199,10 @@ class AndroidSdkInstaller(
     }
 
     companion object {
+        /** El `android` que llama [sdkmanager], o null si es el de siempre, que pide aceptar la licencia. */
+        fun androidCli(sdkmanager: Path): Path? =
+            sdkmanager.resolveSibling("android").takeIf { it.isRegularFile() && "LEGACY_SDKMANAGER" in sdkmanager.readText() }
+
         /** `cmdline-tools/latest/bin/sdkmanager` o el de la versión más nueva de `cmdline-tools/`. */
         fun sdkmanager(root: Path, windows: Boolean = false): Path? {
             val name = if (windows) "sdkmanager.bat" else "sdkmanager"

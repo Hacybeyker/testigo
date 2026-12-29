@@ -24,6 +24,7 @@ import testigo.setup.MachineState
 import testigo.setup.MaestroInstaller
 import testigo.setup.MaestroRelease
 import testigo.setup.ProcessSetupShell
+import testigo.setup.SDK_LICENSE
 import testigo.setup.SetupAction
 import testigo.setup.SetupPlan
 import testigo.setup.SetupShell
@@ -46,7 +47,7 @@ class SetupCommand : CliktCommand(name = "setup") {
 
     private val check by option("--check", help = "Solo revisa: no instala ni cambia nada. Termina con código 2 si falta algo que testigo necesita.")
         .flag()
-    private val yes by option("--yes", help = "Hace todo lo pendiente sin preguntar. La licencia del Android SDK la pide igual sdkmanager.")
+    private val yes by option("--yes", help = "Hace todo lo pendiente sin preguntar, también en un script. La licencia del Android SDK la aceptas tú igual.")
         .flag()
     private val printEnv by option(
         "--print-env",
@@ -247,8 +248,13 @@ class SetupFlow(
                     add("  · descarga ${it.url} (${it.size}) y verifica su SHA-256")
                     add("  · deja las command-line tools en ${s.show(action.root.resolve("cmdline-tools/latest"))}")
                 }
-                add("  · sdkmanager instala ${action.packages.joinToString(" y ")} en ${s.show(action.root)}, desde dl.google.com")
-                add("  · antes, sdkmanager te muestra la licencia del Android SDK: escribe y para aceptarla")
+                if (asksLicense(action)) {
+                    add("  · el Android CLI de tu SDK instala ${action.packages.joinToString(" y ")} en ${s.show(action.root)}, desde dl.google.com")
+                    add("  · antes te pregunto si aceptas la licencia del Android SDK: tu sdkmanager ya no la muestra")
+                } else {
+                    add("  · sdkmanager instala ${action.packages.joinToString(" y ")} en ${s.show(action.root)}, desde dl.google.com")
+                    add("  · antes, sdkmanager te muestra la licencia del Android SDK: escribe y para aceptarla")
+                }
             }
             is SetupAction.CreateDebugKeystore -> {
                 add("Debug key")
@@ -291,7 +297,7 @@ class SetupFlow(
                 }
                 is SetupAction.InstallAndroidSdk -> {
                     val sdkmanager = AndroidSdkInstaller(fetcher, shell) { out("  $it") }
-                    sdkmanager.install(action.root, action.packages, action.cmdlineTools, state.javaHome)
+                    sdkmanager.install(action.root, action.packages, action.cmdlineTools, state.javaHome, ::acceptsLicense)
                     out("  ✔ Android SDK en ${state.show(action.root)}")
                     null
                 }
@@ -319,6 +325,16 @@ class SetupFlow(
             out("  ✖ $file${e.reason()}")
             null
         }
+    }
+
+    private fun asksLicense(action: SetupAction.InstallAndroidSdk): Boolean =
+        AndroidSdkInstaller.sdkmanager(action.root)?.let { AndroidSdkInstaller.androidCli(it) } != null
+
+    /** Con `--yes` no hay a quién preguntar: la licencia no se da por aceptada. */
+    private fun acceptsLicense(): Boolean {
+        val asker = asker ?: return false
+        out("  Licencia del Android SDK, de Google: $SDK_LICENSE")
+        return asker.one("¿Aceptas la licencia del Android SDK?", listOf(Choice("Sí, la acepto"), Choice("No, no instalar el SDK"))) == 0
     }
 
     private fun configureTerminal(state: MachineState): String? {
