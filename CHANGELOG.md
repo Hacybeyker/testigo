@@ -45,6 +45,8 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Con un `JAVA_HOME` viejo o roto, `testigo` usa el Java 17 o más del PATH, si lo hay, y lo avisa. Antes terminaba con código 2 sin mirarlo.
 - Instalado con otra `TESTIGO_HOME`, `testigo` la recuerda. Antes, el JDK y la configuración iban a `~/.testigo` y la terminal quedaba fija en la versión con la que se hizo el setup: después de actualizar dos veces, dejaba de existir.
 - `testigo setup --check`, `--print-env` y `--help` ya no ofrecen descargar un JDK cuando falta Java, y el JDK que se descarga se prueba: si no arranca en este sistema, se borra y lo dice. En Alpine sugiere el paquete que sí funciona.
+- `testigo setup`, `doctor` y `run` usan el mismo Android SDK. Con `ANDROID_HOME` vacía o a una carpeta que ya no existe, usan el de la ruta por defecto y `setup` lo avisa: antes ofrecía instalar otro, o `run` no encontraba ninguno.
+- Si `testigo.yaml` tiene un error, `testigo setup` lo dice en vez de ofrecer otra versión de Maestro. Y si `sdkmanager` termina sin instalar lo pedido, es un error.
 
 ## 0.4.0 - 2026-11-09
 

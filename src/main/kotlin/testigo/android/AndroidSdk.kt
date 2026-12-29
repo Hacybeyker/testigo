@@ -30,21 +30,28 @@ data class AndroidSdk(val adb: Path, private val aapt2Path: Path?) {
         ): AndroidSdk {
             val windows = osName.startsWith("Windows", ignoreCase = true)
             val exe = if (windows) ".exe" else ""
-            val root = sequenceOf(env["ANDROID_HOME"], env["ANDROID_SDK_ROOT"])
-                .filterNotNull()
-                .map { Path.of(it) }
-                // sequenceOf(...): un Path también es Iterable<Path>, y `plus(path)` agregaría sus partes.
-                .plus(sequenceOf(defaultRoot(home, env, osName)))
-                .firstOrNull { it.isDirectory() }
+            val root = root(env, home, osName)
 
-            val adb = root?.resolve("platform-tools/adb$exe")?.takeIf { it.isRegularFile() }
+            val adb = root.resolve("platform-tools/adb$exe").takeIf { it.isRegularFile() }
                 ?: fromPath("adb$exe", env)
                 ?: throw TestigoException(
                     "No se encontró adb: instálalo con testigo setup, o define ANDROID_HOME si el Android SDK está en otra carpeta.",
                 )
-            val aapt2 = root?.resolve("build-tools")?.let { latestAapt2(it, exe) }
-            return AndroidSdk(adb, aapt2)
+            return AndroidSdk(adb, latestAapt2(root.resolve("build-tools"), exe))
         }
+
+        /**
+         * La carpeta del SDK para todos los comandos: la primera que existe entre las variables y la ruta por defecto. Si no hay
+         * ninguna, la que pide la variable, o la ruta por defecto: ahí lo instala `testigo setup`.
+         */
+        fun root(env: Map<String, String>, home: Path, osName: String): Path {
+            val candidates = VARIABLES.mapNotNull { name -> env[name]?.takeIf { it.isNotBlank() }?.let { Path.of(it) } } +
+                listOf(defaultRoot(home, env, osName))
+            return candidates.firstOrNull { it.isDirectory() } ?: candidates.first()
+        }
+
+        /** En orden. Una vacía cuenta como no definida: `Path.of("")` sería la carpeta actual. */
+        val VARIABLES = listOf("ANDROID_HOME", "ANDROID_SDK_ROOT")
 
         internal fun latestAapt2(buildTools: Path, exe: String = ""): Path? {
             if (!buildTools.isDirectory()) return null

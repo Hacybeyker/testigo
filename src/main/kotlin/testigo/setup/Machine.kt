@@ -64,7 +64,15 @@ data class MachineState(
     val skill: ClaudeSkill? = null,
     /** La carpeta `bin` que va al PATH: ver [Machine.pathBin]. */
     val pathBin: Path? = appHome?.resolve("bin"),
+    /** Por qué no se sabe qué Maestro pide el `testigo.yaml` de esta carpeta: no se elige otro por su cuenta. */
+    val wantedError: String? = null,
 ) {
+    /** La variable del SDK que apunta a una carpeta que no existe, si se usa otra. */
+    val sdkIgnored: Pair<String, String>?
+        get() = AndroidSdk.VARIABLES.firstNotNullOfOrNull { name ->
+            env[name]?.takeIf { it.isNotBlank() && !Path.of(it).isDirectory() && Path.of(it) != sdkRoot }?.let { name to it }
+        }
+
     /** Un SDK de verdad, no solo la carpeta: tiene alguna de sus herramientas. */
     val sdkExists: Boolean get() = SDK_PARTS.any { sdkRoot.resolve(it).isDirectory() }
     val adbInSdk: Boolean get() = adb != null && adb.startsWith(sdkRoot)
@@ -95,6 +103,7 @@ object Machine {
         appHome: Path? = appHome(env),
         wanted: Pair<String, Path>? = null,
         maestroVersion: (MaestroCli) -> String? = { it.version() },
+        wantedError: String? = null,
     ): MachineState {
         val windows = osName.startsWith("Windows", ignoreCase = true)
         val shellHome = env["HOME"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: home
@@ -111,9 +120,7 @@ object Machine {
         val maestro = runCatching { MaestroCli.locate(env, home, osName) }.getOrNull()
         val installedMaestro = maestro?.let { runCatching { maestroVersion(it) }.getOrNull() }
 
-        val sdkRoot = sequenceOf(env["ANDROID_HOME"], env["ANDROID_SDK_ROOT"])
-            .filterNotNull().filter { it.isNotBlank() }.map { Path.of(it) }.firstOrNull()
-            ?: AndroidSdk.defaultRoot(home, env, osName)
+        val sdkRoot = AndroidSdk.root(env, home, osName)
         val exe = if (windows) ".exe" else ""
         val adb = sdkRoot.resolve("platform-tools/adb$exe").takeIf { it.isRegularFile() }
             ?: runCatching { AndroidSdk.locate(env, home, osName).adb }.getOrNull()
@@ -148,6 +155,7 @@ object Machine {
             cmdlineTools = CommandLineTools.download(osName, arch),
             skill = ClaudeSkill.inspect(env, home, appHome),
             pathBin = pathBin(appHome, state),
+            wantedError = wantedError,
         )
     }
 
@@ -260,6 +268,7 @@ object SetupPlan {
     private fun maestroAction(s: MachineState): SetupAction.InstallMaestro? {
         val dir = s.maestroDir
         return when {
+            s.wantedError != null -> null
             s.maestro == null -> SetupAction.InstallMaestro(s.wantedMaestro, dir, replaces = null)
             // Sin testigo.yaml no se cambia una versión que ya funciona. Uno instalado con otra herramienta (Homebrew) no se toca.
             s.wantedFrom != null && s.maestroManaged && s.maestroVersion != null && s.maestroVersion != s.wantedMaestro ->
@@ -369,7 +378,8 @@ object SetupPlan {
     }
 
     private fun maestro(s: MachineState): Check {
-        val maestro = s.maestro ?: return Check("Maestro", CheckStatus.FAIL, "no está instalado")
+        val unknown = s.wantedError?.let { "no sé qué versión pide esta carpeta: $it" }
+        val maestro = s.maestro ?: return Check("Maestro", CheckStatus.FAIL, "no está instalado", unknown?.let { "Corrígelo y vuelve a ejecutar testigo setup; $it" })
         val installed = s.maestroVersion
             ?: return Check("Maestro", CheckStatus.WARN, "versión desconocida · ${s.show(maestro)}", "Prueba `maestro --version`.")
         val from = s.wantedFrom?.let { "su ${it.fileName}" }
@@ -386,6 +396,12 @@ object SetupPlan {
     }
 
     private fun sdk(s: MachineState): Check = when {
+        s.sdkExists && s.sdkIgnored != null -> Check(
+            "Android SDK",
+            CheckStatus.WARN,
+            "${s.show(s.sdkRoot)} · tu ${s.sdkIgnored?.first} (${s.sdkIgnored?.second}) no existe",
+            "testigo usa este. Corrige o quita esa variable en el archivo donde la defines.",
+        )
         s.sdkExists -> Check("Android SDK", CheckStatus.OK, s.show(s.sdkRoot))
         s.windows -> Check("Android SDK", CheckStatus.FAIL, "no lo encontré en ${s.show(s.sdkRoot)}", "Instálalo con Android Studio.")
         else -> Check("Android SDK", CheckStatus.FAIL, "no lo encontré en ${s.show(s.sdkRoot)}")
