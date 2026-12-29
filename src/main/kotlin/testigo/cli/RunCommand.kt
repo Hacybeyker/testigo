@@ -408,7 +408,8 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
 
     /** Pregunta antes de algo que borra datos. Sin terminal o con --ci, la respuesta es no. */
     private fun confirm(question: String): Boolean {
-        if (ci || System.console() == null) return false
+        // No System.console(): en Java 22 a 24 existe también sin terminal, y un `s` que llega por un pipe borraría datos.
+        if (ci || !terminal.terminalInfo.inputInteractive) return false
         echo("  $question [s/N] ", trailingNewline = false)
         return readlnOrNull()?.trim()?.lowercase() in setOf("s", "si", "sí", "y", "yes")
     }
