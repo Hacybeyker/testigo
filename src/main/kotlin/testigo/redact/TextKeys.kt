@@ -300,7 +300,7 @@ internal object TextKeys {
             val valueMark = markAt(p)
             return when {
                 valueMark != null -> if (keyMark == null && closes(valueMark)) null else quoted(valueMark)
-                text[p] == '{' || text[p] == '[' || text[p] == '(' && keyMark == null && !inFields() -> hit(blockEnd(p), keyMark)
+                text[p] == '{' || text[p] == '[' -> hit(if (keyMark == null) valueEnd(p) else blockEnd(p), keyMark)
                 keyMark != null -> hit(match(SCALAR, p) ?: return null, keyMark)
                 separator == '=' && !inBrackets && inFields() -> hit(fieldEnd(), null)
                 else -> bare()
@@ -322,7 +322,7 @@ internal object TextKeys {
         /** `Authorization: Bearer …`: el resto de la línea o, si está dentro de un string, hasta que ese string cierre. */
         private fun header(separator: Char): KeyHit? {
             if (separator == '=') {
-                if (text[p] in OPENING) return hit(blockEnd(p), null)
+                if (text[p] in OPENING) return hit(valueEnd(p), null)
                 if (inFields()) return hit(fieldEnd(), null)
             }
             var e = p
@@ -353,9 +353,26 @@ internal object TextKeys {
         private fun bare(): KeyHit? {
             val scheme = SCHEME.matcher(text).region(p, text.length)
             val from = if (scheme.lookingAt()) scheme.end() else p
-            val e = bareEnd(from).takeIf { it > from } ?: bareEnd(p).takeIf { it > p } ?: return null
-            // `document=Document(number=123)`: el valor es el objeto entero.
-            return hit(if (text.getOrNull(e) in OPENING) blockEnd(e) else e, null)
+            return hit(valueEnd(from).takeIf { it > from } ?: valueEnd(p).takeIf { it > p } ?: return null, null)
+        }
+
+        /** Un valor sin comillas sigue después de cada grupo que abre: `Document(number=123)`, `(ab)12`, `ab[c]d`. */
+        private fun valueEnd(from: Int): Int {
+            var e = bareEnd(from)
+            while (text.getOrNull(e) in OPENING) e = bareEnd(if (e == from && text[e] == '(') parenthesisEnd(e) else blockEnd(e))
+            return e
+        }
+
+        /** Un paréntesis al empezar es parte del valor: si no cierra en su línea o en su string, el valor sigue como uno suelto. */
+        private fun parenthesisEnd(from: Int): Int {
+            var depth = 0
+            var i = from
+            while (i < text.length && text[i] != '\n' && text[i] != '\r' && !closesString(i)) {
+                if (text[i] == '(') depth++
+                if (text[i] == ')' && --depth == 0) return i + 1
+                i++
+            }
+            return from + 1
         }
 
         /**

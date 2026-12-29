@@ -434,6 +434,31 @@ class RedactorTest {
     }
 
     @Test
+    fun `un valor con parentesis o llaves se enmascara entero, este donde este su clave`() {
+        val values = listOf(
+            "x, password: (S3cr3tVal)" to "x, password: ***",
+            "{password: (S3cr3tVal)}" to "{password: ***}",
+            "f(x, password: (S3cr3tVal))" to "f(x, password: ***)",
+            "user[password]=(S3cr3tVal)" to "user[password]=***",
+            "password=(S3c)r3tVal fin" to "password=*** fin",
+            "password=(S3c)r3t(Val)x fin" to "password=*** fin",
+            "password=S3(cr)3tVal fin" to "password=*** fin",
+            "password=[S3c]r3tVal fin" to "password=*** fin",
+            "a=1&password=(S3c)r3tVal&b=2" to "a=1&password=***&b=2",
+            "password=(S3cr3tVal fin" to "password=*** fin",
+            "\"m\": \"password=(S3c)r3t\", \"n\": \"(1)\"" to "\"m\": \"password=***\", \"n\": \"(1)\"",
+            "\"m\": \"password=(S3cr3t\", \"n\": \"a)b\"" to "\"m\": \"password=***\", \"n\": \"a)b\"",
+            "document=Document(number=123), user=qa" to "document=***, user=qa",
+        )
+
+        for ((text, expected) in values) {
+            assertEquals(expected, all.text(text))
+            assertEquals(1, all.leaks(text).size, text)
+            assertEquals(0, all.leaks(expected).size, expected)
+        }
+    }
+
+    @Test
     fun `un archivo grande no desborda la pila ni tarda de mas`() {
         // Cada caso, con su límite: uno cuadrático tarda minutos; uno normal, un segundo en una máquina común.
         fun quick(case: String, block: () -> Unit) = assertTimeoutPreemptively(Duration.ofSeconds(20), block, case)
