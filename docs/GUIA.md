@@ -112,7 +112,7 @@ curl -fsSL https://raw.githubusercontent.com/Hacybeyker/testigo/HEAD/install.sh 
 
 La versión nueva queda al lado de la anterior y `cli/current` pasa a apuntar a ella. Como `testigo setup` puso `~/.testigo/cli/current/bin` en el PATH, una terminal nueva ya usa la nueva sin hacer nada más, y el instalador termina con «Listo: tu terminal ya usa esta versión». No se toca nada más: tus suites, el Java que descargó `testigo setup`, Maestro, el Android SDK ni la configuración de la terminal.
 
-Se conservan la versión activa y la anterior: para volver, `curl -fsSL … | TESTIGO_VERSION=<la anterior> bash`. Una versión que ya está en la máquina no se vuelve a descargar: solo pasa a ser la activa. Repetir la línea sin que haya una versión nueva no cambia nada. En tu suite, `testigo doctor` confirma que todo sigue bien; si el equipo fijó otra versión de Maestro, lo dice. Si la versión nueva trae cambios en la skill de Claude Code, `testigo setup` ofrece actualizar tu copia ([Flows con IA](FLOWS-CON-IA.md#instalar)).
+Se conservan la versión activa y la anterior: el instalador dice de cuál a cuál pasaste y muestra la línea para volver, `curl -fsSL … | TESTIGO_VERSION=<la anterior> bash`. Una versión que ya está en la máquina no se vuelve a descargar: solo pasa a ser la activa, salvo que le falte algún archivo o esté cortado; en ese caso la repara. Repetir la línea sin que haya una versión nueva no cambia nada. En tu suite, `testigo doctor` confirma que todo sigue bien; si el equipo fijó otra versión de Maestro, lo dice. Si la versión nueva trae cambios en la skill de Claude Code, `testigo setup` ofrece actualizar tu copia ([Flows con IA](FLOWS-CON-IA.md#instalar)).
 
 **Si instalaste un zip a mano** (por ejemplo, en `~/herramientas/testigo-0.2.0`), o una versión anterior a la 0.3.0 configuró tu terminal: después de la línea, el instalador avisa que tu terminal todavía usa la otra y pide un `testigo setup` más, con la ruta completa. Ese setup pasa la terminal a `~/.testigo/cli/current`; después borra la carpeta vieja.
 
@@ -122,7 +122,7 @@ Se conservan la versión activa y la anterior: para volver, `curl -fsSL … | TE
 curl -fsSL https://raw.githubusercontent.com/Hacybeyker/testigo/HEAD/install.sh | bash -s -- --uninstall
 ```
 
-Quita las versiones de `~/.testigo/cli` y el enlace `~/.local/bin/testigo`. Si en esa carpeta hay algo que no es de testigo, lo deja y lo dice. No toca Java (`~/.testigo/jdk`), Maestro, el Android SDK ni tus suites. Para quitar también la configuración de la terminal, ver [¿Hace falta root o sudo?](#hace-falta-root-o-sudo).
+Quita las versiones de `~/.testigo/cli` y el enlace `~/.local/bin/testigo`. Si en esa carpeta hay algo que no es de testigo, lo deja y lo dice. No toca Maestro, el Android SDK ni tus suites. Si queda algo de `testigo setup` (Java o la configuración de la terminal), muestra el comando exacto para quitar cada cosa.
 
 ## 3. Preparar la máquina con `testigo setup`
 
@@ -188,7 +188,9 @@ No. `testigo setup` nunca pide root ni usa `sudo`: todo queda dentro de tu carpe
 | Debug key | `~/.android/debug.keystore` |
 | Variables de la terminal | `~/.testigo/env.sh` y una línea en tu `~/.zshrc` (o `~/.bash_profile`, `~/.bashrc` o `~/.config/fish/conf.d/testigo.fish`, según tu terminal) |
 
-Para deshacerlo, borra el bloque entre `# >>> testigo >>>` y `# <<< testigo <<<` de tu `~/.zshrc`, y las carpetas de la tabla. testigo se quita con `install.sh --uninstall` ([sección 2](#desinstalar)).
+Tampoco corras `install.sh` con `sudo`: dejaría tu carpeta con archivos de root, y por eso se niega. Si ya pasó, el instalador muestra el `chown` que lo arregla.
+
+Para deshacerlo, `install.sh --uninstall` ([sección 2](#desinstalar)) quita testigo y muestra los comandos para quitar Java y el bloque entre `# >>> testigo >>>` y `# <<< testigo <<<` de tu perfil. Las demás carpetas de la tabla las borras tú.
 
 ### Si tu empresa restringe la máquina
 
@@ -658,6 +660,8 @@ testigo doctor && testigo run --ci --profile smoke
 | Mensaje | Qué hacer |
 | --- | --- |
 | `testigo necesita Java 17 o más` | Ejecuta `testigo setup` en una terminal: encuentra o descarga uno. O apunta `JAVA_HOME` a un JDK 17 o más nuevo. |
+| `no deja ejecutar programas (noexec)` (instalador) | Tu carpeta personal está en un disco que no ejecuta programas. Instala en otro: `curl -fsSL … \| TESTIGO_HOME=/otra/carpeta bash`. |
+| `No reconozco el certificado del servidor` | El proxy de tu empresa abre el tráfico HTTPS. Pide su certificado a tu equipo de TI y apunta `CURL_CA_BUNDLE` a ese archivo. |
 | `tu terminal todavía usa otro testigo` (instalador), o `En el PATH` en `testigo setup` | Otra instalación va antes en el PATH, por ejemplo un zip descomprimido a mano. Ejecuta `testigo setup` de la nueva con la ruta que indica el instalador: pone la suya primero. Después borra la otra. |
 | `Aviso: JAVA_HOME apunta a …; testigo usa el Java de …` | Tu `JAVA_HOME` es de un Java viejo o no existe, y `testigo` usó otro. `testigo setup` deja el bueno en la terminal. |
 | `No hay dispositivos conectados` | Conecta el teléfono con depuración USB o inicia el emulador; revisa con `adb devices`. |
