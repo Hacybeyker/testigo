@@ -354,7 +354,7 @@ evidence:
 | `evidence.ticket_pattern` | `[A-Z]+-\d+` | Cómo encontrar el ticket en el nombre del branch. |
 | `evidence.keep_raw` | `false` | Como `--keep-raw` en cada corrida. |
 
-**Variables de los flows.** Los flows usan `${USER}`, `${PASSWORD}`, etc. Los valores salen de `.env.testigo` (formato `KEY=VALOR`, junto a `testigo.yaml`, en `.gitignore`) y de `--env`, que gana. Nunca van escritos en el YAML: el lint lo bloquea. En `.env.testigo`, un comentario va en su propia línea o después de un valor entre comillas (`PASSWORD="abc" # la de qa`): sin comillas, el `#` y lo que sigue son parte del valor, y el plan lo avisa. Con `--redact`, sus valores aparecen como `****` en la evidencia.
+**Variables de los flows.** Los flows usan `${USER}`, `${PASSWORD}`, etc. Los valores salen de `.env.testigo` (formato `KEY=VALOR`, junto a `testigo.yaml`, en `.gitignore`) y de `--env`, que gana. Nunca van escritos en el YAML: el lint lo bloquea. En `.env.testigo`, un comentario va en su propia línea o después de un valor entre comillas (`PASSWORD="abc" # la de qa`): sin comillas, el `#` y lo que sigue son parte del valor, y el plan lo avisa. Maestro ejecuta como JavaScript un `${…}` que venga dentro de un valor: si es solo texto, escribe `\${`. Con `--redact`, sus valores aparecen como `****` en la evidencia.
 
 ## Evidencia de una corrida
 
@@ -482,7 +482,7 @@ Formato de Maestro: 1 archivo que no acepta
 
 ## Política local-only
 
-Antes de tocar el dispositivo o Maestro, `testigo run` revisa cada flow, sus subflows (`runFlow` y `retry` con `file`), sus scripts (`runScript`) y cada expresión `${…}`. Si encuentra algo de esto, la corrida termina con código 3, también con `--dry-run`:
+Antes de tocar el dispositivo o Maestro, `testigo run` revisa cada flow, sus subflows (`runFlow` y `retry` con `file`), sus scripts (`runScript`) y cada expresión `${…}`, también en los valores de `.env.testigo` y `--env`, porque Maestro los ejecuta. Si encuentra algo de esto, la corrida termina con código 3, también con `--dry-run`:
 
 - comandos de IA (`assertWithAI`, `assertNoDefectsWithAI`, `extractTextWithAI`);
 - `http` en JavaScript hacia un host que no sea localhost, o con una URL que no se puede verificar;

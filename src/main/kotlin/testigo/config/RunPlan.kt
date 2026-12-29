@@ -3,6 +3,7 @@ package testigo.config
 import testigo.artifact.Artifact
 import testigo.maestro.FlowFile
 import testigo.maestro.MaestroCli
+import testigo.policy.FlowVariable
 import java.nio.file.Path
 
 /** De dónde salió un valor resuelto. Se muestra en `--dry-run` para que la precedencia sea visible. */
@@ -56,6 +57,11 @@ class EnvVars(
     val fileKeys: List<String>,
     val inlineKeys: List<String>,
 ) {
+    /** Con su origen, para revisarlas. `--env` gana sobre el archivo. */
+    fun variables(cwd: Path): List<FlowVariable> = values.map { (name, value) ->
+        FlowVariable(name, value, if (file == null || name in inlineKeys) cwd.resolve("--env") else file)
+    }
+
     override fun toString(): String = "EnvVars(keys=${values.keys})"
 }
 

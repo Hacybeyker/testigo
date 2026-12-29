@@ -162,7 +162,11 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
             val plan = planner.plan(answers.options, project)
             // La política y la forma de los flows se revisan siempre, también en --dry-run, y antes de tocar el dispositivo o Maestro.
             val policy = PolicyReport(
-                lint = FlowLinter().lint(plan.flows.map { it.path }, plan.project.config.app.packageName.takeIf { it != "auto" }),
+                lint = FlowLinter().lint(
+                    plan.flows.map { it.path },
+                    plan.project.config.app.packageName.takeIf { it != "auto" },
+                    plan.env.variables(cwd),
+                ),
                 removedEnv = MaestroEnvironment.removedFrom(System.getenv()),
             )
             val saved = when {
