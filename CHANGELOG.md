@@ -12,6 +12,23 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Las llamadas de GraphQL llevan el nombre de su operación en `network.txt`, las alertas y el resumen, y una respuesta con `errors` cuenta como error aunque su status sea 200.
 - `network.har` trae las cookies, la IP del servidor, el tamaño descomprimido de cada respuesta y las que salieron de la caché.
 - Cuando el leak scan encuentra algo (código 4), la consola y `summary.md` dicen la línea exacta de `redact` que falta en `testigo.yaml`. Si `redact` ya lo cubría y no lo reconoció ahí, la consola lo dice en vez de mandarte a cambiar la configuración.
+- Modo interactivo: con una suite larga, la lista de flows muestra los que entran en la pantalla y sigue al cursor. La tecla `a` marca todos o ninguno, también los que deja una búsqueda: así se elige un tag en cuatro teclas.
+- `--env-file` acepta un pipe: `--env-file <(comando)` pasa las claves de un gestor sin dejarlas en un archivo.
+- El plan y `testigo doctor` avisan si en `.env.testigo` una comilla no cierra (queda en el valor) o una variable está repetida.
+- `testigo run` y `testigo doctor` usan el dispositivo de `ANDROID_SERIAL` si no pasas `--device`. El plan dice de dónde salió y el comando equivalente lo incluye.
+- `--dry-run` termina con «Así no correría» y el motivo si algo impide la corrida: ningún flow coincide, la app no existe o no se puede escribir en la carpeta de evidencia. El código de salida no cambia.
+- Si ningún flow tiene un tag de `--tags`, `run` y `list` lo avisan y dicen qué tags hay en la suite.
+- `--no-keep-raw`, para una corrida que no conserve los datos crudos aunque `evidence.keep_raw` diga que sí.
+- El plan avisa de un flag sin efecto: `--video-bitrate` en una corrida sin video o `--network-format` en una sin red.
+
+### Cambiado
+
+- Los errores de uso y `--help` salen enteros en español: `Error: no existe la opción --recrod. ¿Querías escribir --record?`. El encabezado de la ayuda ahora es `Uso:`; `Error:` y los códigos de salida son los mismos.
+- El plan y el comando equivalente muestran las rutas de las carpetas de al lado como `../MiApp/app.apk`, no completas: el comando sirve en otra máquina.
+- Lo que respondes en el modo interactivo sale en el plan como `[elegido]`, no como `[flag]`.
+- Fuera de una suite, `testigo list` y `testigo run` dicen que no encontraron `testigo.yaml` y cómo seguir, antes de preguntar nada. `testigo doctor` ya no dice «Listo para testigo run».
+- La consola y `summary.md` muestran el `name` del flow como está escrito (`Iniciar sesión`). El de la carpeta queda para las rutas, `metadata.json` y `junit.xml`.
+- La carpeta de un flow pierde las tildes, no las letras: `Iniciar sesión` deja la evidencia en `Iniciar_sesion/`, no en `Iniciar_sesi_n/`. Ese nombre también es el `name` de `metadata.json`.
 
 ### Corregido
 
@@ -28,6 +45,13 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - El `curl` avisa qué headers ocultó la app con `redactHeaders`.
 - La guía recomienda Chucker 4.4.0: la 4.3.1 no compila con JDK 17.
 - Con `--redact`, la consola y `summary.md` dicen cuántas imágenes y videos quedaron sin enmascarar. Antes la evidencia salía como sanitizada sin mencionarlos.
+- Modo interactivo: en una terminal angosta, cada tecla ya no deja una copia del título en la pantalla.
+- En una terminal que no deja leer tecla por tecla (un contenedor de solo lectura), `testigo run` y `testigo init` lo dicen y siguen sin preguntar. Antes `init` terminaba con un stacktrace.
+- Una carpeta de evidencia donde no se puede escribir se avisa antes de instalar la app, con código 2, no después.
+- El plan ya no muestra dos veces una variable de `.env.testigo` que `--env` reemplaza, y dice cuál gana.
+- `testigo list --tags ""` avisa que no filtra, igual que `testigo run`.
+- Si el propio `testigo` falla por la JVM (sin memoria, una librería que no carga), termina con código 2. Antes salía con 1, que significa «un flow falló».
+- `--save` conserva el comentario de un valor sin comillas que tiene una coma y un apóstrofo, y el final de cada línea en un `testigo.yaml` que mezcla los de Windows y Unix.
 
 ## 0.5.0 - 2026-12-29
 
