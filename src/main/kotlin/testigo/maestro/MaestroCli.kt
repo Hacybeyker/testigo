@@ -13,6 +13,7 @@ import kotlin.io.path.readText
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import java.io.IOException
 
 /** Una invocación de `maestro test` para un solo flow. */
 data class MaestroTest(
@@ -34,6 +35,9 @@ data class MaestroTest(
 
 /** [forced]: no se cerró cuando se le pidió y hubo que matarlo. Ver [MaestroCli.SESSION_TTL]. */
 data class MaestroOutcome(val exitCode: Int, val timedOut: Boolean, val forced: Boolean = false)
+
+/** Maestro está, pero no arranca: `maestro --version` terminó con error o no se pudo ejecutar. Reinstalarlo puede servir. */
+class MaestroNotStarting(message: String) : TestigoException(message)
 
 /** El CLI de Maestro. Siempre se lanza con [MaestroProcess]: entorno local-only y solo `test` o `--version`. */
 class MaestroCli(
@@ -80,18 +84,35 @@ class MaestroCli(
     }
 
     /** Versión instalada, por ejemplo `2.11.0`; null si no se pudo leer. */
-    fun version(timeout: Duration = 1.minutes): String? {
+    fun version(timeout: Duration = 1.minutes): String? = try {
+        checkedVersion(timeout)
+    } catch (e: TestigoException) {
+        null
+    }
+
+    /** Como [version], pero si no se pudo leer lanza el motivo: un [MaestroNotStarting] si Maestro no arranca. */
+    fun checkedVersion(timeout: Duration = 1.minutes): String {
         val output = Files.createTempFile("testigo-maestro-", ".txt")
         try {
-            val process = MaestroProcess.builder(executable.toString(), listOf("--version"))
-                .redirectErrorStream(true)
-                .redirectOutput(output.toFile())
-                .start()
+            val process = try {
+                MaestroProcess.builder(executable.toString(), listOf("--version"))
+                    .redirectErrorStream(true)
+                    .redirectOutput(output.toFile())
+                    .start()
+            } catch (e: IOException) {
+                throw MaestroNotStarting(e.message ?: "no se pudo ejecutar")
+            }
             if (!process.waitFor(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) {
                 process.destroyForcibly()
-                return null
+                throw TestigoException("no respondió en ${timeout.inWholeSeconds} s")
             }
-            return Regex("\\d+\\.\\d+\\.\\d+").findAll(output.readText()).lastOrNull()?.value
+            val text = output.readText()
+            if (process.exitValue() != 0) {
+                // La primera línea es la causa: las que siguen son consejos o un stack trace.
+                val cause = text.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("Picked up ") && !it.startsWith("WARNING: ") }
+                throw MaestroNotStarting("terminó con código ${process.exitValue()}" + (cause?.let { ": $it" } ?: ", sin decir por qué"))
+            }
+            return Regex("\\d+\\.\\d+\\.\\d+").findAll(text).lastOrNull()?.value ?: throw TestigoException("no dijo su versión")
         } finally {
             output.deleteIfExists()
         }

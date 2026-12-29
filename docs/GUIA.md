@@ -664,7 +664,8 @@ testigo doctor && testigo run --ci --profile smoke
 | `no autorizó la depuración` | Acepta el aviso "¿Permitir depuración USB?" en el teléfono. |
 | `Hay 2 dispositivos conectados` | Elige uno con `--device <serial>` (el serial sale en `adb devices`), o con `export ANDROID_SERIAL=<serial>` para toda la terminal. |
 | `No se encontró maestro` | Instálalo con `testigo setup` ([sección 3](#3-preparar-la-máquina-con-testigo-setup)). |
-| `No se encontró adb` o `aapt2` | Instálalos con `testigo setup`, o en el SDK Manager de Android Studio. |
+| `No se encontró adb` o `aapt2` | Instálalos con `testigo setup`, o en el SDK Manager de Android Studio. En Linux ARM, Google no los publica: usa los de tu distribución (en Debian y Ubuntu, `sudo apt install adb aapt`). |
+| `Maestro … no arranca` (`testigo doctor` o `testigo setup`) | Al lado dice por qué. Si lo instaló `testigo setup`, vuelve a ejecutarlo: ofrece reinstalar la misma versión. |
 | `sdkmanager terminó con código …` o `sdkmanager terminó sin instalar …` | No se aceptó la licencia del Android SDK, o falló la descarga. Vuelve a ejecutar `testigo setup` y acepta la licencia con `y`. |
 | `No pude descargar …` en `testigo setup` | Revisa la conexión o el proxy (`curl` usa `HTTPS_PROXY`). Si tu red bloquea las descargas, instala esa herramienta por el canal de tu empresa y vuelve a ejecutar `testigo setup`. |
 | `No pude modificar ~/.zshrc` | Carga el entorno a mano con `. ~/.testigo/env.sh` ([sección 3](#si-tu-empresa-restringe-la-máquina)). |

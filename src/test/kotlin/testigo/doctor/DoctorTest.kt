@@ -16,6 +16,7 @@ import testigo.config.ProjectConfig
 import testigo.config.SigningConfig
 import testigo.maestro.FlowHeader
 import testigo.maestro.FlowHeaderReader
+import testigo.maestro.MaestroNotStarting
 import testigo.policy.FlowProblem
 import testigo.policy.LintResult
 import testigo.process.CommandResult
@@ -58,6 +59,8 @@ class DoctorTest {
         var hyperOs = ""
         var adbInstall = ""
         var pageSize = "4096"
+        var adbVersion: CommandResult = ok("Android Debug Bridge version 1.0.41\nVersion 36.0.0-13206524\nInstalled as /sdk/platform-tools/adb\n")
+        var aapt2Version: CommandResult = ok("Android Asset Packaging Tool (aapt) 2.19-13193326\n")
         val commands = mutableListOf<List<String>>()
 
         override fun run(command: List<String>, timeout: Duration): CommandResult {
@@ -75,6 +78,7 @@ class DoctorTest {
                         "android:versionCode=\"70\" android:versionName=\"7.0.0-qa\"><application android:debuggable=\"true\"/></manifest>",
                 )
                 program.endsWith("/adb") -> adb(args.let { if (it.first() == "-s") it.drop(2) else it })
+                program.endsWith("/aapt2") && args == listOf("version") -> aapt2Version
                 program.endsWith("/aapt2") -> ok("package: name='$pkg' versionCode='70' versionName='7.0.0-qa'\napplication-debuggable\n")
                 program == "git" && "rev-parse" in args -> ok("true\n")
                 program == "git" && "check-ignore" in args -> CommandResult(if (envIgnored && !envTracked) 0 else 1, "", "")
@@ -84,7 +88,7 @@ class DoctorTest {
         }
 
         private fun adb(args: List<String>): CommandResult = when (args.first()) {
-            "version" -> ok("Android Debug Bridge version 1.0.41\nVersion 36.0.0-13206524\nInstalled as /sdk/platform-tools/adb\n")
+            "version" -> adbVersion
             "devices" -> ok(devices)
             "shell" -> when (val shell = args[1]) {
                 "getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.version.sdk" -> ok("2201117TG\n13\n33\n")
@@ -152,6 +156,7 @@ class DoctorTest {
         tools: FakeTools = FakeTools(),
         load: () -> LoadedProject = { project() },
         maestroVersion: String? = "2.11.0",
+        maestroProblem: TestigoException? = null,
         db: Path? = chuckerDb(),
         environment: Map<String, String> = env,
         linter: (List<Path>) -> LintResult = { LintResult(it, emptyList()) },
@@ -165,7 +170,7 @@ class DoctorTest {
         home = tmp.resolve("home"),
         osName = "Linux",
         runner = tools,
-        maestroVersion = { maestroVersion },
+        maestroVersion = { maestroProblem?.let { throw it } ?: maestroVersion },
         bundletoolJar = { file("runner/tools/bundletool-all-1.18.3.jar") },
         copy = { command, target ->
             val name = command.last().substringAfterLast('/')
@@ -178,6 +183,7 @@ class DoctorTest {
         },
         linter = linter,
         appHome = appHome,
+        arch = "amd64",
     ).run()
 
     private fun DoctorReport.check(name: String): Check = sections.flatMap { it.checks }.single { it.name == name }
@@ -273,6 +279,32 @@ class DoctorTest {
             "Instálalo con testigo setup desde esta carpeta: instala la 2.11.0, la de testigo.yaml.",
             maestro.fix,
         )
+    }
+
+    @Test
+    fun `un Maestro que no arranca es un problema, y se dice por que`() {
+        val broken = doctor(maestroProblem = MaestroNotStarting("terminó con código 1: Error: Could not find or load main class")).check("Maestro")
+        assertEquals(CheckStatus.FAIL, broken.status)
+        assertEquals("~/.maestro/bin/maestro no arranca: terminó con código 1: Error: Could not find or load main class", broken.detail)
+        assertTrue("testigo setup" in broken.fix.orEmpty(), broken.fix)
+
+        val slow = doctor(maestroProblem = TestigoException("no respondió en 60 s")).check("Maestro")
+        assertEquals(CheckStatus.WARN to "versión desconocida (no respondió en 60 s) · ~/.maestro/bin/maestro", slow.status to slow.detail)
+    }
+
+    @Test
+    fun `adb y aapt2 que estan pero no corren son un problema`() {
+        val report = doctor(FakeTools().apply {
+            adbVersion = CommandResult(1, "", "adb: cannot execute binary file")
+            aapt2Version = CommandResult(1, "", "aapt2: cannot execute binary file")
+        })
+
+        listOf("adb", "aapt2").forEach { tool ->
+            val check = report.check(tool)
+            assertEquals(CheckStatus.FAIL, check.status)
+            assertTrue("no arranca: $tool: cannot execute binary file" in check.detail, check.detail)
+        }
+        assertEquals("sin revisar: falta adb", report.check("Dispositivo").detail)
     }
 
     @Test

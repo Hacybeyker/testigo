@@ -1,8 +1,12 @@
 package testigo.setup
 
+import testigo.TestigoException
 import testigo.doctor.Check
 import testigo.doctor.CheckStatus
+import testigo.maestro.MaestroNotStarting
 import testigo.policy.MaestroEnvironment
+import testigo.process.CommandResult
+import testigo.process.CommandRunner
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -44,16 +48,21 @@ class SetupPlanTest {
         wanted: Pair<String, Path>? = null,
         maestroVersion: String? = "2.11.0",
         appHome: Path = app,
+        osName: String = "Mac OS X",
+        arch: String = "aarch64",
+        maestroProblem: TestigoException? = null,
+        tools: CommandRunner = CommandRunner { _, _ -> CommandResult(0, "", "") },
     ) = Machine.inspect(
         env = env,
-        osName = "Mac OS X",
-        arch = "aarch64",
+        osName = osName,
+        arch = arch,
         home = home,
         javaVersion = "21.0.12.1",
         javaHomeProperty = jdk,
         appHome = appHome,
         wanted = wanted,
-        maestroVersion = { maestroVersion },
+        maestroVersion = { maestroProblem?.let { throw it } ?: maestroVersion },
+        tools = tools,
     )
 
     private fun installEverything() {
@@ -124,6 +133,60 @@ class SetupPlanTest {
 
         assertEquals(emptyList<SetupAction>(), SetupPlan.actions(state))
         assertTrue(SetupPlan.checks(state).all { it.status == CheckStatus.OK }, SetupPlan.checks(state).toString())
+    }
+
+    @Test
+    fun `un Maestro que no arranca dice por que y se ofrece reinstalar la misma version`() {
+        installEverything()
+        executable(home.resolve(".maestro/lib/maestro-cli-2.12.0.jar"))
+        val broken = MaestroNotStarting("terminó con código 1: Error: Could not find or load main class")
+
+        val state = inspect(configured(), maestroProblem = broken)
+        val check = SetupPlan.checks(state).of("Maestro")
+        assertEquals(CheckStatus.FAIL, check.status)
+        assertEquals("~/.maestro/bin/maestro no arranca: terminó con código 1: Error: Could not find or load main class", check.detail)
+        val action = SetupPlan.actions(state).filterIsInstance<SetupAction.InstallMaestro>().single()
+        assertEquals(listOf("2.12.0", true), listOf(action.version, action.repair))
+        assertEquals("2.11.0", SetupPlan.actions(inspect(configured(), wanted = "2.11.0" to tmp.resolve("testigo.yaml"), maestroProblem = broken))
+            .filterIsInstance<SetupAction.InstallMaestro>().single().version, "la del testigo.yaml manda")
+
+        // Uno que solo tardó no se reinstala, y el de Homebrew tampoco.
+        val slow = inspect(configured(), maestroProblem = TestigoException("no respondió en 60 s"))
+        assertEquals(CheckStatus.WARN, SetupPlan.checks(slow).of("Maestro").status)
+        assertTrue(SetupPlan.actions(slow).none { it is SetupAction.InstallMaestro })
+        val brew = executable(tmp.resolve("brew/bin/maestro"))
+        val external = inspect(configured() + ("PATH" to "${brew.parent}:" + configured()["PATH"]), maestroProblem = broken)
+        assertEquals(CheckStatus.FAIL, SetupPlan.checks(external).of("Maestro").status)
+        assertTrue(SetupPlan.actions(external).none { it is SetupAction.InstallMaestro })
+    }
+
+    @Test
+    fun `adb y aapt2 que no corren son un problema`() {
+        installEverything()
+        val state = inspect(configured(), tools = { command, _ -> CommandResult(1, "", "${command.first().substringAfterLast('/')}: exec format error") })
+
+        listOf("adb", "aapt2").forEach { tool ->
+            val check = SetupPlan.checks(state).of(tool)
+            assertEquals(CheckStatus.FAIL, check.status)
+            assertTrue("no arranca: $tool: exec format error" in check.detail, check.detail)
+        }
+    }
+
+    @Test
+    fun `en Linux ARM no descarga el SDK de Google, que es para x86-64, y usa el de la distribucion`() {
+        val env = clean() + ("SHELL" to "/bin/bash")
+        val state = inspect(env, osName = "Linux", arch = "aarch64")
+        assertTrue(SetupPlan.actions(state).none { it is SetupAction.InstallAndroidSdk })
+        listOf("adb", "aapt2").forEach { tool ->
+            val check = SetupPlan.checks(state).of(tool)
+            assertEquals(CheckStatus.FAIL, check.status)
+            assertTrue("sudo apt install adb aapt" in check.fix.orEmpty(), check.fix)
+        }
+
+        val bin = listOf("adb", "aapt2").map { executable(tmp.resolve("usr/bin/$it")) }.first().parent
+        val installed = SetupPlan.checks(inspect(env + ("PATH" to "$bin"), osName = "Linux", arch = "aarch64"))
+        assertEquals(listOf(CheckStatus.SKIP, CheckStatus.OK, CheckStatus.OK), listOf("Android SDK", "adb", "aapt2").map { installed.of(it).status })
+        assertEquals("$bin/aapt2", installed.of("aapt2").detail, "no es un build-tools: no dice su versión")
     }
 
     @Test
@@ -291,7 +354,7 @@ class SetupPlanTest {
     fun `en Windows solo revisa`() {
         val state = Machine.inspect(
             env = clean(), osName = "Windows 11", arch = "amd64", home = home, javaVersion = "21", javaHomeProperty = jdk,
-            appHome = app, maestroVersion = { null },
+            appHome = app, maestroVersion = { null }, tools = { _, _ -> CommandResult(0, "", "") },
         )
         assertEquals(emptyList<SetupAction>(), SetupPlan.actions(state))
     }

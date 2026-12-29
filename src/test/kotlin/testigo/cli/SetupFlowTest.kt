@@ -7,6 +7,7 @@ import testigo.setup.androidCliWrapper
 import testigo.setup.CommandLineTools
 import testigo.setup.FakeFetcher
 import testigo.setup.FakeSetupShell
+import testigo.process.CommandResult
 import testigo.setup.Machine
 import testigo.setup.zipWith
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -71,7 +72,7 @@ class SetupFlowTest {
             inspect = {
                 Machine.inspect(
                     env = env + extra, osName = "Mac OS X", arch = "aarch64", home = home, javaVersion = "21.0.12.1", javaHomeProperty = jdk,
-                    appHome = tmp.resolve("testigo-0.1.0"), maestroVersion = { "2.11.0" },
+                    appHome = tmp.resolve("testigo-0.1.0"), maestroVersion = { "2.11.0" }, tools = { _, _ -> CommandResult(0, "", "") },
                     wantedError = wantedError,
                 )
             },

@@ -243,8 +243,9 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
             echo("Error: ${e.message}", err = true)
             throw ProgramResult(e.exitCode.code)
         }
-        val installed = maestro.version()
-        echo("  Maestro        ${installed ?: "versión desconocida"}")
+        val version = runCatching { maestro.checkedVersion() }
+        val installed = version.getOrNull()
+        echo("  Maestro        ${installed ?: "versión desconocida: ${version.exceptionOrNull()?.message}"}")
         val pinned = plan.project.config.maestro.version
         val proxy = if (plan.network.value == NetworkMode.PROXY) {
             try {

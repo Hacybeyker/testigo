@@ -20,6 +20,7 @@ import testigo.config.EnvFile
 import testigo.config.LoadedProject
 import testigo.artifact.UserCertificates
 import testigo.config.NetworkMode
+import testigo.maestro.MaestroNotStarting
 import testigo.network.proxy.ProxyDevice
 import testigo.network.proxy.ProxySession
 import testigo.preflight.TestigoHome
@@ -35,8 +36,10 @@ import testigo.policy.FlowVariable
 import testigo.policy.LintResult
 import testigo.process.BinaryOutput
 import testigo.process.Cleanup
+import testigo.process.CommandResult
 import testigo.process.CommandRunner
 import testigo.process.ProcessCommandRunner
+import testigo.process.problem
 import testigo.setup.InstallKind
 import testigo.setup.Machine
 import testigo.util.displayFrom
@@ -83,13 +86,14 @@ class Doctor(
     private val home: Path = userHome(env),
     private val osName: String = System.getProperty("os.name"),
     private val runner: CommandRunner = ProcessCommandRunner(),
-    private val maestroVersion: (MaestroCli) -> String? = { it.version() },
+    private val maestroVersion: (MaestroCli) -> String? = { it.checkedVersion() },
     private val bundletoolJar: () -> Path = { Bundletool.locate() },
     /** Copia un archivo binario del dispositivo (`adb exec-out`). true si terminó bien. */
     private val copy: (List<String>, Path) -> Boolean = { command, target -> BinaryOutput.save(command, target) },
     private val linter: (List<Path>) -> LintResult = { FlowLinter().lint(it) },
     /** La carpeta de esta instalación de testigo: ver [Machine.appHome]. */
     private val appHome: Path? = Machine.appHome(env),
+    private val arch: String = System.getProperty("os.arch"),
 ) {
     /** Lo que se va sabiendo y las secciones siguientes necesitan. */
     private var project: LoadedProject? = null
@@ -179,15 +183,23 @@ class Doctor(
             val fix = if (pinned != null) "Instálalo con testigo setup desde esta carpeta: instala la $pinned, la de $configName." else "Instálalo con testigo setup."
             return listOf(Check("Maestro", CheckStatus.FAIL, "no está instalado", fix))
         }
-        val installed = try {
-            maestroVersion(maestro)
-        } catch (e: Exception) {
-            null
-        }
-        val found = if (installed == null) {
-            Check("Maestro", CheckStatus.WARN, "versión desconocida · ${tilde(maestro.executable)}", "Prueba `maestro --version`: si falla, revisa Java.")
-        } else {
-            Check("Maestro", CheckStatus.OK, "$installed · ${tilde(maestro.executable)}")
+        val version = runCatching { maestroVersion(maestro) }
+        val installed = version.getOrNull()
+        val problem = version.exceptionOrNull()
+        val found = when {
+            installed != null -> Check("Maestro", CheckStatus.OK, "$installed · ${tilde(maestro.executable)}")
+            problem is MaestroNotStarting -> Check(
+                "Maestro",
+                CheckStatus.FAIL,
+                "${tilde(maestro.executable)} no arranca: ${problem.message}",
+                "Si lo instaló testigo setup, vuelve a ejecutarlo: ofrece reinstalarlo. Si no, reinstálalo con la herramienta con que lo instalaste.",
+            )
+            else -> Check(
+                "Maestro",
+                CheckStatus.WARN,
+                "versión desconocida${problem?.let { " (${it.message})" }.orEmpty()} · ${tilde(maestro.executable)}",
+                "Prueba `maestro --version`: si falla, revisa Java.",
+            )
         }
         val project = project?.takeIf { it.file != null } ?: return listOf(found)
         val pinned = project.config.maestro.version
@@ -212,20 +224,26 @@ class Doctor(
 
     private fun adbCheck(): Check {
         val sdk = try {
-            AndroidSdk.locate(env, home, osName)
+            AndroidSdk.locate(env, home, osName, arch)
         } catch (e: TestigoException) {
-            return Check("adb", CheckStatus.FAIL, "no se encontró", "Instálalo con testigo setup (Android SDK Platform-Tools), o define ANDROID_HOME si el SDK está en otra carpeta.")
+            return Check(
+                "adb",
+                CheckStatus.FAIL,
+                "no se encontró",
+                armFix() ?: "Instálalo con testigo setup (Android SDK Platform-Tools), o define ANDROID_HOME si el SDK está en otra carpeta.",
+            )
         }
         this.sdk = sdk
-        val adb = Adb(sdk.adb, runner).also { this.adb = it }
-        val version = try {
-            runner.run(listOf(adb.path.toString(), "version"), 30.seconds)
-                .takeIf { it.ok }?.stdout
-                ?.let { Regex("(?m)^Version (\\S+)").find(it)?.groupValues?.get(1)?.substringBefore('-') }
+        val result = try {
+            runner.run(listOf(sdk.adb.toString(), "version"), 30.seconds)
         } catch (e: TestigoException) {
-            this.adb = null
-            return Check("adb", CheckStatus.FAIL, "${tilde(sdk.adb)} no arranca: ${e.message}", "Reinstala Android SDK Platform-Tools.")
+            CommandResult(-1, "", e.message.orEmpty())
         }
+        if (!result.ok) {
+            return Check("adb", CheckStatus.FAIL, "${tilde(sdk.adb)} no arranca: ${result.reason}", armFix() ?: "Reinstala Android SDK Platform-Tools.")
+        }
+        this.adb = Adb(sdk.adb, runner)
+        val version = Regex("(?m)^Version (\\S+)").find(result.stdout)?.groupValues?.get(1)?.substringBefore('-')
         return Check("adb", CheckStatus.OK, listOfNotNull(version, tilde(sdk.adb)).joinToString(" · "))
     }
 
@@ -235,10 +253,15 @@ class Doctor(
             "aapt2",
             CheckStatus.FAIL,
             "no hay Android SDK Build-Tools",
-            "Instálalo con testigo setup (Android SDK Build-Tools): hace falta para leer APKs e instalar AABs.",
+            armFix() ?: "Instálalo con testigo setup (Android SDK Build-Tools): hace falta para leer APKs e instalar AABs.",
         )
-        return Check("aapt2", CheckStatus.OK, "build-tools ${aapt2.parent.name} · ${tilde(aapt2)}")
+        runner.problem(aapt2.toString(), "version")?.let {
+            return Check("aapt2", CheckStatus.FAIL, "${tilde(aapt2)} no arranca: $it", armFix() ?: "Reinstala Android SDK Build-Tools.")
+        }
+        return Check("aapt2", CheckStatus.OK, AndroidSdk.buildToolsLabel(aapt2) + tilde(aapt2))
     }
+
+    private fun armFix(): String? = AndroidSdk.ARM_LINUX_FIX.takeIf { !AndroidSdk.publishedFor(osName, arch) }
 
     private fun bundletoolCheck(): Check {
         val jar = try {

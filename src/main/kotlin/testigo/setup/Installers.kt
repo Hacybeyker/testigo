@@ -94,13 +94,19 @@ class MaestroInstaller(private val downloader: Fetcher, private val progress: (S
         }
     }
 
-    private fun jars(dir: Path): List<Path> {
-        val lib = dir.resolve("lib")
-        return if (lib.isDirectory()) lib.listDirectoryEntries().filter { it.extension == "jar" && it.isRegularFile() } else emptyList()
-    }
-
     private fun foreign(dir: Path, file: String) =
         "$dir ya tiene $file, que no es de Maestro: no instalé nada. Define MAESTRO_DIR con otra carpeta, o quítala para usar ~/.maestro."
+
+    companion object {
+        /** La versión que hay en [dir], por el nombre de su jar: sirve también si Maestro no arranca. */
+        fun installedVersion(dir: Path): String? =
+            jars(dir).firstNotNullOfOrNull { it.name.removeSurrounding("maestro-cli-", ".jar").takeIf(MaestroRelease::isVersion) }
+
+        private fun jars(dir: Path): List<Path> {
+            val lib = dir.resolve("lib")
+            return if (lib.isDirectory()) lib.listDirectoryEntries().filter { it.extension == "jar" && it.isRegularFile() } else emptyList()
+        }
+    }
 }
 
 /**

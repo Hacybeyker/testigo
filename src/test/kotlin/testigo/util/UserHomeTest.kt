@@ -6,6 +6,7 @@ import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.OS
 import testigo.maestro.MaestroCli
 import testigo.preflight.TestigoHome
+import testigo.process.CommandResult
 import testigo.setup.Machine
 import java.nio.file.Path
 
@@ -25,7 +26,7 @@ class UserHomeTest {
         val env = mapOf("HOME" to "/github/home", "PATH" to "")
 
         assertEquals(Path.of("/github/home/.testigo"), TestigoHome.dir(env))
-        val state = Machine.inspect(env = env, osName = "Linux", arch = "amd64", appHome = null, maestroVersion = { null })
+        val state = Machine.inspect(env = env, osName = "Linux", arch = "amd64", appHome = null, maestroVersion = { null }, tools = { _, _ -> CommandResult(0, "", "") })
         assertEquals(Path.of("/github/home"), state.home)
         assertEquals(Path.of("/github/home/.testigo/env.sh"), state.shell.envFile)
         assertEquals(Path.of("/github/home/Android/Sdk"), state.sdkRoot)

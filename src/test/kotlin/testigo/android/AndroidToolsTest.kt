@@ -164,6 +164,20 @@ class AndroidToolsTest {
     }
 
     @Test
+    fun `sin build-tools usa el aapt2 del PATH, y en Linux ARM el PATH va primero`() {
+        val sdk = tmp.resolve("sdk")
+        listOf("platform-tools/adb", "build-tools/36.0.0/aapt2").forEach { sdk.resolve(it).also { file -> file.parent.createDirectories() }.createFile() }
+        val bin = tmp.resolve("usr/bin").createDirectories()
+        listOf("adb", "aapt2").forEach { bin.resolve(it).createFile() }
+        val env = mapOf("ANDROID_HOME" to sdk.toString(), "PATH" to bin.toString())
+
+        assertEquals(AndroidSdk(sdk.resolve("platform-tools/adb"), sdk.resolve("build-tools/36.0.0/aapt2")), AndroidSdk.locate(env, tmp, "Linux", "amd64"))
+        // Google solo publica esas herramientas para Linux x86-64: las del SDK no corren ahí.
+        assertEquals(AndroidSdk(bin.resolve("adb"), bin.resolve("aapt2")), AndroidSdk.locate(env, tmp, "Linux", "aarch64"))
+        assertEquals(bin.resolve("aapt2"), AndroidSdk.locate(env - "ANDROID_HOME", tmp, "Linux", "amd64").aapt2)
+    }
+
+    @Test
     fun `sin SDK ni adb en el PATH termina con un error claro`() {
         val error = assertThrows(TestigoException::class.java) {
             AndroidSdk.locate(env = mapOf("PATH" to tmp.toString()), home = tmp, osName = "Linux")

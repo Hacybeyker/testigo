@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.readText
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 data class CommandResult(val exitCode: Int, val stdout: String, val stderr: String) {
     val ok: Boolean get() = exitCode == 0
@@ -38,6 +39,13 @@ data class CommandResult(val exitCode: Int, val stdout: String, val stderr: Stri
 /** Ejecuta herramientas externas (adb, aapt2, bundletool). Una interfaz para poder probar sin dispositivo. */
 fun interface CommandRunner {
     fun run(command: List<String>, timeout: Duration): CommandResult
+}
+
+/** Por qué [command] no corre en esta máquina, en una línea, o null si corre. Que el archivo exista no alcanza. */
+fun CommandRunner.problem(vararg command: String): String? = try {
+    run(command.toList(), 30.seconds).let { if (it.ok) null else it.reason }
+} catch (e: TestigoException) {
+    e.message
 }
 
 /** [withoutEnv]: variables de la terminal que el proceso no debe heredar. */

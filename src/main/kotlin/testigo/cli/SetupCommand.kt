@@ -196,7 +196,11 @@ class SetupFlow(
     private fun summary(action: SetupAction, s: MachineState, withName: Boolean = true): String {
         val text = when (action) {
             is SetupAction.InstallMaestro -> {
-                val what = action.replaces?.let { "cambia $it por ${action.version}" } ?: action.version
+                val what = when {
+                    action.repair -> "reinstala ${action.version}"
+                    action.replaces != null -> "cambia ${action.replaces} por ${action.version}"
+                    else -> action.version
+                }
                 "$what · descarga ${MaestroRelease.size(action.version)?.let { "$it " }.orEmpty()}de github.com a ${s.show(action.dir)}"
             }
             is SetupAction.InstallAndroidSdk -> {

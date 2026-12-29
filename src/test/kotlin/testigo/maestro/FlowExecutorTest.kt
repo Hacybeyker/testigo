@@ -38,6 +38,9 @@ import kotlin.io.path.readLines
 import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import org.junit.jupiter.api.assertThrows
 
 /** Usa un `maestro` falso (un script de shell) que se comporta como Maestro 2.11.0 con `--format HTML-DETAILED`. */
 @DisabledOnOs(OS.WINDOWS)
@@ -326,6 +329,27 @@ class FlowExecutorTest {
     @Test
     fun `lee la version instalada`() {
         assertEquals("2.11.0", MaestroCli(fakeMaestro()).version())
+    }
+
+    @Test
+    fun `un Maestro que no arranca dice por que, y no es lo mismo que uno que tarda`() {
+        fun problem(script: String, timeout: Duration = 1.minutes): TestigoException {
+            val maestro = tmp.resolve("roto/maestro").also { it.parent.createDirectories(); it.writeText("#!/bin/sh\n$script\n"); it.toFile().setExecutable(true) }
+            assertNull(MaestroCli(maestro).version(timeout))
+            return assertThrows<TestigoException> { MaestroCli(maestro).checkedVersion(timeout) }
+        }
+
+        val java = problem("echo 'Picked up JAVA_TOOL_OPTIONS: -Dx=1.2.3'; echo; echo 'ERROR: JAVA_HOME is set to an invalid directory: /x'; echo 'Please set it.'; exit 1")
+        assertEquals("terminó con código 1: ERROR: JAVA_HOME is set to an invalid directory: /x", java.message)
+        assertTrue(java is MaestroNotStarting)
+        assertEquals("terminó con código 3, sin decir por qué", problem("exit 3").message)
+
+        val slow = problem("exec sleep 30", timeout = 300.milliseconds)
+        assertTrue(slow !is MaestroNotStarting && "no respondió" in slow.message.orEmpty(), slow.message)
+
+        val notExecutable = tmp.resolve("sin-permiso/maestro").also { it.parent.createDirectories(); it.writeText("#!/bin/sh\n") }
+        assertTrue(assertThrows<TestigoException> { MaestroCli(notExecutable).checkedVersion() } is MaestroNotStarting)
+        assertNull(MaestroCli(notExecutable).version())
     }
 
     @Test
