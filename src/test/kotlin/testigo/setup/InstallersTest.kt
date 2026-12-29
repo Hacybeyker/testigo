@@ -285,7 +285,8 @@ class InstallersTest {
     @Test
     fun `solo dice el tamano de la version de Maestro que conoce`() {
         assertEquals("315 MB", MaestroRelease.size("2.11.0"))
-        assertNull(MaestroRelease.size("2.14.0"))
+        assertEquals("350 MB", MaestroRelease.size("2.14.0"))
+        assertNull(MaestroRelease.size("2.13.0"))
     }
 
     @Test
