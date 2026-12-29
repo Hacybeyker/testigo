@@ -13,15 +13,14 @@ import com.github.ajalt.clikt.parameters.options.split
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import com.github.ajalt.mordant.terminal.Terminal
 import testigo.TestigoException
 import testigo.ExitCode
 import testigo.android.AdbDeviceGuard
 import testigo.android.Adb
 import testigo.android.AndroidSdk
-import testigo.config.ConfigEdit
 import testigo.config.ConfigEditor
 import testigo.config.ConfigLoader
-import testigo.config.ConfigPaths
 import testigo.config.LoadedProject
 import testigo.config.NetworkFormat
 import testigo.config.NetworkMode
@@ -51,11 +50,10 @@ import testigo.video.Recorder
 import testigo.video.ScreenRecorder
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
-import kotlin.io.path.isDirectory
-import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
 
-class RunCommand : CliktCommand(name = "run") {
+/** [asker]: quién hace las preguntas del modo interactivo; los tests pasan uno que responde solo. */
+class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : CliktCommand(name = "run") {
 
     override fun help(context: Context): String =
         "Ejecuta flows de Maestro y genera la evidencia de cada uno. Sin --profile, --flows, --tags ni --app, " +
@@ -151,27 +149,35 @@ class RunCommand : CliktCommand(name = "run") {
             flowTimeout = flowTimeout,
         )
 
-        val plan = try {
-            val loaded = ConfigLoader.load(given.config, cwd)
+        val (plan, policy) = try {
+            val project = ConfigLoader.load(given.config, cwd)
             val interactive = interactive()
-            val options = if (interactive) ask(given, loaded, cwd) else given
-            // Si se guardó algo en testigo.yaml, el plan lo muestra como parte de testigo.yaml.
-            val project = if (savedConfig) ConfigLoader.load(given.config, cwd) else loaded
-            RunPlanner(cwd, YamlFlowHeaderReader()).plan(options, project).also {
-                if (save && !interactive) {
-                    if (dryRun) echo("(--dry-run: no guardé nada en testigo.yaml)") else persist(flagEdits(given, project, cwd), project)
-                }
+            val answers = when {
+                interactive -> ask(given, project, cwd)
+                save -> Answers(given, SaveRequest.fromFlags(given, project, cwd))
+                else -> Answers(given, save = null)
             }
+            val planner = RunPlanner(cwd, YamlFlowHeaderReader())
+            val plan = planner.plan(answers.options, project)
+            // La política y la forma de los flows se revisan siempre, también en --dry-run, y antes de tocar el dispositivo o Maestro.
+            val policy = PolicyReport(
+                lint = FlowLinter().lint(plan.flows.map { it.path }, plan.project.config.app.packageName.takeIf { it != "auto" }),
+                removedEnv = MaestroEnvironment.removedFrom(System.getenv()),
+            )
+            val saved = when {
+                answers.save == null -> false
+                dryRun -> false.also { echo("(--dry-run: no guardé nada en testigo.yaml)") }
+                plan.flows.isEmpty() || !policy.lint.passed || policy.lint.problems.isNotEmpty() ->
+                    false.also { echo("(no guardé nada en testigo.yaml: antes hay que corregir lo que detiene esta corrida)") }
+                else -> persist(answers.save, project)
+            }
+            // Lo respondido ya quedó en testigo.yaml: el plan lo muestra como parte de testigo.yaml.
+            val current = if (saved && interactive) planner.plan(answers.options, ConfigLoader.load(given.config, cwd)) else plan
+            current to policy
         } catch (e: TestigoException) {
             echo("Error: ${e.message}", err = true)
             throw ProgramResult(e.exitCode.code)
         }
-
-        // La política y la forma de los flows se revisan siempre, también en --dry-run, y antes de tocar el dispositivo o Maestro.
-        val policy = PolicyReport(
-            lint = FlowLinter().lint(plan.flows.map { it.path }, plan.project.config.app.packageName.takeIf { it != "auto" }),
-            removedEnv = MaestroEnvironment.removedFrom(System.getenv()),
-        )
 
         echo(RunPlanRenderer.render(plan, dryRun, policy))
 
@@ -318,65 +324,62 @@ class RunCommand : CliktCommand(name = "run") {
      * Las preguntas del modo interactivo. Si la terminal no permite listas, sigue con lo de `testigo.yaml`. Al final ofrece
      * guardar en `testigo.yaml` lo que tiene lugar ahí (la app y el perfil), sin tocar el resto del archivo.
      */
-    private fun ask(given: RunOptions, project: LoadedProject, cwd: Path): RunOptions {
-        val questions = InteractiveRun(MordantAsker(terminal), YamlFlowHeaderReader(), cwd)
+    private fun ask(given: RunOptions, project: LoadedProject, cwd: Path): Answers {
+        val questions = InteractiveRun(asker(terminal), YamlFlowHeaderReader(), cwd)
+        val flags = if (save) SaveRequest.fromFlags(given, project, cwd) else null
         val answers = try {
             questions.ask(given, project)
         } catch (e: TestigoException) {
             throw e
         } catch (e: Exception) {
             echo("! No pude abrir las listas de selección (${e.message}); sigo con lo de testigo.yaml.", err = true)
-            return given
+            return Answers(given, flags)
         }
         if (answers == null) cancelled()
         val edits = questions.saveable(answers, project)
         val file = project.file
-        if (edits.isNotEmpty() && file != null) {
-            val keep = save || (questions.askSave(edits, file.name) ?: cancelled())
-            if (keep) savedConfig = persist(edits, project)
+        val save = when {
+            flags != null -> SaveRequest(edits) + flags
+            // Con --dry-run no se guarda nada: tampoco se pregunta.
+            dryRun || edits.isEmpty() || file == null -> null
+            questions.askSave(edits, file.name) ?: cancelled() -> SaveRequest(edits)
+            else -> null
         }
         echo()
-        return answers
+        return Answers(answers, save)
     }
+
+    /** Con qué se corre y qué se guarda en `testigo.yaml` si la corrida puede empezar; null: no se pidió guardar. */
+    private class Answers(val options: RunOptions, val save: SaveRequest?)
 
     private fun cancelled(): Nothing {
         echo("Cancelado: no se ejecutó nada.")
         throw ProgramResult(ExitCode.CANCELLED.code)
     }
 
-    /** Lo de los flags que tiene lugar en `testigo.yaml` y todavía no está ahí. Las rutas quedan relativas a `testigo.yaml`. */
-    private fun flagEdits(given: RunOptions, project: LoadedProject, cwd: Path): List<ConfigEdit> = buildList {
-        given.app?.let { cwd.resolve(it).normalize() }?.takeIf { it.isRegularFile() }?.let {
-            add(ConfigEdit.artifact(ConfigPaths.relative(project.dir, it)))
-        }
-        given.profile?.let { add(ConfigEdit.profile(it)) }
-        given.flows.singleOrNull()?.let { cwd.resolve(it).normalize() }?.let { flows ->
-            val relative = ConfigPaths.relative(project.dir, flows)
-            add(ConfigEdit.flows(if (flows.isDirectory() && !relative.endsWith("/")) "$relative/" else relative))
-        }
-        given.videoBitrate?.let { add(ConfigEdit.videoBitrate(it)) }
-        given.networkFormat?.let { add(ConfigEdit.networkFormat(it)) }
-        given.redact?.let { add(ConfigEdit.redact(it)) }
-        given.out?.let { add(ConfigEdit.evidenceDir(ConfigPaths.relative(project.dir, cwd.resolve(it).normalize()))) }
-    }.filterNot { it.applied(project.config) }
-
-    /** Las respuestas del modo interactivo ya quedaron en testigo.yaml. */
-    private var savedConfig = false
-
     /** true si escribió testigo.yaml. Un problema al guardar no detiene la corrida. */
-    private fun persist(edits: List<ConfigEdit>, project: LoadedProject): Boolean {
+    private fun persist(request: SaveRequest, project: LoadedProject): Boolean {
         val file = project.file
         if (file == null) {
             echo("! --save: no hay testigo.yaml donde guardar; créalo con testigo init.", err = true)
             return false
         }
-        if (edits.isEmpty()) {
-            echo("${file.name} ya tiene esos valores: no cambié nada.")
+        if (!request.requested) {
+            echo(
+                "! --save: no hay nada que guardar. Se guarda lo de --app, --profile, --flows, --video-bitrate, --network-format, " +
+                    "--redact y --out; para la captura, usa --profile.",
+                err = true,
+            )
+            return false
+        }
+        request.skipped.forEach { echo("! --save no guardó $it", err = true) }
+        if (request.edits.isEmpty()) {
+            if (request.skipped.isEmpty()) echo("${file.name} ya tiene esos valores: no cambié nada.")
             return false
         }
         return try {
-            ConfigEditor.save(file, edits)
-            echo("✔ Guardado en ${file.name}: " + edits.joinToString(", ") { it.key })
+            ConfigEditor.save(file, request.edits)
+            echo("✔ Guardado en ${file.name}: " + request.edits.joinToString(", ") { it.key })
             true
         } catch (e: TestigoException) {
             echo("! No pude guardar en ${file.name}: ${e.message}", err = true)

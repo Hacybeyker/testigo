@@ -127,6 +127,91 @@ class RunCommandTest {
     }
 
     @Test
+    fun `--save no guarda nada si la corrida no puede empezar, y dice que`() {
+        val config = suite()
+        val before = config.readText()
+        tmp.resolve("flows/perfil/con_ia.yaml").writeText("appId: com.empresa.app\n---\n- assertWithAI:\n    assertion: \"x\"\n")
+
+        val blocked = cli().test("run --save --config $config --profile smoke")
+
+        assertEquals(3, blocked.statusCode, blocked.output)
+        assertEquals(before, config.readText())
+        assertTrue(blocked.stdout.contains("no guardé nada en testigo.yaml"), blocked.stdout)
+
+        tmp.resolve("flows/perfil/con_ia.yaml").writeText("appId: com.empresa.app\n---\n- launchApp\n")
+        val noFlows = cli().test("run --save --config $config --profile smoke --tags no-existe")
+        assertEquals(2, noFlows.statusCode, noFlows.output)
+        assertEquals(before, config.readText())
+    }
+
+    @Test
+    fun `--save dice que no guardo y por que, en vez de que ya tiene esos valores`() {
+        val config = suite()
+        val before = config.readText()
+
+        val missing = cli().test("run --save --config $config --app ${tmp.resolve("no-existe.apk")}")
+        assertTrue(missing.stderr.contains("--save no guardó --app: no existe"), missing.output)
+        assertFalse(missing.stdout.contains("ya tiene esos valores"), missing.stdout)
+
+        val two = tmp.resolve("flows/perfil/actualizar_datos.yaml")
+        val several = cli().test("run --save --config $config --flows $two --flows ${tmp.resolve("flows")}")
+        assertTrue(several.stderr.contains("--save no guardó --flows: testigo.yaml guarda una sola ruta"), several.output)
+
+        val nothing = cli().test("run --save --config $config --record")
+        assertTrue(nothing.stderr.contains("--save: no hay nada que guardar"), nothing.output)
+
+        val same = cli().test("run --save --config $config --profile evidencia")
+        assertTrue(same.stdout.contains("ya tiene esos valores"), same.output)
+        assertEquals(before, config.readText())
+    }
+
+    /** Acepta lo que ya viene marcado; [save] es la respuesta a guardar en testigo.yaml. */
+    private class AcceptAll(private val save: Int = 0) : Asker {
+        val asked = mutableListOf<String>()
+        val offered = mutableListOf<List<Choice>>()
+
+        override fun one(title: String, choices: List<Choice>, cursor: Int): Int = save.also { asked += title }
+
+        override fun many(title: String, choices: List<Choice>): List<Int> {
+            asked += title
+            offered += choices
+            return choices.indices.filter { choices[it].selected }
+        }
+
+        override fun text(title: String): String = "build/app-qa-debug.apk".also { asked += title }
+
+        override fun answered(label: String, value: String) = Unit
+    }
+
+    private fun interactive(asker: Asker, args: String) =
+        TestigoCommand().subcommands(RunCommand { asker }).test(args, inputInteractive = true, outputInteractive = true)
+
+    @Test
+    fun `en una terminal, --dry-run no pregunta si guarda ni cambia testigo yaml`() {
+        val config = suite()
+        val before = config.readText()
+        val asker = AcceptAll()
+
+        val result = interactive(asker, "run --dry-run --config $config --no-record")
+
+        assertEquals(0, result.statusCode, result.output)
+        assertFalse(asker.asked.any { it.startsWith("¿Guardo") }, asker.asked.toString())
+        assertEquals(before, config.readText())
+    }
+
+    @Test
+    fun `en una terminal, --save tambien guarda los demas flags y el plan los muestra de testigo yaml`() {
+        val config = suite()
+
+        val result = interactive(AcceptAll(), "run --save --config $config --no-record --video-bitrate 6 --redact")
+
+        assertEquals(2, result.statusCode, result.output)
+        assertTrue(result.stdout.contains("✔ Guardado en testigo.yaml: defaults.profile, video.bitrate_mbps, redact.enabled"), result.output)
+        assertTrue(config.readText().contains("profile: dev"), config.readText())
+        assertTrue(config.readText().contains("bitrate_mbps: 6"), config.readText())
+    }
+
+    @Test
     fun `una ruta de --flows que no existe termina con codigo 2 aunque las demas existan`() {
         val config = suite()
 

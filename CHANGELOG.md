@@ -17,6 +17,8 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - `testigo run` termina con código 2 si una ruta de `--flows` no existe, aunque las demás existan. Antes solo avisaba, seguía con el resto y podía terminar con 0 sin ejecutar lo que se pidió. Si la ruta que falta es la de `testigo.yaml`, sigue siendo un aviso en `--dry-run`.
 - `--tags` y `--exclude-tags` se pueden repetir: antes solo contaba el último. Un `--tags` vacío avisa que no filtra. Y `--env CLAVE`, sin `=`, es un error: antes dejaba la variable vacía, por encima de la de `.env.testigo`.
 - En `.env.testigo`, un comentario después de un valor entre comillas (`PASSWORD="abc" # la de qa`) ya no es parte del valor. Sin comillas, el valor sigue quedando entero, porque el `#` puede ser de la contraseña, pero ahora hay un aviso con el número de línea.
+- Modo interactivo de `testigo run`: `--record`, `--network` y `--logs` vienen marcados como los pasaste (antes ganaba el perfil), `--dry-run` ya no pregunta si guarda ni cambia `testigo.yaml`, y `--save` guarda también los demás flags.
+- `--save` guarda solo si la corrida puede empezar (hay flows y pasan la política y la forma), dice qué no guardó y por qué en vez de «ya tiene esos valores», y conserva los permisos de `testigo.yaml` y el enlace, si es uno.
 
 ## 0.4.0 - 2026-11-09
 

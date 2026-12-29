@@ -122,7 +122,7 @@ class InteractiveRun(
     }
 
     fun ask(options: RunOptions, project: LoadedProject): RunOptions? = try {
-        val captured = askCapture(project)
+        val captured = askCapture(options, project)
         val flows = askFlows(project)
         val app = askApp(project)
         options.copy(
@@ -176,16 +176,16 @@ class InteractiveRun(
     /** `network.capture: none` en `testigo.yaml`: la app no trae Chucker, así que la red no se ofrece. */
     private fun networkAvailable(project: LoadedProject) = project.config.network.capture != NetworkMode.NONE
 
-    /** Parte de lo que pide el perfil de `testigo.yaml` (o `dev`). */
-    private fun askCapture(project: LoadedProject): Set<Capture> {
+    /** Parte de lo que piden los flags y, si no, el perfil de `testigo.yaml` (o `dev`). */
+    private fun askCapture(options: RunOptions, project: LoadedProject): Set<Capture> {
         val profile = project.config.defaults.profile ?: Profile.DEFAULT
         val offered = Capture.entries.filter { it != Capture.NETWORK || networkAvailable(project) }
         val width = offered.maxOf { it.label.length } + 3
         val choices = offered.map { capture ->
             val selected = when (capture) {
-                Capture.VIDEO -> profile.record
-                Capture.NETWORK -> profile.captureNetwork
-                Capture.LOGS -> profile.logs
+                Capture.VIDEO -> options.record ?: profile.record
+                Capture.NETWORK -> options.network?.let { it == NetworkMode.CHUCKER } ?: profile.captureNetwork
+                Capture.LOGS -> options.logs ?: profile.logs
             }
             Choice(capture.label.padEnd(width) + capture.detail, selected)
         }

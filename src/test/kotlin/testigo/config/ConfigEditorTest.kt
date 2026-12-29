@@ -6,7 +6,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
+import kotlin.io.path.createDirectories
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -126,5 +129,20 @@ class ConfigEditorTest {
         assertThrows<TestigoException> { ConfigEditor.save(file, listOf(ConfigEdit.artifact("x.apk"))) { throw TestigoException("línea 3: inválido") } }
         assertEquals(before, file.readText())
         assertEquals(listOf("testigo.yaml"), tmp.listDirectoryEntries().map { it.fileName.toString() })
+    }
+
+    @Test
+    fun `conserva los permisos y, si testigo yaml es un enlace, cambia el archivo real`() {
+        val real = tmp.resolve("compartido/testigo.yaml").also { it.parent.createDirectories() }
+        real.writeText("version: 1\n")
+        val permissions = PosixFilePermissions.fromString("rw-rw-r--")
+        Files.setPosixFilePermissions(real, permissions)
+        val link = Files.createSymbolicLink(tmp.resolve("enlace.yaml"), real)
+
+        ConfigEditor.save(link, listOf(ConfigEdit.profile(Profile.SMOKE)))
+
+        assertTrue(Files.isSymbolicLink(link), "el enlace sigue siendo un enlace")
+        assertTrue(real.readText().contains("profile: smoke"), real.readText())
+        assertEquals(permissions, Files.getPosixFilePermissions(real))
     }
 }
