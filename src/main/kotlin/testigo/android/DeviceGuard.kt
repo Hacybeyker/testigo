@@ -212,7 +212,12 @@ class BootWait(
     }
 
     private fun booted(): Boolean {
-        val lines = adb.shell(serial, "getprop sys.boot_completed; pm path android").stdout.lines().map { it.trim() }
+        val lines = try {
+            adb.shell(serial, "getprop sys.boot_completed; pm path android").stdout.lines().map { it.trim() }
+        } catch (_: TestigoException) {
+            // Mientras arranca puede no contestar: todavía no.
+            return false
+        }
         return lines.firstOrNull() == "1" && lines.any { it.startsWith("package:") }
     }
 }
