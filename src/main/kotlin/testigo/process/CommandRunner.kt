@@ -43,9 +43,11 @@ class ProcessCommandRunner : CommandRunner {
     }
 
     /** Programa y subcomando, sin el resto de argumentos (pueden ser rutas largas). */
-    private fun describe(command: List<String>): String {
+    internal fun describe(command: List<String>): String {
         val program = command.first().substringAfterLast('/').substringAfterLast('\\')
-        val subcommand = command.drop(1).firstOrNull { !it.startsWith("-") && !it.contains('/') }
+        // `adb -s <serial> logcat`: el serial es el valor de -s, no el subcomando.
+        val args = command.drop(1).let { if (it.firstOrNull() == "-s") it.drop(2) else it }
+        val subcommand = args.firstOrNull { !it.startsWith("-") && !it.contains('/') }
         return listOfNotNull(program, subcommand).joinToString(" ")
     }
 }

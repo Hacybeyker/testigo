@@ -21,6 +21,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - `--save` guarda solo si la corrida puede empezar (hay flows y pasan la política y la forma), dice qué no guardó y por qué en vez de «ya tiene esos valores», y conserva los permisos de `testigo.yaml` y el enlace, si es uno.
 - Sin una terminal, `testigo run` nunca pregunta si desinstala la app. Con Java 22 a 24 sí preguntaba, y un `s` que llegara por un pipe borraba sus datos.
 - Cortar una corrida con video ya no deja a `testigo` esperando para siempre, y si lo cierra otro programa (`kill`), Maestro se cierra con él en lugar de seguir tocando el dispositivo.
+- Si el dispositivo se desconecta o `adb` deja de contestar al terminar un flow, la corrida ya no pierde el resumen ni los resultados de los flows anteriores: anota qué evidencia faltó (`logs_note` y `video_note`, nuevos en `metadata.json`) y sigue, o se detiene con código 2 si ya no puede empezar el siguiente. El mensaje nombra el comando de `adb` que no contestó, no el dispositivo.
 
 ## 0.4.0 - 2026-11-09
 

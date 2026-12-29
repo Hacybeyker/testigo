@@ -233,6 +233,8 @@ object RunReport {
                 )
             },
             "network_note" to flow.network?.note,
+            "logs_note" to flow.logsNote,
+            "video_note" to flow.videoNote,
             "videos" to flow.videos.map { runDir.relativize(it).toString() },
             "leaks" to flow.leaks.map { linkedMapOf("file" to it.file.toString(), "line" to it.line, "rule" to it.rule) },
         ).apply {

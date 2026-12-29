@@ -502,4 +502,70 @@ class FlowExecutorTest {
         /** Un JWT de prueba (header, payload y firma inventados). */
         private const val JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJxYS11c2VyIn0.c2lnbmF0dXJhLWZhbHNh"
     }
+
+    /** Falla como adb cuando el dispositivo se desconecta: sin respuesta en su tiempo máximo. */
+    private class DisconnectedLogs(private val onStart: Boolean = false) : LogCollector {
+        var aborted = 0
+
+        override fun start(dir: Path) {
+            if (onStart) throw TestigoException("adb logcat no terminó en 30s.")
+        }
+
+        override fun finish(dir: Path, redactor: Redactor): LogOutcome = throw TestigoException("adb logcat no terminó en 30s.")
+
+        override fun abort() {
+            aborted++
+        }
+    }
+
+    private class DisconnectedRecorder : Recorder {
+        override fun start() = Unit
+
+        override fun stop() = throw TestigoException("adb shell no terminó en 15s.")
+
+        override fun pull(dir: Path): List<Path> = emptyList()
+    }
+
+    @Test
+    fun `si adb deja de responder al cerrar un flow, sus resultados y los de los anteriores no se pierden`() {
+        val logs = DisconnectedLogs()
+        val notes = mutableListOf<String>()
+        val network = object : NetworkCollector {
+            override fun start() = Unit
+
+            override fun finish(dir: Path, redactor: Redactor): NetworkOutcome = throw TestigoException("adb pull no terminó en 5m.")
+        }
+        val result = FlowExecutor(
+            MaestroCli(fakeMaestro()),
+            recorder = { DisconnectedRecorder() },
+            logs = { logs },
+            network = { network },
+            progress = { notes += it },
+        ).run(listOf(flow("ok.yaml", "abrir_app"), flow("falla.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+
+        assertEquals(listOf(FlowStatus.PASSED, FlowStatus.FAILED), result.flows.map { it.status })
+        assertNull(result.aborted)
+        assertEquals(2, logs.aborted, "el dispositivo queda como estaba, si se puede")
+        assertTrue(result.flows[0].videoNote!!.contains("adb shell no terminó"), result.flows[0].videoNote)
+        assertTrue(result.flows[0].network!!.note!!.contains("adb pull no terminó"), result.flows[0].network!!.note)
+        assertTrue(notes.any { "logcat" in it && "no terminó en 30s" in it }, notes.toString())
+        assertTrue(result.flows[0].report!!.exists(), "lo de Maestro sí queda")
+    }
+
+    @Test
+    fun `si un flow no se puede ni empezar, la corrida se detiene con codigo 2 y conserva lo ya corrido`() {
+        var calls = 0
+        val result = FlowExecutor(
+            MaestroCli(fakeMaestro()),
+            logs = { if (++calls == 1) CrashingLogs() else DisconnectedLogs(onStart = true) },
+        ).run(
+            listOf(flow("ok.yaml", "abrir_app"), flow("otro.yaml", null), flow("tercero.yaml", null)),
+            "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app",
+        )
+
+        assertEquals(1, result.flows.size)
+        assertEquals(2, result.notRun)
+        assertTrue(result.aborted!!.contains("adb logcat no terminó en 30s"), result.aborted)
+        assertEquals(ExitCode.ENVIRONMENT, result.exitCode)
+    }
 }
