@@ -1,5 +1,6 @@
 package testigo.redact
 
+import testigo.BuildInfo
 import testigo.util.Json
 import java.net.URLEncoder
 
@@ -98,7 +99,12 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
     private fun edit(part: JsonPart, ownNumbers: Boolean): Edit? = when (part) {
         is JsonPart.Declared -> part.hit.takeIf { !it.masked }?.let { Edit(it.start, it.end, it.replacement) }
         is JsonPart.Text -> {
-            val masked = if (part.isKey) TextPatterns.redact(env.mask(part.content), rules.patterns) else text(part.content)
+            val masked = when {
+                !part.isKey -> text(part.content)
+                // Los campos de un archivo de testigo o de Maestro los nombra él, no la app: `TIPO=app` no cambia `"app"`.
+                ownNumbers -> TextPatterns.redact(part.content, rules.patterns)
+                else -> TextPatterns.redact(env.mask(part.content), rules.patterns)
+            }
             if (masked == part.content) null else Edit(part.start, part.end, Json.quote(masked))
         }
         is JsonPart.Number -> {
@@ -130,7 +136,10 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         return parts.flatMap { part ->
             when (part) {
                 is JsonPart.Declared -> if (part.hit.masked) emptyList() else listOf(part.start to "clave ${part.hit.key}")
-                is JsonPart.Text -> scan(part.content, ownNumbers = false).map { part.start to it.second }
+                is JsonPart.Text -> {
+                    val own = ownNumbers && (part.isKey || part.content in OWN_WORDS || OWN_TEXT.matches(part.content))
+                    (if (own) patterns(part.content) else scan(part.content, ownNumbers = false)).map { part.start to it.second }
+                }
                 is JsonPart.Number -> {
                     val variables = if (ownNumbers) emptyList() else env.variables.filter { it.value == part.raw }
                     variables.map { part.start to "variable ${it.name}" } + patterns(part.raw).map { part.start to it.second }
@@ -142,15 +151,18 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
     private fun scanPlain(text: String): List<Pair<Int, String>> =
         env.variables.flatMap { variable ->
             variable.pattern.findAll(text).map { it.range.first }
-                .filterNot { variable.numeric && inCallLine(text, it) }
+                .filterNot { inOwnLine(text, it) }
                 .map { it to "variable ${variable.name}" }.toList()
         } + encodedParameters(text).filter { (_, pair) -> parameter(pair) != pair }.map { (start, pair) -> start to "parámetro ${pair.substringBefore('=')}" } +
             TextKeys.find(text, rules).filterNot { it.masked }.map { it.start to "clave ${it.key}" } + patterns(text)
 
-    /** `#3  GET  200  114 ms` de `network.txt`: ese 200 lo escribió testigo, no es el valor de una variable `CANTIDAD=200`. */
-    private fun inCallLine(text: String, position: Int): Boolean {
+    /**
+     * `#3  GET  200  114 ms` o `Response headers` de `network.txt`: eso lo escribió testigo, no es el valor de una variable
+     * `CANTIDAD=200` o `PARTE=headers`. Lo de la app va con sangría o en la línea de la URL.
+     */
+    private fun inOwnLine(text: String, position: Int): Boolean {
         val line = text.lastIndexOf('\n', position - 1) + 1
-        return CALL_LINE.matchesAt(text, line)
+        return OWN_LINE.matchesAt(text, line)
     }
 
     private fun patterns(text: String): List<Pair<Int, String>> =
@@ -161,7 +173,20 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
     companion object {
         const val MASK = "***"
         const val ENV_MASK = "****"
-        private val CALL_LINE = Regex("""#\d+  \S+  |\d+ llamadas · """)
+        private val OWN_LINE = Regex("""#\d+  \S+  |\d+ llamadas · |Hora del dispositivo\. |(?:Request|Response) (?:headers|body)(?: \([^)\n]*\))?(?:\n|$)|""" +
+            """  \((?:ninguno registrado|vacío|imagen: no se incluye|binario: Chucker no lo guarda como texto)\)(?:\n|$)""")
+
+        /** Lo que testigo escribe como valor en `network.har` y `network-summary.json`. */
+        private val OWN_WORDS = setOf(
+            "testigo", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "1.2", BuildInfo.VERSION,
+            "imagen: no se incluye en el HAR", "cuerpo binario: Chucker no lo guarda como texto",
+        )
+
+        /** La hora de una llamada y su versión de HTTP. */
+        private val OWN_TEXT = Regex("""\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z|HTTP/\d(?:\.\d)?""")
+
+        /** Un JSON codificado sin `clave=` delante: un body entero (`%7B%22password%22…`). */
+        private val ENCODED_JSON = Regex("""(?<![\w=%.\-])%(?:7[Bb]|5[Bb])[\w.~%+*!'()\-]*""")
         private val PARAMETER_NAME = Regex("""(?<![\w%.\-\[\]])[\w.\-\[\]%]++=""")
         private val ENCODED = Regex("(?:%[0-9A-Fa-f]{2})++")
         private val URL_START = Regex("""^(?:https?:/)?/""")

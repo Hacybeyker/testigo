@@ -51,12 +51,15 @@ data class ChuckerTransaction(
         url = url?.let(redactor::url),
         host = host?.let(redactor::text),
         path = path?.let(redactor::url),
-        requestHeaders = requestHeaders.map { Header(it.name, redactor.header(it.name, it.value)) },
+        requestHeaders = requestHeaders.map { Header(redactor.text(it.name), redactor.header(it.name, it.value)) },
+        requestContentType = requestContentType?.let(redactor::text),
         requestBody = if (requestBodyEncoded) null else requestBody?.let(redactor::text),
         responseMessage = responseMessage?.let(redactor::text),
         error = error?.let(redactor::text),
-        responseHeaders = responseHeaders.map { Header(it.name, redactor.header(it.name, it.value)) },
+        responseHeaders = responseHeaders.map { Header(redactor.text(it.name), redactor.header(it.name, it.value)) },
+        responseContentType = responseContentType?.let(redactor::text),
         responseBody = if (responseBodyEncoded) null else responseBody?.let(redactor::text),
+        graphQlOperationName = graphQlOperationName?.let(redactor::text),
     )
 }
 

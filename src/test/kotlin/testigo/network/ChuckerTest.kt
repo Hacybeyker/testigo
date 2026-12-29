@@ -95,6 +95,18 @@ class ChuckerTest {
     }
 
     @Test
+    fun `una variable tambien se enmascara en el tipo de contenido y en la operacion de GraphQL`() {
+        val call = ChuckerDatabase.read(chuckerDb(), since = 6_000).single()
+            .copy(requestContentType = "application/vnd.acme+json", responseContentType = "application/vnd.acme.v2+json", graphQlOperationName = "acmeLogin")
+            .redacted(Redactor(RedactRules.NONE, mapOf("TENANT" to "acme")))
+
+        assertEquals(
+            listOf("application/vnd.****+json", "application/vnd.****.v2+json", "****Login"),
+            listOf(call.requestContentType, call.responseContentType, call.graphQlOperationName),
+        )
+    }
+
+    @Test
     fun `el resumen cuenta errores, lentas y agrupa por endpoint sin query`() {
         val transactions = ChuckerDatabase.read(chuckerDb(), since = null)
         val summary = NetworkSummary.of(transactions, hosts = listOf("example.com"), slowMs = 3_000)
@@ -284,6 +296,14 @@ class ChuckerTest {
         val moved = ChuckerDatabase.read(db, since = 5_000).first().copy(responseCode = 302, responseHeaders = listOf(Header("location", "https://a.com/login")))
         val entry = (((Json.parse(Json.write(Har.build(listOf(moved), "1"))) as Map<*, *>)["log"] as Map<*, *>)["entries"] as List<*>).single() as Map<*, *>
         assertEquals("https://a.com/login", (entry["response"] as Map<*, *>)["redirectURL"])
+    }
+
+    @Test
+    fun `una variable tambien se enmascara en el nombre de un header`() {
+        val call = ChuckerDatabase.read(chuckerDb(), since = 5_000).first().copy(requestHeaders = listOf(Header("x-acme-id", "1")), responseHeaders = listOf(Header("Acme", "2")))
+        val redacted = call.redacted(Redactor(RedactRules.NONE, mapOf("TENANT" to "acme", "OTRO" to "Acme")))
+
+        assertEquals(listOf("x-****-id", "****"), (redacted.requestHeaders + redacted.responseHeaders).map { it.name })
     }
 
     @Test

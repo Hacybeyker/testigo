@@ -38,7 +38,11 @@ internal object TextKeys {
     /** Una línea de log empieza con su hora: un valor no sigue en ella. */
     private val LOG_LINE: Pattern = Pattern.compile("""[\[(]?(?:\d{4}-)?(?:\d\d-\d\d[ T])?\d\d:\d\d:\d\d""")
 
-    private val FORM_FIELD = Regex("""Content-Disposition:[^\r\n]*?\bname="([^"\r\n]+)"""", RegexOption.IGNORE_CASE)
+    private val FORM_FIELD = Regex("""Content-Disposition:[^\r\n]*?\bname=(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s;"']+))""", RegexOption.IGNORE_CASE)
+
+    /** Con espacios: `network.txt` y logcat ponen sangría también en las líneas vacías. */
+    private val BLANK_LINE = Regex("""\r?\n[ \t]*\r?\n[ \t]*""")
+    private val BOUNDARY = Regex("""\r?\n[ \t]*--""")
     private val XML_TAG = Regex("""<((?:[A-Za-z][\w.\-]*:)?([A-Za-z][\w.\-]*))(?:\s[^<>]*)?(?<!/)>""")
 
     fun find(text: String, rules: RedactRules): List<KeyHit> {
@@ -61,12 +65,16 @@ internal object TextKeys {
     /** El valor de un campo multipart empieza después de la línea en blanco que cierra sus headers, y termina en el separador. */
     private fun multipart(text: String, rules: RedactRules): List<KeyHit> =
         FORM_FIELD.findAll(text).mapNotNull { match ->
-            val normalized = KeyValues.normalizeField(match.groupValues[1]).takeIf { it in rules.keys } ?: return@mapNotNull null
-            val newline = if (text.startsWith("\r\n", text.indexOfAny(charArrayOf('\r', '\n'), match.range.last).coerceAtLeast(0))) "\r\n" else "\n"
-            val headersEnd = text.indexOf(newline + newline, match.range.last).takeIf { it >= 0 } ?: return@mapNotNull null
-            val start = headersEnd + 2 * newline.length
-            val end = text.indexOf("$newline--", start).let { if (it < 0) text.length else it }
-            whole(start until end, text.substring(start, end), match.groupValues[1], normalized, rules)
+            val name = match.groupValues.drop(1).first { it.isNotEmpty() }
+            val normalized = KeyValues.normalizeField(name).takeIf { it in rules.keys } ?: return@mapNotNull null
+            val blank = BLANK_LINE.find(text, match.range.last) ?: return@mapNotNull null
+            // Cortado antes de la línea en blanco: lo que sigue es de otra parte.
+            if (BOUNDARY.find(text, match.range.last)?.let { it.range.first < blank.range.first } == true) return@mapNotNull null
+            val start = blank.range.last + 1
+            // Un campo vacío: el separador va pegado a la línea en blanco.
+            if (text.startsWith("--", start)) return@mapNotNull null
+            val end = BOUNDARY.find(text, start)?.range?.first ?: text.length
+            whole(start until end, text.substring(start, end), name, normalized, rules)
         }.toList()
 
     private fun xml(text: String, rules: RedactRules): List<KeyHit> {
