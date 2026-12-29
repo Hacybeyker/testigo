@@ -170,8 +170,7 @@ internal object TextKeys {
             // Un campo vacío: el separador va pegado a la línea en blanco.
             if (boundary != null && text.startsWith(boundary, start)) return@mapNotNull null
             val end = (if (boundary == null) boundaries.from(start)?.first else separator(text, boundary, start)) ?: text.length
-            covered = end
-            whole(start until end, text.substring(start, end), name, normalized, rules)
+            whole(start until end, text.substring(start, end), name, normalized, rules)?.also { if (!it.masked) covered = end }
         }.toList()
     }
 
@@ -245,10 +244,10 @@ internal object TextKeys {
                     start until (text.indexOfAny(charArrayOf('\n', '\r'), start).takeIf { it >= 0 } ?: text.length)
                 else -> null
             }
-        // Uno dentro de otro ya va enmascarado con el de afuera. Con miles anidados, copiar el texto de cada uno no terminaría.
+        // Uno dentro de otro ya va enmascarado con el de afuera, salvo que ese no se toque porque ya traía su `***`.
         fun outermost(hits: Sequence<KeyHit?>): List<KeyHit> {
             var covered = 0
-            return hits.filterNotNull().filter { hit -> (hit.start >= covered).also { if (it) covered = hit.end } }.toList()
+            return hits.filterNotNull().filter { hit -> (hit.start >= covered).also { if (it && !hit.masked) covered = hit.end } }.toList()
         }
         val named = XML_WITH_ATTRIBUTES.findAll(text).mapNotNull { match ->
             val (attributes, end) = attributes(text, match.range.last + 1)

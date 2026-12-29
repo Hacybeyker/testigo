@@ -282,6 +282,15 @@ class RedactorTest {
     }
 
     @Test
+    fun `un campo que ya venia enmascarado no tapa el que tiene adentro o despues`() {
+        for (text in listOf(
+            "<token>***\n<password>S3cret-9</password></token>",
+            "<string name=\"token\">***\n<item name=\"password\">S3cret-9</item></string>",
+            "Content-Disposition: form-data; name=\"token\"\r\n\r\n***\nContent-Disposition: form-data; name=\"password\"\r\n\r\nS3cret-9",
+        )) all.hides(text, "S3cret-9")
+    }
+
+    @Test
     fun `un multipart bien enmascarado no es un hallazgo en network txt, que lleva sangria`() {
         val body = "--x\nContent-Disposition: form-data; name=\"email\"\n\nqa@test.com\n--x\nContent-Disposition: form-data; name=\"pin\"\n\n\n--x--"
         val file = all.text(body).lines().joinToString("\n") { "  $it" } + "\n\nResponse headers\n  Content-Type: text/plain\n"
