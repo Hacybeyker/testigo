@@ -33,6 +33,12 @@ internal class Exchange(
     @Volatile var endedAt: Long? = null
     @Volatile var error: String? = null
 
+    /** La respuesta empezó a llegar y se cortó. */
+    @Volatile var cut = false
+
+    /** Mientras espera la respuesta, dice si la app sigue ahí. */
+    @Volatile var abandoned: (() -> Boolean)? = null
+
     fun toTransaction(): NetworkTransaction {
         val head = response
         val end = endedAt
@@ -71,7 +77,8 @@ internal class Exchange(
             responseHasImage = received?.binary == true && responseType?.startsWith("image/") == true,
             graphQlOperationName = operation,
             requestGap = sent.gap,
-            responseGap = received?.gap,
+            responseGap = head?.length?.takeIf { cut }?.let { BodyGap.unread(responseBody.size, it) } ?: received?.gap,
+            incomplete = cut,
             graphQlErrors = operation != null && GraphQl.failed(received?.text),
         )
     }

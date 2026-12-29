@@ -82,6 +82,8 @@ internal class InterceptingProxy(
     }
 
     override fun close() {
+        // Mientras espera al servidor nadie mira si la app se fue. Una que canceló, o a la que se le acabó el tiempo, no sigue en curso.
+        calls.filter { it.endedAt == null && it.abandoned?.invoke() == true }.forEach { it.error = NetworkTransaction.APP_LEFT }
         closed = true
         runCatching { server.close() }
         threads.shutdownNow()
@@ -114,7 +116,7 @@ internal class InterceptingProxy(
             val host = target.substringBeforeLast(':').removeSurrounding("[", "]")
             tunnel(client, input, host, target.substringAfterLast(':').toIntOrNull() ?: 443)
         } else {
-            Relay(input, client.getOutputStream(), tls = false).run(head)
+            Relay(client, input, tls = false).run(head)
         }
     }
 
@@ -135,7 +137,7 @@ internal class InterceptingProxy(
             when {
                 !reads(host) -> pipe(client, input, route.socket, ByteArray(0))
                 first == ClientHello.HANDSHAKE -> secure(client, input, route.socket, host, port)
-                first != null && first.toChar() in 'A'..'Z' -> Relay(input, output, tls = false, fixed = host to port).run(HttpHead.read(input) ?: return@tracked, route)
+                first != null && first.toChar() in 'A'..'Z' -> Relay(client, input, tls = false, fixed = host to port).run(HttpHead.read(input) ?: return@tracked, route)
                 else -> {
                     if (first != null) note(host, Unread.NOT_HTTP)
                     pipe(client, input, route.socket, ByteArray(0))
@@ -204,7 +206,7 @@ internal class InterceptingProxy(
                     return@tracked
                 }
                 memory.read.add(host)
-                Relay(head.first, local.outputStream, tls = true, fixed = host to port).run(request, Route(remote, absolute = false))
+                Relay(local, head.first, tls = true, fixed = host to port).run(request, Route(remote, absolute = false))
             }
         }
     }
@@ -246,7 +248,8 @@ internal class InterceptingProxy(
     }
 
     /** Los requests de una conexión, uno tras otro. [fixed]: todos van a ese servidor; si no, cada uno dice a cuál. */
-    private inner class Relay(private val input: InputStream, private val output: OutputStream, private val tls: Boolean, private val fixed: Pair<String, Int>? = null) {
+    private inner class Relay(private val app: Socket, private val input: InputStream, private val tls: Boolean, private val fixed: Pair<String, Int>? = null) {
+        private val output = app.getOutputStream()
         private var server: Socket? = null
         private var fromServer: InputStream? = null
         private var address: Pair<String, Int>? = null
@@ -296,7 +299,9 @@ internal class InterceptingProxy(
                     head.chunked -> BodyRelay.chunked(source, socket.getOutputStream(), exchange.requestBody)
                     head.length != null -> BodyRelay.exactly(head.length ?: 0, source, socket.getOutputStream(), exchange.requestBody)
                 }
+                exchange.abandoned = ::gone
                 val answer = answer(from) ?: throw IOException("el servidor cerró la conexión sin responder")
+                exchange.abandoned = null
                 exchange.response = answer
                 client { answer.writeTo(output) }
                 val status = answer.start.split(' ').getOrNull(1)?.toIntOrNull() ?: 0
@@ -318,7 +323,7 @@ internal class InterceptingProxy(
                 end(exchange, NetworkTransaction.APP_LEFT)
                 throw e
             } catch (e: IOException) {
-                end(exchange, e.toString())
+                if (exchange.response == null) end(exchange, e.toString()) else cut(exchange)
                 throw e
             }
         }
@@ -328,6 +333,22 @@ internal class InterceptingProxy(
             if (closed) return
             exchange.error = error
             exchange.endedAt = clock()
+        }
+
+        private fun cut(exchange: Exchange) {
+            if (closed) return
+            exchange.cut = true
+            exchange.endedAt = clock()
+        }
+
+        /** Se usa al cerrar el proxy y con el request ya leído: si la app mandó algo más, no importa perderlo. */
+        private fun gone(): Boolean = try {
+            app.soTimeout = 1
+            app.getInputStream().read() < 0
+        } catch (_: SocketTimeoutException) {
+            false
+        } catch (_: IOException) {
+            true
         }
 
         /** La respuesta final: las `1xx` de antes también le llegan a la app. */

@@ -490,7 +490,7 @@ En el segundo caso, el build de debug lleva este archivo, que no agrega dependen
 
 Y no pasa por el proxy, así que `testigo` no se entera: lo que ignora el proxy del sistema (Flutter por defecto, algunos SDK con sockets propios) y HTTP/3. Los mensajes de un WebSocket tampoco se guardan, solo su apertura.
 
-La app habla HTTP/1.1 con el proxy aunque el servidor ofrezca HTTP/2: los tiempos pueden variar un poco. Si la app acepta respuestas en `br` o `zstd` además de `gzip`, al servidor le llega solo `gzip`, que es lo que `testigo` sabe leer. Un servidor que no existe o no contesta le llega a la app como un error del proxy (`502` al conectar), no como `UnknownHostException`. Cada body se guarda hasta 250 000 bytes, y si era más largo lo dice.
+La app habla HTTP/1.1 con el proxy aunque el servidor ofrezca HTTP/2: los tiempos pueden variar un poco. Si la app acepta respuestas en `br` o `zstd` además de `gzip`, al servidor le llega solo `gzip`, que es lo que `testigo` sabe leer. Un servidor que no existe o no contesta le llega a la app como un error del proxy (`502` al conectar), no como `UnknownHostException`. Y si la app deja de esperar una respuesta, sale como `cancelada por la app` tanto si la canceló como si se le acabó el tiempo: desde afuera se ven igual. Cada body se guarda hasta 250 000 bytes, y si era más largo lo dice.
 
 **Qué cambia en el dispositivo y en la máquina.**
 
@@ -500,7 +500,7 @@ La app habla HTTP/1.1 con el proxy aunque el servidor ofrezca HTTP/2: los tiempo
 - El proxy solo escucha en `127.0.0.1` y el dispositivo llega por `adb`: no abre nada hacia tu red.
 - Durante el flow, el tráfico del dispositivo sale por tu máquina, con su red y su VPN: la app llega a los backends a los que llegas tú. El `127.0.0.1` de la app sigue siendo el del dispositivo, y a lo que tu máquina escucha solo para sí misma no llega, salvo con `10.0.2.2` en un emulador, como siempre.
 
-Si tu máquina sale a internet por un proxy, el de `HTTPS_PROXY`, `HTTP_PROXY` y `NO_PROXY` también se usa aquí.
+Si tu máquina sale a internet por un proxy, el de `HTTPS_PROXY`, `HTTP_PROXY` y `NO_PROXY` también se usa aquí. En ese caso, los nombres los resuelve ese proxy.
 
 ### Repeticiones
 

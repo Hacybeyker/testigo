@@ -357,6 +357,50 @@ class InterceptingProxyTest {
     }
 
     @Test
+    fun `una llamada que la app dejo de esperar no es una en curso ni un error`() {
+        for (tls in listOf(true, false)) {
+            val arrived = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val proxy = proxy(backend(tls) { arrived.countDown(); release.await(10, TimeUnit.SECONDS) })
+            val call = client(proxy).sendAsync(HttpRequest.newBuilder(URI("${if (tls) "https" else "http"}://api.test/lento")).build(), HttpResponse.BodyHandlers.ofString())
+            arrived.await(10, TimeUnit.SECONDS)
+            call.cancel(true)
+            Thread.sleep(200)
+
+            proxy.close()
+
+            val seen = proxy.exchanges.single().toTransaction()
+            assertTrue(seen.cancelled && !seen.pending && !seen.failed, "tls=$tls ${seen.error}")
+            assertNull(seen.durationMs, "no se sabe cuándo se fue")
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun `una respuesta que se corta a la mitad queda incompleta y con lo que llego`() {
+        val answers = listOf(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000\r\n\r\nhola" to "la app leyó 4 de 1000 bytes",
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nhola\r\n" to null,
+        )
+        for ((answer, gap) in answers) {
+            val server = ServerSocket(0, 10, InetAddress.getLoopbackAddress()).also(open::add)
+            thread(isDaemon = true) {
+                server.accept().use { socket ->
+                    val input = socket.getInputStream().bufferedReader()
+                    while (input.readLine().isNotEmpty()) Unit
+                    socket.getOutputStream().apply { write(answer.toByteArray()); flush() }
+                }
+            }
+            val proxy = proxy(server.localPort)
+            assertThrows(IOException::class.java) { client(proxy).get("http://api.test/cortada") }
+
+            val call = proxy.calls(1).single()
+            assertTrue(call.incomplete && !call.failed, "${call.error}")
+            assertEquals(listOf(200, "hola", gap), listOf(call.responseCode, call.responseBody, call.responseGap))
+        }
+    }
+
+    @Test
     fun `una llamada que sigue en curso al cerrar el proxy queda sin terminar, no con error`() {
         val arrived = CountDownLatch(1)
         val release = CountDownLatch(1)
