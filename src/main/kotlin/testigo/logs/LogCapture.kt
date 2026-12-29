@@ -1,5 +1,6 @@
 package testigo.logs
 
+import testigo.TestigoException
 import testigo.process.Cleanup
 import testigo.process.CommandRunner
 import testigo.redact.EvidenceFiles
@@ -72,6 +73,9 @@ class LogCapture(
     private var raw: Path? = null
     private val notes = mutableListOf<String>()
 
+    /** Lo que ya había en el buffer de crashes, si no se pudo limpiar: no es de este flow. */
+    private var earlierCrashes: Set<String> = emptySet()
+
     override fun start(dir: Path) {
         try {
             begin()
@@ -85,7 +89,10 @@ class LogCapture(
         Cleanup.register(this) { abort() }
         store?.let { notes += StaleCapture.close(it, serial, ::restore) }
         enlargeBuffer()
-        runner.run(adb(listOf("logcat", "-c")), 30.seconds)
+        if (!runner.run(adb(listOf("logcat", "-c")), 30.seconds).ok) {
+            earlierCrashes = crashBuffer().stdout.lines().toSet()
+            notes += "el dispositivo no dejó limpiar logcat (logcat -c): logcat.txt puede traer líneas de antes del flow"
+        }
         val filter = if (uid != null && (sdk ?: 0) >= UID_FILTER_MIN_SDK) listOf("--uid=$uid") else emptyList()
         val file = Files.createTempFile("testigo-logcat-", ".txt").also { raw = it }
         update(record.copy(rawFile = file.toString()))
@@ -105,18 +112,24 @@ class LogCapture(
         raw?.let { RawEvidence.keepOrDelete(it, dir, "logcat.txt", keepRaw) }
 
         // Primero se lee el buffer de crashes: devolver los buffers a un tamaño menor poda lo más viejo de cada uno.
-        val buffer = try {
-            runner.run(adb(listOf("logcat", "-b", "crash", "-d", "-v", "threadtime")), 30.seconds)
+        val crash = try {
+            val buffer = crashBuffer()
+            if (!buffer.ok) throw TestigoException(buffer.output.lines().last())
+            CrashLog.extract(buffer.stdout.lines().filter { it !in earlierCrashes }.joinToString("\n"), packageName)
+        } catch (e: TestigoException) {
+            notes += "no pude revisar si la app se cerró por un error: ${e.message}"
+            null
         } finally {
             if (!release()) notes += "no pude devolver los buffers de logcat a su tamaño (adb no contestó): la próxima corrida lo hace"
             Cleanup.unregister(this)
         }
         val note = notes.takeIf { it.isNotEmpty() }?.joinToString(" · ")
-        val crash = buffer.takeIf { it.ok }?.let { CrashLog.extract(it.stdout, packageName) }
-            ?: return LogOutcome(logcat, null, null, note)
+        if (crash == null) return LogOutcome(logcat, null, null, note)
         val crashFile = dir.resolve("crash.txt").also { it.writeText(redactor.text(crash)) }
         return LogOutcome(logcat, crashFile, redactor.text(CrashLog.summary(crash)), note)
     }
+
+    private fun crashBuffer() = runner.run(adb(listOf("logcat", "-b", "crash", "-d", "-v", "threadtime")), 30.seconds)
 
     override fun abort() {
         val _ = runCatching {
@@ -232,12 +245,15 @@ internal object CrashLog {
 
     /**
      * Solo las líneas del crash de [packageName]: las del proceso que dice `Process: <package>, PID` (Java/Kotlin)
-     * o `>>> <package> <<<` (crash nativo). null si la app no crasheó.
+     * o `>>> <package> <<<` (crash nativo). Un proceso propio de la app (`android:process=":push"`) lleva su nombre detrás:
+     * `<package>:push`. null si la app no crasheó.
      */
     fun extract(buffer: String, packageName: String): String? {
         val lines = buffer.lines()
+        val process = Regex.escape(packageName) + """(:[\w.]+)?"""
+        val header = Regex("Process: $process,|>>> $process <<<")
         val pids = lines
-            .filter { "Process: $packageName," in it || ">>> $packageName <<<" in it }
+            .filter { header.containsMatchIn(it) }
             .mapNotNull { LINE.find(it)?.groupValues?.get(1) }
             .toSet()
         if (pids.isEmpty()) return null
