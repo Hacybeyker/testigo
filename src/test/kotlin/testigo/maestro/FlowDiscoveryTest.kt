@@ -96,6 +96,7 @@ class FlowDiscoveryTest {
             "---\n$body---\n- launchApp",
             "# un comentario\n---\n$body---\n- launchApp",
             "$body--- # los comandos\n- launchApp",
+            "# sin sangría\nappId: com.empresa.app\nname: pago\ntags:\n- smoke\n---\n- launchApp",
             "env: &e\n  A: 1\n${body}onFlowStart:\n  - runFlow:\n      file: x.yaml\n      env: *e\n---\n- launchApp",
         ).forEachIndexed { index, text ->
             val flow = tmp.resolve("$index.yaml").also { it.writeText(text) }

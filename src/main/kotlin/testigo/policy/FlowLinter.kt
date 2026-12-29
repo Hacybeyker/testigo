@@ -238,12 +238,24 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
                     add(target, PolicyRule.UNVERIFIABLE, "$command con una ruta dinámica (${target.text}), no se puede revisar")
                     return
                 }
-                val path = dir.resolve(target.text).normalize()
-                if (!path.isRegularFile()) {
+                val real = realPath(dir.resolve(target.text))
+                if (real?.isRegularFile() != true) {
                     add(target, PolicyRule.UNVERIFIABLE, "$command apunta a un archivo que no existe: ${target.text}")
                     return
                 }
-                next(path)
+                // En una carpeta enlazada, `../x` sale de la carpeta real, no de la del enlace: puede ser otro archivo.
+                val written = dir.resolve(target.text).normalize()
+                when (realPath(written)) {
+                    real -> next(written)
+                    null -> next(real)
+                    else -> add(target, PolicyRule.UNVERIFIABLE, "$command pasa por una carpeta enlazada y puede ser uno de dos archivos: ${target.text}")
+                }
+            }
+
+            private fun realPath(path: Path): Path? = try {
+                path.toRealPath()
+            } catch (e: IOException) {
+                null
             }
 
             private fun add(node: TreeNode, rule: PolicyRule, message: String) =

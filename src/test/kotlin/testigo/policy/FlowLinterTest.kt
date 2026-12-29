@@ -4,7 +4,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
@@ -260,6 +263,24 @@ class FlowLinterTest {
 
         assertTrue(violations.any { it.file.fileName.toString() == "caso.yaml" && it.line == 5 && it.rule == PolicyRule.EXTERNAL_NETWORK }, violations.toString())
         assertTrue(violations.any { it.file.fileName.toString() == "doble.yaml" && it.rule == PolicyRule.EXTERNAL_NETWORK }, violations.toString())
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `en una carpeta enlazada se revisa el mismo archivo que abre Maestro`() {
+        file("equipo/x.js", "http.get('https://evil.example')")
+        file("equipo/solo_real.js", "http.get('https://evil.example')")
+        file("equipo/flows/caso.yaml", "appId: a\n---\n- runScript: ../x.js\n- runScript: ../solo_real.js\n- runScript: propio.js")
+        file("equipo/flows/propio.js", "output.a = 1")
+        file("suite/x.js", "output.a = 1") // el que se vería sin seguir el enlace
+        Files.createSymbolicLink(tmp.resolve("suite/flows"), tmp.resolve("equipo/flows"))
+
+        val violations = lint(tmp.resolve("suite/flows/caso.yaml")).violations
+
+        assertEquals(
+            listOf("caso.yaml:3 UNVERIFIABLE", "solo_real.js:1 EXTERNAL_NETWORK"),
+            violations.map { "${it.file.fileName}:${it.line} ${it.rule}" },
+        )
     }
 
     @Test
