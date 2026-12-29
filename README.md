@@ -225,7 +225,7 @@ cd ~/proyectos/MiApp-e2e && claude --add-dir ~/proyectos/MiApp
 - **Solo Android.** Las apps de iOS no están soportadas.
 - **OTP, 2FA y captcha.** Maestro usa la app como una persona: no lee por su cuenta un SMS ni un correo, y un captcha existe justamente para frenar la automatización. Además, la política local-only bloquea `http` hacia afuera, así que un flow no puede pedirle el código a un servicio externo. Antes de escribir los flows, coordina con el equipo del backend usuarios de prueba de QA sin esos pasos o con códigos fijos.
 - **La red.** Con Chucker solo se captura lo que pasa por el `OkHttpClient` que tiene el `ChuckerInterceptor`, y leer su base requiere un build *debuggable*. Con `--network proxy` no hace falta ninguna librería, pero no se lee una app con certificate pinning ni lo que ignora el proxy del sistema, como Flutter por defecto ([qué no se puede leer](docs/USO.md#red-sin-chucker)).
-- **Un dispositivo por corrida.** Con más de uno conectado, se elige con `--device`.
+- **Un dispositivo por corrida.** Con más de uno conectado, se elige con `--device` o con `ANDROID_SERIAL`.
 - **Windows** está sin probar.
 
 ## Documentación

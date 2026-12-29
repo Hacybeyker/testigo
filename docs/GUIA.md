@@ -499,7 +499,7 @@ Dispositivo
   ✔ Conectado   8a7b6c5d · Pixel 8 · Android 14 (API 34)
 
 Proyecto · testigo.yaml
-  ✔ Flows       1 flow en flows/ · cumplen la política local-only
+  ✔ Flows       2 flows en flows/ · cumplen la política local-only
   ✔ Build       com.miempresa.app.qa · 3.4.0 (340) · APK · debuggable
   ! Instalada   com.miempresa.app.qa todavía no está en el dispositivo
                 → testigo run la instala; luego vuelve a correr doctor para revisar run-as y Chucker.
@@ -601,7 +601,7 @@ testigo run                      # el día a día: pregunta y ejecuta
 testigo run --profile smoke      # antes de un commit
 testigo run --profile evidencia  # para el PR
 testigo run --redact             # evidencia para compartir
-testigo run --flows flows/login --repeat 3   # antes de sumar un flow nuevo: ¿pasa siempre?
+testigo run --flows flows/login.yaml --repeat 3   # antes de sumar un flow nuevo: ¿pasa siempre?
 ```
 
 Un flow que pasa una vez no prueba que sea confiable: con `--repeat 3` corre tres rondas y el resultado dice de cada flow si es estable, intermitente o falla siempre, con el motivo de cada corrida que falló.
