@@ -16,6 +16,7 @@ import testigo.maestro.FlowDiscovery
 import testigo.maestro.FlowFile
 import testigo.maestro.YamlFlowHeaderReader
 import testigo.util.displayFrom
+import testigo.util.resolvePath
 import java.nio.file.Path
 import kotlin.io.path.isDirectory
 
@@ -44,8 +45,8 @@ class ListCommand : CliktCommand(name = "list") {
             throw ProgramResult(e.exitCode.code)
         }
         val (roots, origin) = when {
-            flows.isNotEmpty() -> flows.map { cwd.resolve(it).normalize() } to "--flows"
-            project.config.flows != null -> listOf(project.dir.resolve(project.config.flows).normalize()) to "flows en ${ProjectLocator.FILE_NAME}"
+            flows.isNotEmpty() -> flows.map { cwd.resolvePath(it) } to "--flows"
+            project.config.flows != null -> listOf(project.dir.resolvePath(project.config.flows)) to "flows en ${ProjectLocator.FILE_NAME}"
             else -> listOf(project.dir.resolve(ProjectConfig.DEFAULT_FLOWS).normalize()) to "por defecto"
         }
         val discovery = FlowDiscovery.discover(roots, YamlFlowHeaderReader())

@@ -27,6 +27,8 @@ import testigo.scaffold.ScaffoldStatus
 import testigo.scaffold.SuiteAnswers
 import testigo.setup.MaestroRelease
 import testigo.util.displayFrom
+import testigo.util.resolvePath
+import testigo.util.resolveTyped
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.isRegularFile
@@ -66,7 +68,7 @@ class InitCommand : CliktCommand(name = "init") {
             configuredArtifact = { file ->
                 runCatching {
                     val project = ConfigLoader.load(file, cwd)
-                    project.config.app.artifact?.let { project.dir.resolve(it).normalize() }
+                    project.config.app.artifact?.let { project.dir.resolvePath(it) }
                 }.getOrNull()
             },
             out = { echo(it) },
@@ -176,7 +178,7 @@ class InitFlow(
 
     private fun typed(text: String?): Path? {
         val value = text?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val path = cwd.resolve(value.replaceFirst(Regex("^~(?=/|$)"), System.getProperty("user.home"))).normalize()
+        val path = cwd.resolveTyped(value)
         if (!path.isRegularFile() || ArtifactFormat.of(path.name) == null) {
             out("! No encontré un .apk o .aab en ${path.displayFrom(cwd)}: lo dejo pendiente.")
             return null
