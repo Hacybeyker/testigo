@@ -88,7 +88,7 @@ data class ClaudeSkill(val source: Path, val target: Path, val status: Status) {
             } catch (e: IOException) {
                 throw TestigoException("No pude copiar la skill a $target: ${e.message}")
             } finally {
-                runCatching { deleteTree(staging) }
+                val _ = runCatching { deleteTree(staging) }
             }
         }
 

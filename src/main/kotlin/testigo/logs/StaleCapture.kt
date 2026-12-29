@@ -74,7 +74,7 @@ internal class CaptureStore(private val dir: Path) {
     }
 
     fun delete(file: Path) {
-        runCatching { file.deleteIfExists() }
+        val _ = runCatching { file.deleteIfExists() }
     }
 
     /** Cada captura anotada con su registro; null si el archivo no se entiende. */
@@ -168,7 +168,9 @@ internal object StaleCapture {
     /** El logcat crudo que dejó la corrida muerta. Solo un archivo con el nombre que crea testigo: la anotación es un archivo editable. */
     private fun deleteRaw(record: CaptureRecord) {
         val file = record.rawFile?.let { runCatching { Path.of(it) }.getOrNull() } ?: return
-        if (file.fileName?.toString()?.matches(RAW_NAME) == true) runCatching { file.deleteIfExists() }
+        if (file.fileName?.toString()?.matches(RAW_NAME) == true) {
+            val _ = runCatching { file.deleteIfExists() }
+        }
     }
 
     private val RAW_NAME = Regex("""testigo-logcat-.*\.txt""")

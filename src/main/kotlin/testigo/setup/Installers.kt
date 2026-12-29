@@ -22,7 +22,7 @@ internal inline fun <T> withWorkDir(parent: Path, block: (Path) -> T): T {
     try {
         return block(work)
     } finally {
-        runCatching { work.deleteTree() }
+        val _ = runCatching { work.deleteTree() }
         Cleanup.unregister(work)
     }
 }
@@ -79,7 +79,9 @@ class AndroidSdkInstaller(
             installCommandLineTools(root, download)
         } catch (e: TestigoException) {
             // No dejar una carpeta del SDK vacía que parezca un SDK instalado.
-            if (created) runCatching { if (root.isDirectory() && root.listDirectoryEntries().isEmpty()) root.deleteTree() }
+            if (created) {
+                val _ = runCatching { if (root.isDirectory() && root.listDirectoryEntries().isEmpty()) root.deleteTree() }
+            }
             throw e
         }
         if (packages.isEmpty()) return
@@ -144,6 +146,6 @@ class DebugKeystoreCreator(private val shell: SetupShell) {
         )
         if (!result.ok || !file.isRegularFile()) throw TestigoException("keytool no pudo crear $file: ${result.output.lines().firstOrNull().orEmpty()}")
         // Solo para el usuario, como cualquier keystore.
-        runCatching { file.setPosixFilePermissions(java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")) }
+        val _ = runCatching { file.setPosixFilePermissions(java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")) }
     }
 }
