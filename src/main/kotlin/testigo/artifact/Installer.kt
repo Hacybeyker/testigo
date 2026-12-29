@@ -11,11 +11,16 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
+import java.util.zip.ZipFile
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
+import kotlin.io.path.getLastModifiedTime
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 
 enum class InstallOutcome(val label: String) {
@@ -33,16 +38,40 @@ class AabSigning(val keystore: Path, val alias: String, private val password: St
     /** La clave va en un archivo temporal privado, nunca en la línea de comandos. */
     internal fun writePasswordFile(): Path {
         val posix = "posix" in FileSystems.getDefault().supportedFileAttributeViews()
+        val prefix = "$PASSWORD_PREFIX${ProcessHandle.current().pid()}-"
         val file = if (posix) {
-            Files.createTempFile("testigo-ks-", ".txt", PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+            Files.createTempFile(prefix, ".txt", PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
         } else {
-            Files.createTempFile("testigo-ks-", ".txt")
+            Files.createTempFile(prefix, ".txt")
         }
         file.writeText(password)
         return file
     }
 
     override fun toString(): String = "AabSigning(keystore=$keystore, alias=$alias)"
+}
+
+private const val PASSWORD_PREFIX = "testigo-ks-"
+
+/** El pid de la corrida que creó un archivo temporal: `testigo-ks-<pid>-….txt`, `<set>.<pid>.tmp.apks`. */
+private val CREATOR = Regex("""(?:^$PASSWORD_PREFIX|\.)(\d+)[-.]""")
+
+/** Lo máximo que tarda `build-apks`: un archivo más nuevo puede ser de una corrida viva. */
+private val BUILD_LIMIT = 10.minutes
+
+/**
+ * Lo que dejó en [dir] una corrida que murió sin limpiar (`kill -9`): la que lo creó ya no existe. No basta con el pid: en
+ * otro contenedor que comparte la carpeta no se ven los mismos. Si ahora es de otro proceso, se espera una hora.
+ */
+private fun deleteAbandoned(dir: Path, glob: String) {
+    val now = System.currentTimeMillis()
+    val _ = runCatching {
+        dir.listDirectoryEntries(glob).filter { file ->
+            val creator = CREATOR.find(file.name)?.groupValues?.get(1)?.toLongOrNull()
+            val gone = creator != null && ProcessHandle.of(creator).isEmpty
+            now - file.getLastModifiedTime().toMillis() > (if (gone) BUILD_LIMIT else 1.hours).inWholeMilliseconds
+        }.forEach { file -> runCatching { file.deleteIfExists() } }
+    }
 }
 
 /**
@@ -123,6 +152,8 @@ class Installer(
     private class Splits(val key: String, val spec: Path)
 
     private fun splits(device: DeviceInfo, app: ArtifactInfo): Splits {
+        // Aquí y no al generar el set: con uno en caché, la clave de una corrida muerta quedaría en el temporal para siempre.
+        deleteAbandoned(Path.of(System.getProperty("java.io.tmpdir")), "$PASSWORD_PREFIX*.txt")
         // Sin firma, bundletool genera APKs que Android no instala: se avisa antes y no queda nada en caché.
         val debugKey = if (signing == null) debugKeystore() ?: throw TestigoException(NO_SIGNING_KEY) else null
         val spec = cacheDir.resolve("device-specs").createDirectories().resolve("${safeName(device.serial)}.json")
@@ -139,14 +170,19 @@ class Installer(
         return Splits(sha256("${app.sha256}\n${spec.readText()}\n$signingId").take(32), spec)
     }
 
+    /** Un set que quedó a medias no sirve: se genera de nuevo. */
+    private fun isWhole(apks: Path): Boolean = apks.exists() && runCatching { ZipFile(apks.toFile()).use { it.size() > 0 } }.getOrDefault(false)
+
     /** El set de APKs de [splits]. Se genera una sola vez y queda en caché. */
     private fun apkSet(splits: Splits, app: ArtifactInfo): Path {
         val key = splits.key
         val apks = cacheDir.resolve("apks").createDirectories().resolve("$key.apks")
-        if (apks.exists()) return apks
+        if (isWhole(apks)) return apks
 
         progress("generando los APKs desde ${app.artifact.path.fileName} (solo la primera vez para este dispositivo)…")
-        val tmp = apks.resolveSibling("$key.tmp.apks")
+        deleteAbandoned(apks.parent, "*$PARTIAL")
+        // Uno por corrida: dos a la vez, en dos dispositivos iguales, piden el mismo set.
+        val tmp = apks.resolveSibling("$key.${ProcessHandle.current().pid()}$PARTIAL")
         Cleanup.register(tmp) { tmp.deleteIfExists() }
         val passwordFile = signing?.writePasswordFile()
         // El archivo con la clave no debe quedar en /tmp si la corrida se corta.
@@ -171,11 +207,11 @@ class Installer(
                     "--aapt2=${aapt2()}",
                     "--overwrite",
                 ) + signingArgs,
-                10.minutes,
+                BUILD_LIMIT,
             )
             if (!result.ok) throw TestigoException("bundletool no pudo generar los APKs: ${result.reason}")
             if (DebugKeystore.UNSIGNED_WARNING in result.output) throw TestigoException(NO_SIGNING_KEY)
-            Files.move(tmp, apks, StandardCopyOption.REPLACE_EXISTING)
+            Files.move(tmp, apks, StandardCopyOption.ATOMIC_MOVE)
         } finally {
             passwordFile?.deleteIfExists()
             passwordFile?.let { Cleanup.unregister(it) }
@@ -186,6 +222,7 @@ class Installer(
     }
 
     companion object {
+        private const val PARTIAL = ".tmp.apks"
         private const val SIGNATURE_MISMATCH = "INSTALL_FAILED_UPDATE_INCOMPATIBLE"
 
         internal val NO_SIGNING_KEY =

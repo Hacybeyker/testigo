@@ -10,10 +10,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.setLastModifiedTime
 
 class InstallerTest {
 
@@ -129,6 +131,35 @@ class InstallerTest {
     }
 
     @Test
+    fun `cada corrida genera los APKs en su propio archivo, y borra lo que dejo una muerta`() {
+        val apks = tmp.resolve("home/cache/apks").createDirectories()
+        // El pid 1 siempre existe; el otro no llega a asignarse nunca.
+        val old = apks.resolve("x.1.tmp.apks").also { it.writeText("a medias") }
+        old.setLastModifiedTime(FileTime.fromMillis(System.currentTimeMillis() - 2 * 3_600_000))
+        val dead = apks.resolve("y.2147483000.tmp.apks").also { it.writeText("a medias") }
+        dead.setLastModifiedTime(FileTime.fromMillis(System.currentTimeMillis() - 11 * 60_000))
+        // Recién escrito: puede ser de una corrida viva en otro contenedor, que no ve los mismos pids.
+        val recent = apks.resolve("z.2147483000.tmp.apks").also { it.writeText("a medias") }
+        val running = apks.resolve("y.1.tmp.apks").also { it.writeText("de otra corrida") }
+
+        installer().ensureInstalled(device, app(ArtifactFormat.AAB))
+
+        assertTrue(tools.commands.any { call -> call.any { it.startsWith("--output=") && it.endsWith(".${ProcessHandle.current().pid()}.tmp.apks") } }, tools.commands.toString())
+        assertFalse(old.exists() || dead.exists())
+        assertTrue(running.exists() && recent.exists())
+    }
+
+    @Test
+    fun `un set de APKs danado se genera de nuevo`() {
+        installer().ensureInstalled(device, app(ArtifactFormat.AAB))
+        tmp.resolve("home/cache/apks").listDirectoryEntries("*.apks").single().writeText("a medias")
+        tools.installed["com.empresa.app"] = "2026-10-16 11:30:00"
+
+        assertEquals(InstallOutcome.UPDATED, installer().ensureInstalled(device, app(ArtifactFormat.AAB)))
+        assertEquals(2, tools.count("bundletool", "build-apks"))
+    }
+
+    @Test
     fun `un AAB sin app signing ni debug key avisa antes de generar APKs sin firma`() {
         val installer = Installer(
             adb = Adb(tools.adb, tools),
@@ -202,6 +233,13 @@ class InstallerTest {
         assertFalse(buildApks.any { "clave-super-secreta" in it }, buildApks.toString())
         val passwordFile = Path.of(buildApks.first { it.startsWith("--ks-pass=file:") }.removePrefix("--ks-pass=file:"))
         assertFalse(passwordFile.exists(), "el archivo temporal con la clave se borra")
+
+        // La de una corrida que murió, aunque el set ya esté en caché.
+        assertTrue(passwordFile.fileName.toString().startsWith("testigo-ks-${ProcessHandle.current().pid()}-"), "$passwordFile")
+        val dead = passwordFile.resolveSibling("testigo-ks-2147483000-1.txt").also { it.writeText("clave") }
+        dead.setLastModifiedTime(FileTime.fromMillis(System.currentTimeMillis() - 11 * 60_000))
+        installer(signing = signing).ensureInstalled(device, app(ArtifactFormat.AAB))
+        assertFalse(dead.exists())
         assertFalse(signing.toString().contains("clave-super-secreta"))
     }
 }

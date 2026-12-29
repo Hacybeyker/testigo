@@ -609,6 +609,14 @@ class FlowExecutorTest {
     }
 
     @Test
+    fun `dos corridas que empiezan en el mismo segundo no comparten carpeta`() {
+        val executor = FlowExecutor(MaestroCli(fakeMaestro()), now = { LocalDateTime.of(2026, 10, 16, 14, 30, 12) })
+        val dirs = List(2) { executor.run(listOf(flow("ok.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app").dir.fileName.toString() }
+
+        assertEquals(listOf("20261016-143012", "20261016-143012-2"), dirs)
+    }
+
+    @Test
     fun `si a Maestro hubo que matarlo, espera a que suelte el dispositivo antes del flow siguiente`() {
         val maestro = fakeMaestro()
         maestro.writeText(maestro.readText().replaceFirst("#!/bin/sh\n", "#!/bin/sh\ntrap '' TERM\n"))
