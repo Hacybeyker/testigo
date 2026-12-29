@@ -1,11 +1,13 @@
 package testigo.cli
 
 import testigo.ExitCode
+import testigo.android.AndroidSdk
 import testigo.setup.CommandLineTools
 import testigo.setup.FakeFetcher
 import testigo.setup.FakeSetupShell
 import testigo.setup.Machine
 import testigo.setup.zipWith
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -14,7 +16,10 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.readBytes
 import kotlin.io.path.readText
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 class SetupFlowTest {
@@ -51,15 +56,21 @@ class SetupFlowTest {
         "TESTIGO_JAVA_FOUND" to jdk.toString(),
     )
 
-    private fun flow(asker: Asker?, shell: FakeSetupShell = FakeSetupShell()): SetupFlow {
+    private fun flow(
+        asker: Asker?,
+        shell: FakeSetupShell = FakeSetupShell(),
+        extra: Map<String, String> = emptyMap(),
+        wantedError: String? = null,
+    ): SetupFlow {
         val maestro = zipWith(tmp.resolve("zips/maestro.zip"), mapOf("maestro/bin/maestro" to ("#!/bin/sh\n" to "rwxr-xr-x"), "maestro/lib/m.jar" to ("jar" to null)))
         val tools = zipWith(tmp.resolve("zips/cmdline.zip"), mapOf("cmdline-tools/bin/sdkmanager" to ("#!/bin/sh\n" to "rwxr-xr-x")))
         val download = CommandLineTools.download("Mac OS X", "aarch64")!!
         return SetupFlow(
             inspect = {
                 Machine.inspect(
-                    env = env, osName = "Mac OS X", arch = "aarch64", home = home, javaVersion = "21.0.12.1", javaHomeProperty = jdk,
+                    env = env + extra, osName = "Mac OS X", arch = "aarch64", home = home, javaVersion = "21.0.12.1", javaHomeProperty = jdk,
                     appHome = tmp.resolve("testigo-0.1.0"), maestroVersion = { "2.11.0" },
+                    wantedError = wantedError,
                 )
             },
             asker = asker,
@@ -168,6 +179,35 @@ class SetupFlowTest {
         assertEquals(ExitCode.OK, code, output.joinToString("\n"))
         assertTrue(skill.exists())
         assertTrue(output.any { "La skill testigo-flows queda lista" in it }, output.joinToString("\n"))
+    }
+
+    @Test
+    fun `con ANDROID_HOME vacía o a una carpeta que no existe usa el SDK que sí está`() {
+        val sdk = home.resolve("Library/Android/sdk")
+        sdk.resolve("platform-tools").createDirectories().resolve("adb").writeText("adb")
+        sdk.resolve("build-tools/36.0.0").createDirectories().resolve("aapt2").writeText("aapt2")
+
+        flow(asker = null, extra = mapOf("ANDROID_HOME" to "")).run(SetupMode.CHECK)
+        assertTrue(output.any { Regex("✔ Android SDK +~/Library/Android/sdk\n") in it }, output.joinToString("\n"))
+
+        output.clear()
+        flow(asker = null, extra = mapOf("ANDROID_HOME" to "/no/existe")).run(SetupMode.CHECK)
+        val text = output.joinToString("\n")
+        assertTrue("~/Library/Android/sdk · tu ANDROID_HOME (/no/existe) no existe" in text, text)
+        assertFalse("· Android SDK:" in text, "no ofrece instalar otro")
+        listOf(mapOf("ANDROID_HOME" to ""), mapOf("ANDROID_HOME" to "/no/existe"), mapOf("ANDROID_SDK_ROOT" to "/no/existe")).forEach { env ->
+            assertEquals(sdk.resolve("platform-tools/adb"), AndroidSdk.locate(env, home, "Mac OS X").adb, "run y doctor usan el mismo")
+        }
+    }
+
+    @Test
+    fun `si no puede leer qué Maestro pide testigo yaml, lo dice y no elige otro`() {
+        val code = flow(asker = null, wantedError = "testigo.yaml, línea 3: Unknown property 'netwrok'").run(SetupMode.CHECK)
+
+        val text = output.joinToString("\n")
+        assertEquals(ExitCode.ENVIRONMENT, code)
+        assertTrue("no sé qué versión pide esta carpeta: testigo.yaml, línea 3" in text, text)
+        assertFalse("· Maestro:" in text, text)
     }
 
     @Test

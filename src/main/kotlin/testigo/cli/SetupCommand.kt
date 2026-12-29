@@ -54,7 +54,7 @@ class SetupCommand : CliktCommand(name = "setup") {
     override fun run() {
         val cwd = Path.of("").toAbsolutePath().normalize()
         val wanted = wanted(cwd)
-        val inspect = { Machine.inspect(wanted = wanted) }
+        val inspect = { Machine.inspect(wanted = wanted.getOrNull(), wantedError = wanted.exceptionOrNull()?.message) }
         if (printEnv) {
             val state = inspect()
             val kind = if (state.shell.kind == ShellKind.FISH) ShellKind.FISH else ShellKind.SH
@@ -81,12 +81,18 @@ class SetupCommand : CliktCommand(name = "setup") {
     }
 
     /** La versión de Maestro que fija el `testigo.yaml` de esta carpeta (o de una de arriba), con su archivo. */
-    private fun wanted(cwd: Path): Pair<String, Path>? = runCatching {
+    private fun wanted(cwd: Path): Result<Pair<String, Path>?> = try {
         val project = ConfigLoader.load(null, cwd)
         val file = project.file
-        val version = project.config.maestro.version?.takeIf { MaestroRelease.isVersion(it) }
-        if (file != null && version != null) version to file else null
-    }.getOrNull()
+        val version = project.config.maestro.version
+        when {
+            file == null || version == null -> Result.success(null)
+            MaestroRelease.isVersion(version) -> Result.success(version to file)
+            else -> Result.failure(TestigoException("$file: maestro.version «$version» no es una versión completa, como ${MaestroRelease.DEFAULT_VERSION}"))
+        }
+    } catch (e: TestigoException) {
+        Result.failure(e)
+    }
 }
 
 enum class SetupMode { INTERACTIVE, CHECK, YES }
