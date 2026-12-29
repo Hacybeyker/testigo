@@ -66,6 +66,11 @@ internal object TextKeys {
     /** Una línea de log empieza con su hora: un valor no sigue en ella. */
     private val LOG_LINE: Pattern = Pattern.compile("""[\[(]?(?:\d{4}-)?(?:\d\d-\d\d[ T])?\d\d:\d\d:\d\d""")
 
+    /** Lo que Android llama token o sesión: el identificador de una ventana, de una actividad o de una consulta. No es un secreto. */
+    private val SYSTEM_TOKEN = Regex("""\w*Token\{[0-9a-f]+ .*|android\.os\.Binder(?:Proxy)?@[0-9a-f]+""")
+    private val SYSTEM_NUMBER = Regex("""-?\d{1,4}""")
+    private val NUMBERED = setOf("token", "sessionid")
+
     private val FORM_FIELD = Regex("""Content-Disposition:[^\r\n]*?\bname=(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s;"']+))""", RegexOption.IGNORE_CASE)
 
     /** Con espacios: `network.txt` y logcat ponen sangría también en las líneas vacías. */
@@ -93,7 +98,7 @@ internal object TextKeys {
         var from = 0
         while (from < text.length && words.find(from)) {
             from = words.end()
-            if (text.getOrNull(from) !in AFTER_KEY) continue
+            if (!precedesValue(text, from)) continue
             val word = text.substring(words.start(), from)
             val normalized = rules.keyOf(word)
             val hit = when {
@@ -105,6 +110,13 @@ internal object TextKeys {
             from = hit.end
         }
         return (hits + multipart(text, rules) + xml(text, rules, cut)).sortedBy { it.start }
+    }
+
+    /** Lo que sigue a una palabra puede ser el separador de una clave. Casi ninguna palabra de un log pasa de aquí. */
+    private fun precedesValue(text: String, end: Int): Boolean {
+        var i = end
+        while (i < text.length && (text[i] == ' ' || text[i] == '\t')) i++
+        return text.getOrNull(i) in if (i == end) AFTER_KEY else SEPARATORS
     }
 
     /** El par que empieza en la palabra `name` de [start], si nombra una clave declarada. */
@@ -336,8 +348,8 @@ internal object TextKeys {
                 return valueAt(blanks(p + 1), quoted = true)
             }
             if (separator != ':' && (separator != '=' || keyMark != null)) return null
-            // `password := abc`: los dos son el separador.
-            if (separator == ':' && text.getOrNull(p + 1) == '=') p++
+            // `password := abc`, `token == null`, `password => abc`: los dos son el separador.
+            if (text.getOrNull(p + 1) == '=' || (separator == '=' && text.getOrNull(p + 1) == '>')) p++
             p = blanks(p + 1)
             if (p >= text.length) return null
             line.moveTo(start)
@@ -375,7 +387,8 @@ internal object TextKeys {
         }
 
         private fun hit(valueEnd: Int, value: String, open: String, close: String): KeyHit? {
-            if (value.isEmpty() || value in KeyValues.LITERALS) return null
+            if (value.isEmpty() || value in KeyValues.LITERALS || SYSTEM_TOKEN.matches(value)) return null
+            if (open.isEmpty() && normalized in NUMBERED && SYSTEM_NUMBER.matches(value)) return null
             val replacement = open + KeyValues.mask(normalized, value, rules) + close
             return KeyHit(p, valueEnd, text.substring(start, end), replacement, KeyValues.isMasked(value))
         }
@@ -573,8 +586,10 @@ internal object TextKeys {
 
     private val QUOTES = listOf("\"", "'", "&quot;", "&#34;", "&#39;", "&apos;")
 
-    /** Lo que puede seguir a una clave: su separador, un espacio o las comillas y corchetes que la rodean. */
-    private const val AFTER_KEY = ":= \t\"'\\&]"
+    private const val SEPARATORS = ":="
+
+    /** También las comillas y los corchetes que rodean la clave. */
+    private const val AFTER_KEY = "$SEPARATORS\"'\\&]"
     private const val OPENING = "({["
     private const val CLOSING = ")}]"
 

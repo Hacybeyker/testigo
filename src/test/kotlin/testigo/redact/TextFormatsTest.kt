@@ -25,6 +25,7 @@ class TextFormatsTest {
             "D Pago: cardNumber: 4111 1111 1111 1112" to "D Pago: cardNumber: ***1112",
             "D Perfil: phone: +51 987 654 321" to "D Perfil: phone: ***",
             "D Perfil: phone: (01) 555 1234, activo" to "D Perfil: phone: ***, activo",
+            "[password] => Secreta1" to "[password] => ***",
             "D Perfil: phone=987 654 321 user=qa" to "D Perfil: phone=*** user=qa",
             "D Login: otp: 123456 10:00:01" to "D Login: otp: *** 10:00:01",
         )
