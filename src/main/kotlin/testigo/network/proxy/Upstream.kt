@@ -3,6 +3,7 @@ package testigo.network.proxy
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.Socket
 import java.net.URI
 import java.net.UnknownHostException
@@ -36,9 +37,11 @@ internal class Upstream(
     private val trust: Array<TrustManager> = systemTrust(),
     /** Cómo se llega a un puerto del `127.0.0.1` del dispositivo. */
     private val deviceLoopback: (Int) -> InetSocketAddress = { throw IOException("127.0.0.1 es el dispositivo, y no hay cómo llegar") },
-    private val resolve: (String) -> InetAddress = InetAddress::getByName,
+    private val resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
 ) {
     fun connect(host: String, port: Int, tls: Boolean): Route {
+        // `0177.0.0.1` es 127.0.0.1 para unos programas y 177.0.0.1 para otros: ninguna app lo necesita.
+        if (NUMERIC.matches(host.trimEnd('.')) && !IPV4.matches(host)) throw UnknownHostException("$host no es una dirección IP completa")
         val network = proxyFor(host, tls)
         val local = redirect(host, port) ?: if (isLoopback(host) || (network != null && loopsBack(network, host))) deviceLoopback(port) else null
         val proxy = if (local == null) network else null
@@ -62,31 +65,33 @@ internal class Upstream(
      * nombre: si no, una app llegaría a lo que esta máquina solo escucha para sí misma.
      */
     private fun resolved(host: String, port: Int): InetSocketAddress {
-        val address = resolve(host)
-        return if (address.isLoopbackAddress || address.isAnyLocalAddress) deviceLoopback(port) else InetSocketAddress(address, port)
+        val addresses = resolve(host)
+        return if (addresses.any(::isThisMachine)) deviceLoopback(port) else InetSocketAddress(addresses.first(), port)
     }
 
     /**
      * Con un proxy de la red, el nombre lo resuelve él. Si corre en esta máquina (Charles, cntlm), uno que apunta a `127.0.0.1`
-     * volvería a entrar por ahí. El que aquí no se puede resolver se le deja: puede que solo él tenga DNS.
+     * volvería a entrar por ahí. El que aquí no se puede resolver se le deja: puede que solo él tenga DNS. Y se le manda el
+     * nombre, no la dirección: muchos deciden con él qué dejan pasar.
      */
     private fun loopsBack(proxy: NetworkProxy, host: String): Boolean {
-        if (proxy.address.address?.let { it.isLoopbackAddress || it.isAnyLocalAddress } != true) return false
-        val address = try {
-            resolve(host)
+        val address = proxy.address.address ?: return false
+        if (!isThisMachine(address) && NetworkInterface.getByInetAddress(address) == null) return false
+        return try {
+            resolve(host).any(::isThisMachine)
         } catch (_: UnknownHostException) {
-            return false
+            false
         }
-        return address.isLoopbackAddress || address.isAnyLocalAddress
     }
 
-    /** Lo que ya dice que es `127.0.0.1` sin preguntarle a un DNS: `localhost`, `127.1` o `::1`. */
+    private fun isThisMachine(address: InetAddress): Boolean = address.isLoopbackAddress || address.isAnyLocalAddress
+
+    /** Lo que ya dice que es `127.0.0.1` sin preguntarle a un DNS: `localhost`, `127.0.0.2` o `::1`. */
     private fun isLoopback(host: String): Boolean {
         val name = host.trimEnd('.')
         if (name.equals("localhost", ignoreCase = true) || name.endsWith(".localhost", ignoreCase = true)) return true
-        if (!LITERAL.matches(name)) return false
-        val address = runCatching { InetAddress.getByName(name) }.getOrNull() ?: return false
-        return address.isLoopbackAddress || address.isAnyLocalAddress
+        // Java lee una dirección escrita con números sin salir a la red.
+        return (IPV4.matches(name) || ':' in name) && runCatching { isThisMachine(InetAddress.getByName(name)) }.getOrDefault(false)
     }
 
     fun tls(socket: Socket, host: String, port: Int): SSLSocket {
@@ -149,8 +154,8 @@ internal class Upstream(
     companion object {
         private const val CONNECT_TIMEOUT_MS = 15_000
 
-        /** Una dirección escrita con números: Java la lee sin salir a la red. */
-        private val LITERAL = Regex("""\d+(?:\.\d+){0,3}|[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*""")
+        private val NUMERIC = Regex("""(?:0[xX][0-9A-Fa-f]*|\d+)(?:\.(?:0[xX][0-9A-Fa-f]*|\d+))*""")
+        private val IPV4 = Regex("""(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}""")
 
         private fun systemTrust(): Array<TrustManager> =
             TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(null as KeyStore?) }.trustManagers
