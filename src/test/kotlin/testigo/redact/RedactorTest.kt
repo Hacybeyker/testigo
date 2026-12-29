@@ -301,4 +301,42 @@ class RedactorTest {
             assertEquals(emptyList<Finding>(), all.leaks(all.text(html)))
         }
     }
+
+    @Test
+    fun `una variable con un emoji se enmascara en cada forma`() {
+        val redactor = Redactor(RedactRules.NONE, mapOf("PASSWORD" to "Clave\uD83D\uDE00x9"))
+
+        listOf(
+            "clave Clave\uD83D\uDE00x9 fin", "<b>Clave&#128512;x9</b>", "<b>Clave&#x1F600;x9</b>", "GET /a?p=Clave%F0%9F%98%80x9&z=1",
+            "x {\\\"p\\\":\\\"Clave\\uD83D\\uDE00x9\\\"}", """{"p":"Clave\ud83d\ude00x9"}""",
+        ).forEach { redactor.hides(it, "x9") }
+    }
+
+    @Test
+    fun `un valor con comillas o parentesis dentro se enmascara hasta donde termina`() {
+        assertEquals("""x {"msg":"Cookie: ***","ok":true}""", all.hides("""x {"msg":"Cookie: sid=\"abc\"; refresh=xyz789","ok":true}""", "abc", "xyz789"))
+        assertEquals("Login(user=qa, password=***, remember=true)", all.hides("""Login(user=qa, password=ab"cd ef, remember=true)""", "cd", "ef"))
+        assertEquals("Login(user=qa, password=***, remember=true)", all.hides("Login(user=qa, password=ab)cd, remember=true)", "cd"))
+        assertEquals("""x {"msg":"Login(user=qa, password=***)","ok":true}""", all.hides("""x {"msg":"Login(user=qa, password=a\"b c)","ok":true}""", "b c"))
+        assertEquals("password: *** fin", all.hides("""password: ab"cd'ef fin""", "cd", "ef"))
+        assertEquals("password: *** fin", all.hides("password: ab;cd<9f>gh)ij fin", "cd", "9f", "gh", "ij"))
+        assertEquals("password: *** fin", all.hides("password: ab&cd,ef fin", "cd", "ef"))
+        // Lo que sigue al valor no se pierde.
+        assertEquals("<a href=\"/x?token=***\">ver</a>", all.hides("<a href=\"/x?token=abc\">ver</a>", "abc"))
+        assertEquals("<i>token=***</i>", all.hides("<i>token=abc</i>", "abc"))
+        assertEquals("f('token=***', 1)", all.hides("f('token=abc', 1)", "abc"))
+        assertEquals("token=***; Path=/", all.hides("token=abc; Path=/", "abc"))
+        assertEquals("""x {\\"a\\":\\"token=***\\",\\"b\\":1}""", all.hides("""x {\\"a\\":\\"token=abc\\",\\"b\\":1}""", "abc"))
+        assertEquals("(token=***).x", all.hides("(token=abc).x", "abc"))
+    }
+
+    @Test
+    fun `una URL mal codificada o cortada tambien se revisa`() {
+        assertEquals("/a?password=***&x=1", all.url("/a?password=hunter2%&x=1"))
+        assertEquals("/a?user%5Bpassword%5D=***", all.url("/a?user%5Bpassword%5D=hunter2%4"))
+        assertEquals("/a?user%5Bpassword%5D=***&q=50%", all.hides("/a?user%5Bpassword%5D=hunter2%zz&q=50%", "hunter2"))
+        all.hides("--> GET https://a.com/g?variables=%7B%22password%22%3A%22hunter2%2", "hunter2")
+        all.hides("--> GET https://a.com/g?variables=%7B%22a%22%3A(1)%2C%22password%22%3A%22hunter2%22%7D x", "hunter2")
+        assertEquals("/a?q=100%&r=5%2", all.url("/a?q=100%&r=5%2"))
+    }
 }

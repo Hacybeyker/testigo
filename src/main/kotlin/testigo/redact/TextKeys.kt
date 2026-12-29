@@ -16,8 +16,11 @@ import java.util.regex.Pattern
 internal object TextKeys {
     private val WORD: Pattern = Pattern.compile("""(?<![A-Za-z0-9_\-])[A-Za-z][A-Za-z0-9_\-]*""")
 
-    /** Valor sin comillas: termina en un espacio o en un separador. */
-    private val BARE: Pattern = Pattern.compile("""[^\s,;&"'<>()\[\]{}]+""")
+    /** Después de un separador, el parámetro o el campo que sigue: `&x=1`, `; Path=/`, `,b:2`. */
+    private val NEXT_PAIR: Pattern = Pattern.compile("""[&;,](?:amp;)?[\w.%\[\]\-]+[=:]""")
+
+    /** `</i>`, `<br/>`, `<a href=…`. */
+    private val TAG: Pattern = Pattern.compile("""</?[A-Za-z][\w:.\-]*(?:\s|/?>)|<!--""")
 
     /** Número, true o false después de una clave entre comillas. */
     private val SCALAR: Pattern = Pattern.compile("""[^\s,{}\[\]"\\]+""")
@@ -38,12 +41,13 @@ internal object TextKeys {
         if (rules.keys.isEmpty()) return emptyList()
         val hits = mutableListOf<KeyHit>()
         val words = WORD.matcher(text)
+        val line = LineState(text)
         var from = 0
         while (from < text.length && words.find(from)) {
             from = words.end()
             val normalized = RedactRules.normalize(text.substring(words.start(), words.end()))
             if (normalized !in rules.keys) continue
-            val hit = Finder(text, words.start(), words.end(), normalized, rules).find() ?: continue
+            val hit = Finder(text, words.start(), words.end(), normalized, rules, line).find() ?: continue
             hits += hit
             from = hit.end
         }
@@ -76,6 +80,45 @@ internal object TextKeys {
         return KeyHit(range.first, range.last + 1, key, KeyValues.mask(normalized, value, rules), KeyValues.isMasked(value))
     }
 
+    /** Qué quedó abierto en la línea antes de una clave. Avanza con las claves, sin volver a leer una línea larga por cada una. */
+    private class LineState(private val text: String) {
+        private var position = 0
+        private var tag = false
+        private val open = ArrayDeque<Char>()
+
+        /** Comillas sin escapar: si son impares, la clave está dentro de un string. */
+        var inDouble = false
+            private set
+        var inSingle = false
+            private set
+
+        /** Dentro de `<a …`: un `>` lo cierra. */
+        val inTag: Boolean get() = tag
+
+        fun opened(closing: Char): Boolean = open.lastOrNull()?.let { OPENING.indexOf(it) == CLOSING.indexOf(closing) } == true
+
+        fun moveTo(target: Int) {
+            while (position < target) {
+                when (val c = text[position]) {
+                    '\n' -> {
+                        inDouble = false
+                        inSingle = false
+                        tag = false
+                        open.clear()
+                    }
+                    '\\' -> if (position + 1 < target && text[position + 1] != '\n') position++
+                    '"' -> inDouble = !inDouble
+                    '\'' -> inSingle = !inSingle
+                    '<' -> tag = true
+                    '>' -> tag = false
+                    in OPENING -> open.addLast(c)
+                    in CLOSING -> if (opened(c)) open.removeLast()
+                }
+                position++
+            }
+        }
+    }
+
     /** El valor de la clave que está en [start]..[end]. */
     private class Finder(
         private val text: String,
@@ -83,6 +126,7 @@ internal object TextKeys {
         private val end: Int,
         private val normalized: String,
         private val rules: RedactRules,
+        private val line: LineState,
     ) {
         /** Unas comillas con las barras que las escapan (`"`, `\"`, `\\\"`, `'`), o como las escribe un HTML (`&quot;`). */
         private data class Mark(val slashes: Int, val quote: String) {
@@ -100,6 +144,7 @@ internal object TextKeys {
             if (separator != ':' && (separator != '=' || keyMark != null)) return null
             p = blanks(p + 1)
             if (p >= text.length) return null
+            line.moveTo(start)
 
             if (keyMark == null && normalized in rules.headers) return header(separator)
             val valueMark = markAt(p)
@@ -130,14 +175,12 @@ internal object TextKeys {
                 if (text[p] in OPENING) return hit(blockEnd(p), null)
                 if (inFields()) return hit(fieldEnd(), null)
             }
-            val inString = quotesBefore('"') % 2 == 1
             var e = p
             while (e < text.length && text[e] != '\n' && text[e] != '\r') {
-                if (text[e] == '"' && inString) break
-                if (text[e] == '&' && separator == '=') break
+                if (closesString(e)) break
+                if (text[e] == '&' && separator == '=' && looksAt(NEXT_PAIR, e)) break
                 e++
             }
-            while (inString && e > p && text[e - 1] == '\\') e--
             return hit(e, null)
         }
 
@@ -159,10 +202,43 @@ internal object TextKeys {
         private fun bare(): KeyHit? {
             val scheme = SCHEME.matcher(text).region(p, text.length)
             val from = if (scheme.lookingAt()) scheme.end() else p
-            val e = match(BARE, from) ?: match(BARE, p) ?: return null
+            val e = bareEnd(from).takeIf { it > from } ?: bareEnd(p).takeIf { it > p } ?: return null
             // `document=Document(number=123)`: el valor es el objeto entero.
             return hit(if (text.getOrNull(e) in OPENING) blockEnd(e) else e, null)
         }
+
+        /**
+         * Un valor sin comillas termina en un espacio o donde un separador lo es de verdad: en `ab"cd`, `ab;cd` o `ab)cd` es
+         * parte del valor, y cortarlo ahí dejaría el resto a la vista.
+         */
+        private fun bareEnd(from: Int): Int {
+            var i = from
+            while (i < text.length) {
+                val c = text[i]
+                val ends = when {
+                    c.isWhitespace() || c in OPENING -> true
+                    c == '\\' -> markAt(i)?.let { !continues(i + it.text.length - 1) } == true
+                    c == '"' || c == '\'' -> closesString(i) || !continues(i)
+                    c == '&' || c == ';' || c == ',' -> !continues(i) || looksAt(NEXT_PAIR, i) || text.startsWith("&quot;", i)
+                    c == '<' -> looksAt(TAG, i)
+                    c == '>' -> line.inTag || !continues(i)
+                    c in CLOSING -> line.opened(c) || !continues(i)
+                    else -> false
+                }
+                if (ends) return i
+                i++
+            }
+            return i
+        }
+
+        /** Después de [index] sigue una letra o un número: lo de [index] puede ser parte del valor. */
+        private fun continues(index: Int): Boolean = text.getOrNull(index + 1)?.isLetterOrDigit() == true
+
+        /** Las comillas de [index] cierran el string donde está la clave. Con una barra delante, son parte de su contenido. */
+        private fun closesString(index: Int): Boolean =
+            (text[index] == '"' && line.inDouble || text[index] == '\'' && line.inSingle && !continues(index)) && slashesBefore(index, p) % 2 == 0
+
+        private fun looksAt(pattern: Pattern, index: Int): Boolean = match(pattern, index) != null
 
         /** La clave es un campo de un `toString()`: `Login(user=qa, password=…)`, `{token=…}`. */
         private fun inFields(): Boolean {
@@ -175,14 +251,27 @@ internal object TextKeys {
         private fun fieldEnd(): Int {
             var depth = 0
             var i = p
-            while (i < text.length && text[i] != '\n' && text[i] != '\r' && text[i] != '"') {
+            while (i < text.length && text[i] != '\n' && text[i] != '\r' && !closesString(i)) {
                 val c = text[i]
                 if (c in OPENING) depth++
-                if (c in CLOSING && depth-- == 0) return i
-                if (c == ',' && depth == 0 && NEXT_FIELD.matcher(text).region(i, text.length).lookingAt()) return i
+                // `password=ab)cd)`: el primero es parte del valor.
+                if (c in CLOSING && depth-- == 0 && !(continues(i) && closedAfter(i))) return i
+                if (c == ',' && depth <= 0 && looksAt(NEXT_FIELD, i)) return i
                 i++
             }
             return i
+        }
+
+        /** En lo que queda de la línea hay otro cierre sin su apertura: el del objeto. */
+        private fun closedAfter(index: Int): Boolean {
+            var depth = 0
+            var i = index + 1
+            while (i < text.length && text[i] != '\n' && text[i] != '\r') {
+                if (text[i] in OPENING) depth++
+                if (text[i] in CLOSING && depth-- == 0) return true
+                i++
+            }
+            return false
         }
 
         /**
@@ -214,13 +303,7 @@ internal object TextKeys {
         /** Estas comillas no abren el valor: cierran el texto donde está la clave (`"Ingresa tu token:", "otro"`). */
         private fun closes(mark: Mark): Boolean {
             val next = text.getOrNull(p + mark.text.length)
-            return mark.quote == "\"" && quotesBefore('"') % 2 == 1 && (next == null || next.isWhitespace() || next in ",:;)]}")
-        }
-
-        /** Cuántas comillas sin escapar hay antes de la clave en su línea: si son impares, está dentro de un string. */
-        private fun quotesBefore(quote: Char): Int {
-            val line = text.lastIndexOf('\n', start - 1) + 1
-            return (line until start).count { text[it] == quote && slashesBefore(it, line) == 0 }
+            return mark.quote == "\"" && line.inDouble && (next == null || next.isWhitespace() || next in ",:;)]}")
         }
 
         private fun slashesBefore(index: Int, from: Int): Int {

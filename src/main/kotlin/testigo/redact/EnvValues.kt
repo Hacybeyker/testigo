@@ -7,7 +7,7 @@ package testigo.redact
  */
 internal class EnvValues(env: Map<String, String>) {
     class Variable(val name: String, val value: String) {
-        val pattern: Regex by lazy { Regex(value.map(::written).joinToString("")) }
+        val pattern: Regex by lazy { Regex(value.codePoints().toArray().joinToString("", transform = ::written)) }
         val numeric: Boolean get() = value.all { it.isDigit() }
     }
 
@@ -23,22 +23,23 @@ internal class EnvValues(env: Map<String, String>) {
     private companion object {
         const val MIN_LENGTH = 3
 
-        val HTML = mapOf('&' to "amp", '<' to "lt", '>' to "gt", '"' to "quot", '\'' to "apos")
-        val JSON = mapOf('\n' to "n", '\r' to "r", '\t' to "t", '"' to "\"", '/' to "/")
+        val HTML = mapOf("&" to "amp", "<" to "lt", ">" to "gt", "\"" to "quot", "'" to "apos")
+        val JSON = mapOf("\n" to "n", "\r" to "r", "\t" to "t", "\"" to "\"", "/" to "/")
 
-        fun written(c: Char): String {
+        /** Por carácter Unicode y no por `Char`: un emoji son dos, y sueltos no significan nada en HTML ni en una URL. */
+        fun written(codePoint: Int): String {
+            val c = String(Character.toChars(codePoint))
             // Una letra o un número sin tilde nunca se escapa.
-            if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9') return c.toString()
+            if (c[0] in 'a'..'z' || c[0] in 'A'..'Z' || c[0] in '0'..'9') return c
             val forms = mutableListOf<String>()
             HTML[c]?.let { forms += "&$it;" }
-            forms += "&#0*${c.code};"
-            forms += "&#[xX]0*${hex(c.code.toString(16))};"
-            forms += "\\\\+u" + hex("%04x".format(c.code))
+            forms += "&#0*$codePoint;"
+            forms += "&#[xX]0*${hex(codePoint.toString(16))};"
+            forms += c.map { "\\\\+u" + hex("%04x".format(it.code)) }.joinToString("")
             JSON[c]?.let { forms += "\\\\+" + Regex.escape(it) }
-            // Los dos caracteres de un emoji solo tienen bytes juntos: en una URL, esos quedan fuera.
-            if (!c.isSurrogate()) forms += c.toString().toByteArray().joinToString("") { "%(?:25)*" + hex("%02x".format(it)) }
-            if (c == ' ') forms += "\\+"
-            forms += if (c == '\\') "\\\\+" else Regex.escape(c.toString())
+            forms += c.toByteArray().joinToString("") { "%(?:25)*" + hex("%02x".format(it)) }
+            if (c == " ") forms += "\\+"
+            forms += if (c == "\\") "\\\\+" else Regex.escape(c)
             return forms.joinToString("|", "(?:", ")")
         }
 
