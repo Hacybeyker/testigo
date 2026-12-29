@@ -34,6 +34,8 @@ object DeviceSelector {
         val message = when (device.state) {
             "unauthorized" -> "${device.serial} no autorizó la depuración: acepta el aviso \"¿Permitir depuración USB?\" en el teléfono."
             "offline" -> "${device.serial} está offline: reconéctalo o reinicia adb con `adb kill-server`."
+            "no permissions" -> "${device.serial} está conectado, pero tu usuario de Linux no tiene permiso para usarlo: agrega las reglas " +
+                "de udev de Android (en Debian y Ubuntu, el paquete android-sdk-platform-tools-common) y vuelve a conectarlo."
             else -> "${device.serial} no está listo (estado: ${device.state})."
         }
         return TestigoException(message)

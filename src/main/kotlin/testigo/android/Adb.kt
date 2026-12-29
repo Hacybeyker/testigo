@@ -67,11 +67,19 @@ internal object AdbParsers {
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("List of devices") && !it.startsWith("*") }
             .mapNotNull { line ->
-                val parts = line.split(Regex("\\s+"))
-                if (parts.size < 2) return@mapNotNull null
-                val model = parts.firstOrNull { it.startsWith("model:") }?.removePrefix("model:")?.replace('_', ' ')
-                AdbDevice(parts[0], parts[1], model)
+                val (serial, state, details) = (DEVICE_LINE.find(line) ?: OTHER_STATE.find(line))?.destructured ?: return@mapNotNull null
+                val model = details.split(Regex("\\s+")).firstOrNull { it.startsWith("model:") }?.removePrefix("model:")?.replace('_', ' ')
+                AdbDevice(serial, state, model)
             }
+
+    /**
+     * Serial, estado y detalles. Se busca un estado conocido porque los dos pueden llevar espacios: el serial de la depuración
+     * inalámbrica (`adb-1A2B3C (2)._adb-tls-connect._tcp`) y el estado `no permissions (missing udev rules?…)`.
+     */
+    private val DEVICE_LINE = Regex(
+        "^(.+?)\\s+(device|offline|unauthorized|authorizing|connecting|no permissions|recovery|rescue|sideload|bootloader|host)(?:\\s+(.*))?$",
+    )
+    private val OTHER_STATE = Regex("^(\\S+)\\s+(\\S+)(?:\\s+(.*))?$")
 
     fun installedPackage(dumpsys: String, packageName: String): InstalledPackage? {
         val start = dumpsys.indexOf("Package [$packageName]")

@@ -37,6 +37,29 @@ class AndroidToolsTest {
     }
 
     @Test
+    fun `entiende un serial con espacios y un telefono sin permisos en Linux`() {
+        val output = """
+            List of devices attached
+            adb-1A2B3C-xYz (2)._adb-tls-connect._tcp device product:x model:Pixel_9 device:y transport_id:3
+            0123456789ABCDEF       no permissions (missing udev rules? user is in the plugdev group); see [http://developer.android.com/tools/device.html] usb:1-1
+            FA7        algo_nuevo usb:1-2
+        """.trimIndent()
+
+        val devices = AdbParsers.devices(output)
+
+        assertEquals(
+            listOf(
+                AdbDevice("adb-1A2B3C-xYz (2)._adb-tls-connect._tcp", "device", "Pixel 9"),
+                AdbDevice("0123456789ABCDEF", "no permissions", null),
+                AdbDevice("FA7", "algo_nuevo", null),
+            ),
+            devices,
+        )
+        val error = assertThrows(TestigoException::class.java) { DeviceSelector.select(devices, "0123456789ABCDEF") }
+        assertTrue("reglas de udev" in error.message!!, error.message)
+    }
+
+    @Test
     fun `lee version y fecha de instalacion de dumpsys package`() {
         val dumpsys = """
             Packages:
