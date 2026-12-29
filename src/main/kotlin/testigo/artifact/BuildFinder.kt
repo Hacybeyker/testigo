@@ -21,7 +21,9 @@ import kotlin.io.path.name
  */
 object BuildFinder {
     private val SKIP = setOf("node_modules", "Pods", "DerivedData", "venv", "Library")
-    private const val MAX_DEPTH = 5
+
+    /** Hasta `MiApp/android/app/build/outputs` (React Native, Flutter): en el último nivel, el recorrido ya no abre carpetas. */
+    private const val MAX_DEPTH = 6
     private const val MAX_DIRS = 5_000
 
     fun near(dir: Path, home: Path = Path.of(System.getProperty("user.home")), max: Int = 10): List<Path> {

@@ -34,10 +34,11 @@ class BuildFinderTest {
         build("proyectos/MiApp/app/build/intermediates/apk/debug/app-debug.apk", hoursAgo = 0)
         build("proyectos/MiApp/node_modules/x/build/outputs/apk/a.apk", hoursAgo = 0)
         val inner = build("proyectos/MiApp-e2e/demo/build/outputs/apk/debug/demo.apk", hoursAgo = 3)
+        val reactNative = build("proyectos/MiAppRN/android/app/build/outputs/apk/debug/app-debug.apk", hoursAgo = 7)
 
         val found = BuildFinder.near(tmp.resolve("proyectos/MiApp-e2e"), home = tmp)
 
-        assertEquals(listOf(aab, inner, apk), found)
+        assertEquals(listOf(aab, inner, apk, reactNative), found)
     }
 
     @Test

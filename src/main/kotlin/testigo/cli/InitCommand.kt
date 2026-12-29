@@ -19,7 +19,9 @@ import testigo.artifact.BuildFinder
 import testigo.artifact.ChuckerDetector
 import testigo.config.ConfigLoader
 import testigo.config.ConfigPaths
+import testigo.config.LoadedProject
 import testigo.config.NetworkMode
+import testigo.maestro.FlowDiscovery
 import testigo.maestro.MaestroCli
 import testigo.process.ProcessCommandRunner
 import testigo.scaffold.Scaffold
@@ -27,10 +29,12 @@ import testigo.scaffold.ScaffoldStatus
 import testigo.scaffold.SuiteAnswers
 import testigo.setup.MaestroRelease
 import testigo.util.displayFrom
+import testigo.util.reason
 import testigo.util.resolvePath
 import testigo.util.resolveTyped
+import java.io.IOException
+import java.nio.file.FileSystemException
 import java.nio.file.Path
-import kotlin.io.path.createDirectories
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
 
@@ -65,12 +69,7 @@ class InitCommand : CliktCommand(name = "init") {
                 }.getOrNull()
             },
             maestroVersion = { runCatching { MaestroCli.locate().version() }.getOrNull() },
-            configuredArtifact = { file ->
-                runCatching {
-                    val project = ConfigLoader.load(file, cwd)
-                    project.config.app.artifact?.let { project.dir.resolvePath(it) }
-                }.getOrNull()
-            },
+            loadSuite = { file -> ConfigLoader.load(file, cwd) },
             out = { echo(it) },
         ).run(app?.let { cwd.resolve(it).normalize() }, network)
         if (code != ExitCode.OK) throw ProgramResult(code.code)
@@ -85,8 +84,8 @@ class InitFlow(
     /** Package y versión del build; null si no se pudo leer (sin aapt2, por ejemplo). */
     private val inspect: (Path) -> ArtifactInfo?,
     private val maestroVersion: () -> String?,
-    /** El `app.artifact` de un testigo.yaml que ya existe, resuelto. */
-    private val configuredArtifact: (Path) -> Path? = { null },
+    /** Un testigo.yaml que ya existe. */
+    private val loadSuite: (Path) -> LoadedProject = { ConfigLoader.load(it, cwd) },
     private val chucker: (Path) -> Boolean? = { ChuckerDetector.detect(it) },
     private val builds: (Path) -> List<Path> = { BuildFinder.near(it) },
     private val out: (String) -> Unit,
@@ -109,15 +108,23 @@ class InitFlow(
         } catch (e: TestigoException) {
             out("Error: ${e.message}")
             e.exitCode
+        } catch (e: IOException) {
+            out("Error: no pude crear la suite en ${((e as? FileSystemException)?.file?.let { Path.of(it) } ?: dir).displayFrom(cwd)}: ${e.reason()}")
+            ExitCode.ENVIRONMENT
         }
     }
 
     private fun create(appFlag: Path?, network: NetworkMode?) {
         val config = dir.resolve(Scaffold.CONFIG)
         val existing = config.isRegularFile()
+        // Con un error, se completa igual lo que falte: doctor y run dicen cuál es.
+        val loaded = if (existing) runCatching { loadSuite(config) } else null
+        val suite = loaded?.getOrNull()
+        val configured = suite?.config?.app?.artifact
+        val flows = suite?.config?.flows?.let { suite.dir.resolvePath(it) } ?: dir.resolve(Scaffold.FLOWS)
         val app = when {
             appFlag != null -> appFlag
-            existing -> configuredArtifact(config)?.takeIf { it.isRegularFile() }
+            existing -> configured?.let { suite.dir.resolvePath(it) }?.takeIf { it.isRegularFile() }
             else -> askApp()
         }
         val info = app?.let(inspect)
@@ -127,7 +134,7 @@ class InitFlow(
             info != null -> asker?.answered("App", "${ConfigPaths.relative(cwd, app)} · ${info.label}")
             else -> asker?.answered("App", "${ConfigPaths.relative(cwd, app)} · no pude leer su package (¿falta aapt2? testigo setup lo instala)")
         }
-        val packageName = info?.packageName ?: if (Scaffold.hasFlows(dir)) null else askPackage()
+        val packageName = info?.packageName ?: if (FlowDiscovery.hasFlows(flows)) null else askPackage()
         val withChucker = if (existing) {
             false
         } else {
@@ -139,8 +146,7 @@ class InitFlow(
             chucker = withChucker,
             maestroVersion = maestroVersion()?.takeIf { MaestroRelease.isVersion(it) } ?: MaestroRelease.DEFAULT_VERSION,
         )
-        dir.createDirectories()
-        val results = Scaffold.write(dir, answers)
+        val results = Scaffold.write(dir, answers, flows)
         if (asker != null) out("")
         results.forEach { result ->
             val name = dir.relativize(result.path).toString().replace('\\', '/').let { if (result.path.toFile().isDirectory) "$it/" else it }
@@ -149,12 +155,21 @@ class InitFlow(
         }
         out("")
         out("Siguiente: testigo doctor" + if (dir != cwd) " (desde ${dir.displayFrom(cwd)})" else "")
-        if (!existing && app == null) out("  · Falta la app: testigo run te la pide y te ofrece guardarla en testigo.yaml, o escríbela en app.artifact.")
-        val demo = results.any { it.path.endsWith(Scaffold.DEMO_FLOW) && it.status == ScaffoldStatus.CREATED }
-        if (demo && packageName == null) {
-            out("  · El flow de demo usa appId ${Scaffold.PLACEHOLDER_PACKAGE}: cámbialo por el package de tu app en ${Scaffold.DEMO_FLOW}.")
+        val ignored = if (existing) listOfNotNull("--app".takeIf { appFlag != null }, "--network".takeIf { network != null }) else emptyList()
+        if (ignored.isNotEmpty()) {
+            val flags = listOfNotNull(appFlag?.let { "--app ${ConfigPaths.relative(cwd, it)}" }, network?.let { "--network ${it.cliName}" })
+            out("  · ${ignored.joinToString(" y ")} no se ${if (ignored.size == 1) "aplicó" else "aplicaron"}: ${Scaffold.CONFIG} ya existía. Para guardarlo ahí: testigo run ${flags.joinToString(" ")} --save")
         }
-        if (demo) out("  · Luego, testigo run ejecuta el flow de demo: abre la app y espera a que cargue.")
+        if (loaded?.isFailure == true) {
+            out("  · ${Scaffold.CONFIG} tiene un error: testigo doctor dice cuál.")
+        } else if (if (existing) configured == null else app == null) {
+            out("  · Falta la app: testigo run te la pide y te ofrece guardarla en testigo.yaml, o escríbela en app.artifact.")
+        }
+        val demo = results.firstOrNull { it.path.endsWith(Scaffold.DEMO_FLOW) && it.status == ScaffoldStatus.CREATED }
+        if (demo != null && packageName == null) {
+            out("  · El flow de demo usa appId ${Scaffold.PLACEHOLDER_PACKAGE}: cámbialo por el package de tu app en ${demo.path.displayFrom(dir)}.")
+        }
+        if (demo != null) out("  · Luego, testigo run ejecuta el flow de demo: abre la app y espera a que cargue.")
     }
 
     /** Los builds de Gradle cercanos, una ruta escrita o nada (pendiente). Sin terminal, pendiente. */
