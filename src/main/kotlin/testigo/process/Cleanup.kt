@@ -15,15 +15,29 @@ object Cleanup {
 
     /** La JVM se está cerrando: no hay que empezar nada más. */
     @Volatile
-    private var closing = false
+    internal var closing = false
 
     @Synchronized
     fun register(key: Any, action: () -> Unit) {
         if (!hooked) {
-            Runtime.getRuntime().addShutdownHook(Thread({ closing = true; runAll() }, "testigo-cleanup"))
+            Runtime.getRuntime().addShutdownHook(Thread({ synchronized(this) { closing = true }; runAll() }, "testigo-cleanup"))
             hooked = true
         }
         actions[key] = action
+    }
+
+    /**
+     * Abre un proceso y registra cómo cerrarlo, sin que el cierre de testigo quepa en medio: así no queda uno que nadie cierre.
+     * Si ya se está cerrando no abre nada, y el hilo espera como en [stopIfClosing]. Solo para el hilo de la corrida: una
+     * acción de limpieza se quedaría esperándose a sí misma.
+     */
+    fun start(open: () -> Process, close: (Process) -> Unit): Process {
+        while (true) {
+            synchronized(this) {
+                if (!closing) return open().also { process -> register(process) { close(process) } }
+            }
+            stopIfClosing()
+        }
     }
 
     @Synchronized
@@ -49,6 +63,12 @@ object Cleanup {
      * al flow siguiente mientras se limpia el dispositivo. El hilo espera aquí a que la JVM termine.
      */
     fun stopIfClosing() {
-        while (closing) Thread.sleep(1_000)
+        while (closing) Thread.sleep(200)
+    }
+
+    /** Tras un comando que falló: con Ctrl+C, la señal lo mata a él un momento antes de que testigo empiece a cerrarse. */
+    fun settle() {
+        Thread.sleep(300)
+        stopIfClosing()
     }
 }

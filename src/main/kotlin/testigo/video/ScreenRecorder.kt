@@ -27,6 +27,9 @@ interface Recorder {
     /** Cómo empiezan en el dispositivo los archivos de esta grabación. null si no deja ninguno. */
     val remote: String? get() = null
 
+    /** true mientras quede en el dispositivo algo de esta grabación que haya que borrar. */
+    val leftover: Boolean get() = false
+
     /** Qué le falta al video: dejó de grabar antes que el flow, o una parte no se pudo traer. null si está completo. */
     val problem: String? get() = null
 }
@@ -69,6 +72,12 @@ class ScreenRecorder(
     private val problems = mutableListOf<String>()
 
     override val remote: String get() = remoteBase
+
+    /** Al cortar la corrida, adb puede no contestar: con dos Ctrl+C seguidos muere también el que borra. */
+    @Volatile
+    override var leftover = false
+        private set
+
     override val problem: String? get() = synchronized(lock) { problems.joinToString("; ") }.ifEmpty { null }
 
     override fun start() {
@@ -117,7 +126,12 @@ class ScreenRecorder(
             if (copied) pulled += remote else problems("no se pudo traer ${local.fileName}: sigue en el dispositivo, en $remote")
             local.takeIf { copied }
         }
-        val _ = runCatching { deleteFromDevice(pulled) }
+        val deleted = runCatching { deleteFromDevice(pulled) }.getOrDefault(false)
+        // Si adb falló por la misma señal que cierra testigo, no sigue: el cierre borra el video, o deja anotado que quedó.
+        if (pulled.size < remotes.size || !deleted) Cleanup.settle()
+        if (!deleted) problems("no se pudo borrar del dispositivo: sigue en ${pulled.joinToString(" ")}")
+        // Lo que no se pudo traer se queda a propósito, y la nota dice dónde.
+        leftover = false
         Cleanup.unregister(this)
         return videos
     }
@@ -151,8 +165,12 @@ class ScreenRecorder(
         if (duration.isPositive()) Thread.sleep(duration.inWholeMilliseconds)
     }
 
-    private fun deleteFromDevice(remotes: List<String>) {
-        if (remotes.isNotEmpty()) runner.run(listOf(adb.toString(), "-s", serial, "shell", "rm", "-f") + remotes, 30.seconds)
+    /** false si adb no pudo: [leftover] sigue en true. */
+    private fun deleteFromDevice(remotes: List<String>): Boolean {
+        if (remotes.isEmpty()) return true
+        val deleted = runner.run(listOf(adb.toString(), "-s", serial, "shell", "rm", "-f") + remotes, 30.seconds).ok
+        if (deleted) leftover = false
+        return deleted
     }
 
     /** Cuando un segmento llega a su límite, empieza el siguiente, hasta que se pida parar. */
@@ -177,6 +195,7 @@ class ScreenRecorder(
     private fun launchSegment(): String {
         val remote = "$remoteBase-${segments.size + 1}.mp4"
         segments += remote
+        leftover = true
         current = startProcess(
             listOf(
                 adb.toString(), "-s", serial, "shell", "screenrecord",

@@ -27,6 +27,8 @@ internal data class CaptureRecord(
     val logcatStart: Long? = null,
     val rawFile: String? = null,
     val buffers: Map<String, String> = emptyMap(),
+    /** Ya está devolviendo los buffers: otra corrida que termina a la vez no puede contar con ella. */
+    val leaving: Boolean = false,
 ) {
     fun encode(): String = buildString {
         appendLine("owner=$ownerPid")
@@ -35,6 +37,7 @@ internal data class CaptureRecord(
         logcatStart?.let { appendLine("logcatStart=$it") }
         rawFile?.let { appendLine("raw=$it") }
         buffers.forEach { (name, size) -> appendLine("buffer.$name=$size") }
+        if (leaving) appendLine("leaving=1")
     }
 
     companion object {
@@ -49,6 +52,7 @@ internal data class CaptureRecord(
                 logcatStart = long("logcatStart"),
                 rawFile = values.firstOrNull { it.first == "raw" }?.second,
                 buffers = values.filter { it.first.startsWith("buffer.") }.associate { it.first.removePrefix("buffer.") to it.second },
+                leaving = values.any { it.first == "leaving" },
             )
         }
     }
@@ -84,12 +88,18 @@ internal class CaptureStore(private val dir: Path) {
             .map { file -> file to runCatching { CaptureRecord.decode(file.readLines()) }.getOrNull() }
     }
 
-    /** Alguna corrida que no es [except] y sigue viva. */
-    fun othersAlive(except: Path): Boolean = entries().any { (file, record) -> file != except && record != null && Owner.alive(record) }
+    /** Otra corrida viva los necesita agrandados y los va a devolver: los tiene anotados y no está terminando. */
+    fun othersWillReturn(except: Path): Boolean =
+        entries().any { (file, record) -> file != except && record != null && record.buffers.isNotEmpty() && !record.leaving && Owner.alive(record) }
 
-    /** Los tamaños originales que anotó una corrida viva: mientras sigue, lo que dice `logcat -g` ya no es lo original. */
-    fun liveBuffers(): Map<String, String> =
-        entries().firstNotNullOfOrNull { (_, record) -> record?.takeIf { Owner.alive(it) && it.buffers.isNotEmpty() }?.buffers }.orEmpty()
+    /**
+     * Los tamaños originales que anotó otra corrida: mientras sigue, o si no pudo devolverlos, lo que dice `logcat -g` ya no es
+     * lo original. La anotación más vieja es la que los vio antes de cualquier cambio.
+     */
+    fun recordedBuffers(): Map<String, String> =
+        entries().filter { (_, record) -> record?.buffers?.isNotEmpty() == true }
+            .minByOrNull { (file, _) -> runCatching { Files.getLastModifiedTime(file).toMillis() }.getOrDefault(Long.MAX_VALUE) }
+            ?.second?.buffers.orEmpty()
 }
 
 internal object Owner {
@@ -148,18 +158,19 @@ internal object StaleCapture {
     /**
      * Deja el dispositivo como estaba y devuelve qué hizo, una nota por cada `adb logcat` que cerró. [restore] devuelve los
      * buffers a su tamaño y dice si adb contestó: si no, la anotación se queda para el próximo intento. Si hay una corrida
-     * viva no se tocan los buffers: ella los sigue necesitando y los devuelve al terminar.
+     * viva no se tocan los buffers: ella los sigue necesitando y los devuelve al terminar, si los tiene anotados.
      */
     fun close(store: CaptureStore, serial: String, restore: (Map<String, String>) -> Boolean): List<String> {
         val entries = store.entries()
-        val running = entries.any { (_, record) -> record != null && Owner.alive(record) }
+        val live = entries.mapNotNull { (_, record) -> record?.takeIf(Owner::alive) }
+        fun returned(sizes: Map<String, String>) = if (live.isEmpty()) restore(sizes) else live.any { it.buffers.isNotEmpty() }
         val notes = mutableListOf<String>()
         for ((file, record) in entries) {
             if (record != null && Owner.alive(record)) continue
             if (record != null) {
                 closeLogcat(record, serial)?.let { notes += it }
                 deleteRaw(record)
-                if (record.buffers.isNotEmpty() && !running && !restore(record.buffers)) continue
+                if (record.buffers.isNotEmpty() && !returned(record.buffers)) continue
             }
             store.delete(file)
         }

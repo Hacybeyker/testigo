@@ -98,7 +98,7 @@ class VideoSession(private val recorder: Recorder, flow: FlowFile, appId: String
         }
     }
 
-    private companion object {
+    internal companion object {
         const val PREFIX = ".testigo-video-"
     }
 

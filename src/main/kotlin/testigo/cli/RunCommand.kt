@@ -29,7 +29,6 @@ import testigo.config.RunOptions
 import testigo.config.RunPlan
 import testigo.config.RunPlanner
 import testigo.logs.LogCapture
-import testigo.logs.LogCollector
 import testigo.maestro.FlowExecutor
 import testigo.maestro.MaestroCli
 import testigo.maestro.StaleMaestro
@@ -247,21 +246,17 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
         } else {
             null
         }
-        val logs: ((String) -> LogCollector)? = if (plan.logs.value) {
-            { serial ->
-                LogCapture(
-                    adb = preflight.adb,
-                    serial = serial,
-                    packageName = preflight.app.packageName,
-                    uid = preflight.appUid,
-                    sdk = preflight.device.sdk,
-                    runner = ProcessCommandRunner(),
-                    keepRaw = plan.keepRaw.value,
-                    stateDir = TestigoHome.dir().resolve("run"),
-                )
-            }
-        } else {
-            null
+        val logCapture = { serial: String ->
+            LogCapture(
+                adb = preflight.adb,
+                serial = serial,
+                packageName = preflight.app.packageName,
+                uid = preflight.appUid,
+                sdk = preflight.device.sdk,
+                runner = ProcessCommandRunner(),
+                keepRaw = plan.keepRaw.value,
+                stateDir = TestigoHome.dir().resolve("run"),
+            )
         }
         val networkCapture: ((String) -> NetworkCollector)? = if (plan.network.value == NetworkMode.CHUCKER) {
             { serial ->
@@ -284,7 +279,7 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
         val result = FlowExecutor(
             maestro,
             recorder = recorder,
-            logs = logs,
+            logs = logCapture.takeIf { plan.logs.value },
             network = networkCapture,
             rules = rules,
             keepRaw = plan.keepRaw.value,
@@ -292,6 +287,7 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
             stale = StaleMaestro.of(TestigoHome.dir().resolve("run"), preflight.device.serial) { remote ->
                 ScreenRecorder.deleteLeftover(preflight.adb, preflight.device.serial, ProcessCommandRunner(), remote)
             },
+            staleLogs = { logCapture(preflight.device.serial).closeStale() },
             guard = AdbDeviceGuard(Adb(preflight.adb, ProcessCommandRunner()), preflight.device.serial, preflight.app.packageName, preflight.device.sdk),
             progress = { echo("  $it") },
         ).run(

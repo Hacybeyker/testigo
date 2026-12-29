@@ -88,19 +88,28 @@ class LogCapture(
 
     private fun begin() {
         Cleanup.register(this) { abort() }
-        store?.let { notes += StaleCapture.close(it, serial, ::restore) }
+        notes += closeStale()
         enlargeBuffer()
         if (!runner.run(adb(listOf("logcat", "-c")), 30.seconds).ok) {
             earlierCrashes = crashBuffer().stdout.lines().toSet()
             notes += "el dispositivo no dejó limpiar logcat (logcat -c): logcat.txt puede traer líneas de antes del flow"
         }
         val filter = if (uid != null && (sdk ?: 0) >= UID_FILTER_MIN_SDK) listOf("--uid=$uid") else emptyList()
-        val file = Files.createTempFile("testigo-logcat-", ".txt").also { raw = it }
-        update(record.copy(rawFile = file.toString()))
-        val started = startProcess(adb(listOf("logcat", "-v", "threadtime") + filter), file)
-        process = started
-        update(record.copy(logcatPid = started.pid(), logcatStart = Identity.startOf(started.toHandle())))
+        val _ = Cleanup.start(
+            open = {
+                val file = Files.createTempFile("testigo-logcat-", ".txt").also { raw = it }
+                update(record.copy(rawFile = file.toString()))
+                startProcess(adb(listOf("logcat", "-v", "threadtime") + filter), file).also { started ->
+                    process = started
+                    update(record.copy(logcatPid = started.pid(), logcatStart = Identity.startOf(started.toHandle())))
+                }
+            },
+            close = { it.destroyForcibly() },
+        )
     }
+
+    /** Lo que dejó en este dispositivo una corrida que murió sin limpiar, aunque esta no guarde logs. Devuelve qué hizo. */
+    fun closeStale(): List<String> = store?.let { StaleCapture.close(it, serial, ::restore) }.orEmpty()
 
     override fun finish(dir: Path, redactor: Redactor): LogOutcome {
         process?.let {
@@ -125,7 +134,8 @@ class LogCapture(
             notes += "no pude revisar si la app se cerró por un error: ${redactor.text(e.message.orEmpty())}"
             null
         } finally {
-            if (!release()) notes += "no pude devolver los buffers de logcat a su tamaño (adb no contestó): la próxima corrida lo hace"
+            if (!release()) notes += "no pude devolver los buffers de logcat a su tamaño (adb no lo hizo): la próxima corrida lo intenta"
+            process?.let(Cleanup::unregister)
             Cleanup.unregister(this)
         }
         val note = notes.takeIf { it.isNotEmpty() }?.joinToString(" · ")
@@ -145,6 +155,7 @@ class LogCapture(
         }
         val _ = runCatching { release() }
         val _ = runCatching { raw?.deleteIfExists() }
+        process?.let(Cleanup::unregister)
         Cleanup.unregister(this)
     }
 
@@ -155,11 +166,9 @@ class LogCapture(
      */
     private fun enlargeBuffer() {
         val size = bufferSize ?: return
-        // Si otra corrida viva ya los agrandó, lo que dice `logcat -g` no es lo original: vale lo que ella anotó.
-        val original = store?.liveBuffers().orEmpty().ifEmpty {
-            runCatching { runner.run(adb(listOf("logcat", "-g")), 30.seconds) }.getOrNull()
-                ?.takeIf { it.ok }?.let { LogBuffer.parseSizes(it.stdout) }.orEmpty()
-        }
+        // Si otra corrida ya los agrandó, viva o que no pudo devolverlos, lo que dice `logcat -g` no es lo original: vale lo anotado.
+        // Se mira también después de leer: otra pudo agrandarlos en ese momento, y lo anota antes de hacerlo.
+        val original = recordedBuffers().ifEmpty { currentBuffers().let { read -> recordedBuffers().ifEmpty { read } } }
         if (original.isEmpty()) {
             notes += "no pude leer el tamaño del buffer de logcat (logcat -g), así que no lo agrandé: si faltan líneas, es por eso"
             return
@@ -168,32 +177,40 @@ class LogCapture(
         update(record.copy(buffers = original))
         val set = runCatching { runner.run(adb(listOf("logcat", "-G", size)), 30.seconds) }.getOrNull()
         if (set != null && !set.ok) {
-            update(record.copy(buffers = emptyMap()))
+            // Un Ctrl+C también corta a adb, con el dispositivo ya cambiado: solo se olvidan si de verdad siguen iguales.
+            if (currentBuffers() == original) update(record.copy(buffers = emptyMap()))
             notes += "el dispositivo no dejó agrandar el buffer de logcat a $size: si faltan líneas, es por eso"
         }
     }
 
+    private fun recordedBuffers(): Map<String, String> = store?.recordedBuffers().orEmpty()
+
+    private fun currentBuffers(): Map<String, String> =
+        runCatching { runner.run(adb(listOf("logcat", "-g")), 30.seconds) }.getOrNull()?.takeIf { it.ok }?.let { LogBuffer.parseSizes(it.stdout) }.orEmpty()
+
     /**
      * Devuelve el dispositivo a como estaba y borra lo anotado. Los buffers solo los devuelve la última corrida en salir:
-     * si otra sigue viva sobre este dispositivo, los necesita agrandados. false si adb no contestó: queda anotado.
+     * si otra sigue viva sobre este dispositivo, los necesita agrandados. Antes de mirar a las demás anota que se va: dos que
+     * terminan a la vez los devuelven las dos. false si adb no contestó: queda anotado.
      */
     private fun release(): Boolean {
         val sizes = record.buffers
-        if (sizes.isNotEmpty() && store?.othersAlive(store.file(self)) != true && !restore(sizes)) {
+        if (sizes.isNotEmpty()) update(record.copy(leaving = true))
+        if (sizes.isNotEmpty() && store?.othersWillReturn(store.file(self)) != true && !restore(sizes)) {
             update(record.copy(logcatPid = null, logcatStart = null, rawFile = null))
             return false
         }
-        record = record.copy(logcatPid = null, logcatStart = null, rawFile = null, buffers = emptyMap())
+        record = record.copy(logcatPid = null, logcatStart = null, rawFile = null, buffers = emptyMap(), leaving = false)
         store?.delete(store.file(self))
         return true
     }
 
-    /** Cada buffer vuelve a su propio tamaño; los que tenían el mismo se piden juntos. false si adb no contestó. */
+    /** Cada buffer vuelve a su propio tamaño; los que tenían el mismo se piden juntos. false si adb no contestó o no pudo. */
     private fun restore(sizes: Map<String, String>): Boolean {
         var reached = true
         sizes.entries.groupBy({ it.value }, { it.key }).forEach { (size, buffers) ->
             val ran = runCatching { runner.run(adb(listOf("logcat", "-b", buffers.joinToString(","), "-G", size)), 15.seconds) }
-            if (ran.isFailure) reached = false
+            if (ran.getOrNull()?.ok != true) reached = false
         }
         return reached
     }

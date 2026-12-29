@@ -60,13 +60,12 @@ class MaestroCli(
             }
             add(test.flow.toString())
         }
-        val process = MaestroProcess.builder(executable.toString(), args)
+        val builder = MaestroProcess.builder(executable.toString(), args)
             .directory(test.flow.parent.toFile())
             .redirectErrorStream(true)
             .redirectOutput(test.console.toFile())
-            .start()
         // Un kill a testigo no le llega a Maestro (Ctrl+C en la terminal, sí): sin esto seguiría tocando el dispositivo.
-        Cleanup.register(process) { close(process.toHandle(), closeGrace) }
+        val process = Cleanup.start(builder::start) { close(it.toHandle(), closeGrace) }
         onStart(process.toHandle())
         try {
             if (!process.waitFor(test.timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) {

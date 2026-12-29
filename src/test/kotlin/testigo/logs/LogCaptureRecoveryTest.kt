@@ -52,6 +52,12 @@ class LogCaptureRecoveryTest {
         val sizes = initial.toMutableMap()
         val commands = mutableListOf<List<String>>()
 
+        /** adb contesta a `logcat -G` con un error. */
+        var failsOnSet = false
+
+        /** Ctrl+C mata a adb cuando el dispositivo ya cambió. */
+        var killedOnSet = false
+
         /** adb no contesta a `logcat -G`: lanza como lo hace `ProcessCommandRunner` al agotar el tiempo. */
         var unreachableOnSet = false
 
@@ -68,8 +74,10 @@ class LogCaptureRecoveryTest {
                 )
                 "-G" in args -> {
                     if (unreachableOnSet) throw TestigoException("adb no terminó en 15s.")
+                    if (failsOnSet) return CommandResult(1, "", "adb: device 'NJ4' not found")
                     val names = if ("-b" in args) args[args.indexOf("-b") + 1].split(",") else sizes.keys.toList()
                     names.forEach { sizes[it] = args.last() }
+                    if (killedOnSet) return CommandResult(130, "", "")
                     CommandResult(0, "", "")
                 }
                 else -> CommandResult(0, "", "")
@@ -322,6 +330,55 @@ class LogCaptureRecoveryTest {
     }
 
     @Test
+    fun `dos corridas que terminan a la vez devuelven los buffers, y tambien si la otra no los tiene anotados`() {
+        val other = sleeper()
+        for (record in listOf(recordOf(other.pid(), startOf(other), buffers = original).copy(leaving = true), recordOf(other.pid(), startOf(other)))) {
+            val logd = FakeLogd(original)
+            store.write(store.file(other.pid()), record)
+            val capture = capture(logd)
+            capture.start(tmp)
+            assertEquals("16M", logd.sizes["main"])
+
+            capture.finish(tmp, Redactor(RedactRules.NONE))
+
+            assertEquals(original, logd.sizes, "$record")
+            assertEquals(listOf("${other.pid()}.capture"), records())
+        }
+    }
+
+    @Test
+    fun `si otra corrida agranda los buffers mientras se leen, vale lo que ella anoto`() {
+        val other = sleeper()
+        val logd = object : CommandRunner {
+            val inner = FakeLogd(original)
+            override fun run(command: List<String>, timeout: Duration): CommandResult {
+                if ("-g" in command.drop(3) && records().isEmpty()) {
+                    store.write(store.file(other.pid()), recordOf(other.pid(), startOf(other), buffers = original))
+                    inner.enlarged()
+                }
+                return inner.run(command, timeout)
+            }
+        }
+        capture(logd).start(tmp)
+
+        assertEquals(listOf(original, original), store.entries().map { it.second!!.buffers })
+    }
+
+    @Test
+    fun `lo anotado se conserva si la corrida viva no sabe devolverlo, y vale lo mas viejo`() {
+        val logd = FakeLogd(original).also { it.enlarged() }
+        val other = sleeper()
+        store.write(store.file(other.pid()), recordOf(other.pid(), startOf(other)))
+        store.write(store.file(deadOwner), recordOf(deadOwner, null, buffers = original))
+        java.nio.file.Files.setLastModifiedTime(store.file(deadOwner), java.nio.file.attribute.FileTime.fromMillis(1_000))
+        capture(logd).closeStale()
+        assertEquals(2, records().size, "nadie más sabe cómo estaban")
+
+        store.write(store.file(other.pid()), recordOf(other.pid(), startOf(other), buffers = logd.sizes.toMap()))
+        assertEquals(original, store.recordedBuffers())
+    }
+
+    @Test
     fun `si adb no contesta al devolver los buffers lo avisa, lo deja anotado y la siguiente lo devuelve`() {
         val logd = FakeLogd(original)
         val first = capture(logd)
@@ -340,6 +397,89 @@ class LogCaptureRecoveryTest {
 
         assertEquals(original, logd.sizes, "la siguiente no toma los 16M por originales")
         assertEquals(emptyList<String>(), records())
+    }
+
+    @Test
+    fun `un error de adb al devolver los buffers tambien queda anotado, y lo arregla una corrida sin logs`() {
+        val logd = FakeLogd(original)
+        val first = capture(logd)
+        first.start(tmp)
+        logd.failsOnSet = true
+        assertTrue(first.finish(tmp, Redactor(RedactRules.NONE)).note!!.contains("no pude devolver los buffers"))
+        logd.failsOnSet = false
+        assertEquals(1, records().size)
+
+        // Lo que hace `testigo run` al empezar, también sin --logs.
+        val dead = store.entries().single().let { (file, record) -> file to record!!.copy(ownerPid = deadOwner) }
+        store.write(dead.first, dead.second)
+        capture(logd).closeStale()
+
+        assertEquals(original, logd.sizes)
+        assertEquals(emptyList<String>(), records())
+    }
+
+    @Test
+    fun `si adb falla dos corridas seguidas no se pierde el tamano original`() {
+        val logd = FakeLogd(original)
+        capture(logd).start(tmp)
+        val (file, record) = store.entries().single()
+        store.delete(file)
+        Cleanup.runAll()
+        logd.enlarged()
+        // La primera murió sin devolverlos, y adb sigue sin aceptar el cambio cuando empieza la segunda.
+        store.write(store.file(deadOwner), record!!.copy(ownerPid = deadOwner))
+        logd.failsOnSet = true
+        val second = capture(logd)
+        second.closeStale()
+        second.start(tmp)
+        assertTrue(second.finish(tmp, Redactor(RedactRules.NONE)).note!!.contains("no pude devolver los buffers"))
+        assertTrue(store.entries().all { it.second!!.buffers == original }, store.entries().toString())
+
+        logd.failsOnSet = false
+        store.entries().forEach { (entry, left) -> store.write(entry, left!!.copy(ownerPid = deadOwner)) }
+        capture(logd).closeStale()
+        assertEquals(original, logd.sizes)
+        assertEquals(emptyList<String>(), records())
+    }
+
+    @Test
+    fun `una senal justo al agrandar los buffers no los da por no cambiados`() {
+        val logd = FakeLogd(original).also { it.killedOnSet = true }
+        val capture = capture(logd)
+        capture.start(tmp)
+        logd.killedOnSet = false
+
+        capture.abort()
+
+        assertEquals(original, logd.sizes)
+        assertEquals(emptyList<String>(), records())
+    }
+
+    @Test
+    fun `una senal mientras se prepara no deja un adb logcat que nadie cierre`() {
+        val logd = object : CommandRunner {
+            val inner = FakeLogd(original)
+            override fun run(command: List<String>, timeout: Duration): CommandResult {
+                if ("-c" in command.drop(3)) {
+                    Cleanup.closing = true
+                    Cleanup.runAll()
+                }
+                return inner.run(command, timeout)
+            }
+        }
+        val launched = java.util.concurrent.CopyOnWriteArrayList<Process>()
+        val capture = capture(logd, launched = launched)
+        val run = kotlin.concurrent.thread { capture.start(tmp) }
+        try {
+            Thread.sleep(500)
+            assertEquals(0, launched.size, "la limpieza ya pasó: ese proceso quedaría para siempre")
+            assertEquals(original, logd.inner.sizes)
+            assertEquals(emptyList<String>(), records())
+        } finally {
+            Cleanup.closing = false
+            run.join(15_000)
+            capture.abort()
+        }
     }
 
     @Test
