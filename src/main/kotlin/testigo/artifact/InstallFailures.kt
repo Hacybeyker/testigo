@@ -24,7 +24,8 @@ internal object InstallFailures {
         USER_RESTRICTED in reason ->
             "El teléfono pidió confirmar la instalación y nadie tocó Instalar. En un Xiaomi, activa «Instalar vía USB» " +
                 "en las opciones de desarrollador; testigo doctor lo revisa."
-        "INSUFFICIENT_STORAGE" in reason ->
+        // Android 15 no siempre da el código: a veces solo el error interno.
+        "INSUFFICIENT_STORAGE" in reason || "not enough space" in reason || "Failed to free" in reason ->
             "No queda espacio en el dispositivo: borra apps o archivos. En un emulador, sube su almacenamiento interno."
         "NO_MATCHING_ABIS" in reason ->
             "El build trae librerías nativas de otra arquitectura. Míralo con adb -s ${shellQuote(serial)} shell getprop ro.product.cpu.abilist, " +

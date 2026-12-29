@@ -50,8 +50,12 @@ class Adb(private val adb: Path, private val runner: CommandRunner) {
     }
 
     /** null si la app no está instalada para el usuario principal, que es donde corren los flows. */
-    fun installedPackage(serial: String, packageName: String): InstalledPackage? =
-        AdbParsers.installedPackage(shell(serial, "dumpsys package $packageName").stdout, packageName)
+    fun installedPackage(serial: String, packageName: String): InstalledPackage? {
+        val dump = shell(serial, "dumpsys package $packageName")
+        // De una app que no está también contesta con 0: un error no quiere decir que falte.
+        if (!dump.ok) throw TestigoException("$serial no contestó si tiene instalada $packageName: ${dump.reason}")
+        return AdbParsers.installedPackage(dump.stdout, packageName)
+    }
 
     /** `-r` reemplaza, `-t` acepta builds de prueba y `-d` permite bajar de versión, algo común entre builds de QA. */
     fun install(serial: String, apk: Path): CommandResult =

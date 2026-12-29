@@ -124,7 +124,7 @@ class Installer(
             outcome = InstallOutcome.REINSTALLED
         }
         if (!succeeded(result)) {
-            val reason = InstallFailures.explain(result.reason, app.artifact.format, packageName, serial)
+            val reason = InstallFailures.explain(reason(result), app.artifact.format, packageName, serial)
             throw TestigoException("No se pudo instalar ${app.artifact.path.fileName} en $serial: $reason")
         }
 
@@ -234,8 +234,16 @@ class Installer(
                 "~/.android/debug.keystore (Android Studio la crea al compilar por primera vez). Define app.signing o crea la debug key:\n" +
                 "  ${DebugKeystore.CREATE_COMMAND}"
 
-        /** adb antiguos devuelven 0 aunque fallen: también se revisa `Failure [`. */
-        private fun succeeded(result: CommandResult) = result.ok && "Failure [" !in result.output
+        /**
+         * adb antiguos devuelven 0 aunque fallen: también se mira lo último que dijo Android. No basta con que haya un
+         * `Failure [`: con un `.idsig` al lado del APK, adb prueba la instalación incremental y, si falla, sigue con la normal.
+         */
+        private fun succeeded(result: CommandResult) =
+            result.ok && result.output.lines().lastOrNull { it.trim() == "Success" || "Failure [" in it }?.contains("Failure [") != true
+
+        /** Por el mismo doble intento, el motivo es el de la línea con la que adb se rindió, no el del primero. */
+        private fun reason(result: CommandResult): String =
+            result.output.lines().lastOrNull { "adb: failed to install" in it && "Failure [" in it }?.trim() ?: result.reason
 
         private fun safeName(serial: String) = serial.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
