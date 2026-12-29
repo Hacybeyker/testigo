@@ -1,5 +1,6 @@
 package testigo.network
 
+import testigo.redact.Redactor
 import testigo.util.Json
 import java.time.Instant
 import java.time.ZoneId
@@ -7,7 +8,8 @@ import java.time.format.DateTimeFormatter
 
 /**
  * `network.txt`: cada llamada del flow en texto plano, para leerla sin Chrome ni otra herramienta.
- * Los bodies JSON van re-indentados, sin cambiar ningún valor. Recibe las transacciones ya sanitizadas.
+ * Los bodies JSON van re-indentados, sin cambiar ningún valor. Una llamada fallida termina con su `curl` ([Curl]).
+ * Recibe las transacciones ya sanitizadas.
  */
 object NetworkText {
     private val TIME = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
@@ -16,14 +18,14 @@ object NetworkText {
     fun render(
         transactions: List<ChuckerTransaction>,
         summary: NetworkSummary,
+        /** El que sanitizó [transactions]. */
+        redactor: Redactor,
         zone: ZoneId = ZoneId.systemDefault(),
-        /** false: corrida sin `--redact`, los datos van tal cual. */
-        sanitized: Boolean = true,
     ): String = buildString {
         appendLine("${transactions.size} llamadas · ${summary.failed} con error · ${summary.slow} lentas (≥ ${summary.slowMs} ms)")
         if (summary.hosts.isNotEmpty()) appendLine("Resumen de: ${summary.hosts.joinToString(", ")}")
         appendLine(
-            if (sanitized) {
+            if (redactor.active) {
                 "Hora del dispositivo. Datos sensibles como *** y valores de las variables de los flows como ****."
             } else {
                 "Hora del dispositivo. Sin sanitizar: headers y bodies tal como los guardó Chucker."
@@ -48,6 +50,8 @@ object NetworkText {
                 "Response body" + (t.responseContentType?.let { " ($it)" } ?: ""),
                 body(t.responseBody, t.responseContentType, t.responseBodyEncoded, t.responseHasImage),
             )
+            // Con un body raro, el leak scan puede ver algo en el curl que arriba no: un extra no debe dejar la evidencia no apta.
+            if (t.failed) Curl.of(t)?.takeIf { !redactor.active || redactor.leaks(it.command).isEmpty() }?.let { curl(it, redactor.active) }
         }
     }.trimEnd() + "\n"
 
@@ -55,6 +59,17 @@ object NetworkText {
         appendLine()
         appendLine(title)
         lines.forEach { appendLine("  $it") }
+    }
+
+    /** Sin sangría, para copiarlo tal cual: dentro de un body de varias líneas, los espacios serían parte de él. */
+    private fun StringBuilder.curl(curl: CurlCommand, redacted: Boolean) {
+        val notes = listOfNotNull(
+            curl.missing?.let { "falta el body: $it" },
+            "cambia cada *** y **** por su valor".takeIf { redacted && Redactor.MASK in curl.command },
+        )
+        appendLine()
+        appendLine("Para repetirla con curl" + if (notes.isEmpty()) "" else notes.joinToString("; ", " (", ")"))
+        appendLine(curl.command)
     }
 
     private fun headers(headers: List<Header>): List<String> =

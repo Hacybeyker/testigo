@@ -243,7 +243,7 @@ class ChuckerTest {
         val transactions = ChuckerDatabase.read(chuckerDb(), since = 5_000).map { it.redacted(redactor) }
         val summary = NetworkSummary.of(transactions, emptyList(), 3_000)
 
-        val text = NetworkText.render(transactions, summary, java.time.ZoneOffset.UTC)
+        val text = NetworkText.render(transactions, summary, redactor, java.time.ZoneOffset.UTC)
 
         assertTrue(text.startsWith("2 llamadas · 1 con error · 1 lentas (≥ 3000 ms)"), text)
         assertTrue(text.contains("#1  GET  200  120 ms  00:00:05.000\nhttps://api.qa.example.com/movies?page=1&q=a%20b"), text)

@@ -21,7 +21,9 @@ internal object TextKeys {
 
     /** Lo que va después de unas comillas que cierran un string de JSON, de un HTML o de un programa. */
     private val AFTER_STRING: Pattern = Pattern.compile("""[\s,:)\]}>/+]|\z""")
-    private val LAST_QUOTE: Pattern = Pattern.compile("""[)\]},;: \t]*(?:[\r\n]|\z)""")
+
+    /** Unas comillas simples al final de la línea; con una `\`, la de un comando que sigue en la otra. */
+    private val LAST_QUOTE: Pattern = Pattern.compile("""[)\]},;: \t]*\\?(?:[\r\n]|\z)""")
 
     /** `</i>`, `<br/>`, `<a href=…`. */
     private val TAG: Pattern = Pattern.compile("""</?[A-Za-z][\w:.\-]*(?:\s|/?>)|<!--""")
