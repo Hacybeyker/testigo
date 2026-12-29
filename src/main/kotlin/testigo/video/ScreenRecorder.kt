@@ -294,8 +294,9 @@ class ScreenRecorder(
             val command = "settings put system $POINTER_LOCATION $value; settings get system $POINTER_LOCATION"
             repeat(3) { attempt ->
                 if (attempt > 0) Thread.sleep(300)
-                val answer = runCatching { runner.run(listOf(adb.toString(), "-s", serial, "shell", command), 10.seconds) }.getOrNull()
-                if (answer?.ok == true && pointer(answer) == value) return true
+                // Si se colgó, insistir solo alarga la espera: lo intenta otra vez el cierre.
+                val answer = runCatching { runner.run(listOf(adb.toString(), "-s", serial, "shell", command), 10.seconds) }.getOrNull() ?: return false
+                if (answer.ok && pointer(answer) == value) return true
             }
             return false
         }

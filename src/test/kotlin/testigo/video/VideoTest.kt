@@ -269,6 +269,17 @@ class VideoTest {
     }
 
     @Test
+    fun `con adb colgado no insiste en devolver la barra del puntero en cada flow`() {
+        Cleanup.runAll()
+        val adb = PointerAdb("0") { text, _ -> if ("put" in text) throw TestigoException("adb shell no terminó en 10s.") else null }
+        val recorder = recordOnce(adb)
+
+        assertEquals(3, adb.asked.size, "leer cómo estaba, cambiarla y un intento de devolverla: ${adb.asked}")
+        assertTrue("Ubicación del puntero" in recorder.problem.orEmpty(), recorder.problem)
+        Cleanup.runAll()
+    }
+
+    @Test
     fun `si no se sabe como estaba la barra del puntero, no la toca`() {
         val adb = PointerAdb("1") { _, _ -> CommandResult(1, "", "adb: device offline") }
         recordOnce(adb)
