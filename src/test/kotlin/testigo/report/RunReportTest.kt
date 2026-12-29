@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import javax.xml.parsers.DocumentBuilderFactory
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import kotlin.io.path.createDirectories
@@ -246,6 +247,14 @@ class RunReportTest {
         assertTrue(junit.contains("""<testsuite name="testigo" tests="3" failures="2" errors="0" time="122.5" timestamp="2026-10-16T21:30:00">"""), junit)
         assertTrue(junit.contains("""<testcase name="registro" classname="testigo.registro" time="52.0"/>"""), junit)
         assertTrue(junit.contains("""<failure message="crash de la app: java.lang.IllegalStateException: boom">"""), junit)
+    }
+
+    @Test
+    fun `junit es XML valido aunque el motivo traiga caracteres que XML no admite`() {
+        val junit = RunReport.junit(result().copy(flows = listOf(flow("login", FlowStatus.FAILED, reason = "a\u0000b\uFFFFc\uFFFEd <e> ñ"))))
+
+        val failure = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(junit.byteInputStream()).getElementsByTagName("failure").item(0)
+        assertEquals("abcd <e> ñ", failure.textContent)
     }
 
     @Test

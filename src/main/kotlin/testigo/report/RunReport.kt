@@ -316,7 +316,8 @@ object RunReport {
 
     private fun xml(text: String): String = text
         .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
-        .filter { it == '\t' || it == '\n' || it >= ' ' }
+        // Lo que XML 1.0 no admite ni escapado: los controles y los dos no caracteres del final.
+        .filter { it == '\t' || it == '\n' || it in ' '..'\uFFFD' }
 
     private fun seconds(millis: Long): Double = Math.round(millis / 100.0) / 10.0
 

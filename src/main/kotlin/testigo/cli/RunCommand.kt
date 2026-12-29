@@ -232,7 +232,7 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
         val git = Git.read(
             listOf(preflight.app.artifact.path.parent, plan.project.dir),
             Regex(config.evidence.ticketPattern),
-            ProcessCommandRunner(),
+            ProcessCommandRunner(withoutEnv = Git.HOOK_ENV),
         )
         echo("  Git            ${git?.label ?: "no es un repo de git"}")
         warnings.forEach { echo("  ! $it") }
