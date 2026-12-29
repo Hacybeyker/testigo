@@ -373,6 +373,7 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
     ├── video.mp4             # con video; video-1.mp4, video-2.mp4… si dura más de 170 s
     ├── logcat.txt            # con logs: solo los logs de la app
     ├── crash.txt             # solo si la app crasheó
+    ├── timeout.png           # solo si se agotó el tiempo: lo que mostraba la pantalla
     ├── network.txt           # con red: cada llamada en texto, con el JSON formateado
     ├── network.har           # con --network-format har o ambos
     ├── network-summary.json  # una fila por endpoint y las alertas
@@ -384,7 +385,7 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
 
 **Reporte.** Maestro arma `report.html` con Bootstrap desde un CDN, así que abrirlo saldría a internet. El runner le quita esos recursos, agrega los estilos en línea y una Content-Security-Policy que bloquea cualquier carga de red.
 
-**Capturas.** `testigo` siempre le pasa a Maestro `--test-output-dir`, así que lo que escribe un flow con `takeScreenshot: nombre` queda en `<flow>/maestro/<flow>/takeScreenshot/nombre.png`, junto al resto de la evidencia; sin esa opción, Maestro las dejaría en `~/.maestro/tests/<fecha>/`. `takeScreenshot` acepta un nombre o una subcarpeta (`antes/paso1`), pero no `..` ni una ruta absoluta: Maestro lo rechaza al correr. Las capturas son binarios: no se pueden enmascarar con `--redact`, y su nombre tampoco cambia: no pongas un dato en él.
+**Capturas.** `testigo` siempre le pasa a Maestro `--test-output-dir`, así que lo que escribe un flow con `takeScreenshot: nombre` queda en `<flow>/maestro/<flow>/takeScreenshot/nombre.png`, junto al resto de la evidencia; sin esa opción, Maestro las dejaría en `~/.maestro/tests/<fecha>/`. `takeScreenshot` acepta un nombre o una subcarpeta (`antes/paso1`), pero no `..` ni una ruta absoluta: Maestro lo rechaza al correr. Cuando un flow supera su tiempo máximo, Maestro no deja ninguna: `testigo` guarda la pantalla en `timeout.png` antes de cerrarlo, en cualquier perfil. Una pantalla que la app protege (`FLAG_SECURE`) sale en negro. Las capturas son binarios: no se pueden enmascarar con `--redact`, y su nombre tampoco cambia: no pongas un dato en él.
 
 **Video.** `adb shell screenrecord` en segmentos de 170 s (Android 13 corta a los 3 minutos). Maestro corre un wrapper temporal junto al flow (`.testigo-video-<pid>-<flow>.yaml`, se borra al terminar) cuyos hooks `onFlowStart` y `onFlowComplete` avisan al runner por HTTP en `127.0.0.1`, con un token por flow. Así el video empieza con el flow, sin los ~10 s del driver. Si la grabación se cortó antes que el flow o una parte no se pudo traer, el video queda anotado como incompleto (`video_note` en `metadata.json`), y lo que no se trajo no se borra del dispositivo.
 
@@ -412,7 +413,7 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
 | `repeat`, `flaky` | Solo con `--repeat`: las rondas y los flows intermitentes |
 | `aborted`, `not_run` | Solo si la corrida se detuvo: el motivo y cuántas corridas no se ejecutaron |
 
-Cada entrada de `flows`: `name`, `file`, `status` (`passed` o `failed`), `duration_s`, `reason` (por qué falló), `timed_out`, `crash`, `network` (`requests`, `failed`, `slow` y `alerts`, cada una con `method`, `host`, `path`, `status`, `duration_ms`, `error`, `slow` y `error_type`), `videos`, `leaks` (`file`, `line` y `rule`, sin el valor) y las notas de lo que no se pudo guardar: `network_note`, `logs_note`, `video_note` y `device_note`. Con `--repeat`, también `attempt` y `dir`.
+Cada entrada de `flows`: `name`, `file`, `status` (`passed` o `failed`), `duration_s`, `reason` (por qué falló), `timed_out`, `timeout_screenshot` (la captura, si se agotó el tiempo), `crash`, `network` (`requests`, `failed`, `slow` y `alerts`, cada una con `method`, `host`, `path`, `status`, `duration_ms`, `error`, `slow` y `error_type`), `videos`, `leaks` (`file`, `line` y `rule`, sin el valor) y las notas de lo que no se pudo guardar: `network_note`, `logs_note`, `video_note` y `device_note`. Con `--repeat`, también `attempt` y `dir`.
 
 **Evidencia que falta.** Si algo que pediste no se pudo guardar entero (la red de un build que no es debuggable, un video cortado, un logcat que no se pudo leer), la consola y `summary.md` lo dicen, con el motivo y en qué flows (con `--repeat`, la consola dice en cuántas corridas): una carpeta sin `network.txt` no quiere decir que la app no llamó a nada.
 
@@ -460,7 +461,7 @@ Después, el **leak scan** vuelve a revisar cada archivo de texto del flow (salv
 
 Lo que no puede reconocer, y por eso tampoco avisa:
 
-- El video y los screenshots. Usa solo usuarios ficticios de QA.
+- El video y las capturas, también `timeout.png`. Usa solo usuarios ficticios de QA.
 - La segunda parte de un valor que logcat partió en dos líneas: la primera se enmascara hasta el final de su línea, pero la que sigue ya no dice de qué clave es.
 - Un valor sin comillas que parece una etiqueta (`password=<abc>`) o que va dentro de una (`password: <b>abc</b>`).
 - Un secreto codificado (base64, cifrado) sin una clave declarada delante, y una clave propia de tu app que no esté en `redact.json_keys`. Las tarjetas, los emails, los jwt y los bearer sí se buscan en cualquier parte.
@@ -480,7 +481,7 @@ Un emulador que se reinicia solo, una pantalla que se apaga o un Maestro que se 
 - **Antes:** espera hasta 3 minutos a que Android termine de arrancar (`sys.boot_completed`) y a que resuelva la app (desde Android 7; en uno anterior basta con que el Package Manager la vea). Enciende la pantalla si estaba apagada o con el salvapantallas puesto y descarta el bloqueo de deslizar. Un bloqueo con PIN, patrón o contraseña no se puede saltar: la corrida se detiene con código 2 y dice cómo quitarlo en el dispositivo de pruebas. Si el dispositivo no está listo a tiempo, la corrida también se detiene con código 2, y `summary.md` dice cuántas corridas no se ejecutaron.
 - **Reinicio:** compara el `boot_id` del kernel entre flows. Si el dispositivo se reinició (o dejó de responder) durante un flow, o antes de empezarlo, el flow queda anotado (`device_note` en `metadata.json`, sección *Dispositivo* de `summary.md`), un fallo lleva «no lo tomes como un defecto de la app» al principio de su motivo, y el flow siguiente reinstala el driver de Maestro.
 - **Desconexión:** si `adb` deja de contestar cuando el flow ya terminó, se pierde solo la evidencia que faltaba traer, y queda anotado (`video_note`, `logs_note` y `network_note` en `metadata.json`). Si no contesta antes de empezar un flow, la corrida se detiene con código 2. En los dos casos quedan los resultados de los flows que ya corrieron, con su `summary.md`.
-- **Tiempo máximo:** cada flow tiene un tiempo máximo (`--flow-timeout`, 10 minutos por defecto). Pasado, el flow falla y el motivo dice en qué paso se quedó, con `${NOMBRE}` en lugar del valor de una variable. `testigo` le pide a Maestro que se cierre, para que suelte el dispositivo, y cierra también lo que haya lanzado. Si no se cierra en 10 segundos lo mata, y espera 22 antes del flow siguiente: Maestro da por ocupado el dispositivo durante 21 segundos, y en ese rato los flows fallan con `Device server died`. Lo mismo si la corrida anterior murió con su Maestro (`kill -9`, la terminal cerrada de golpe).
+- **Tiempo máximo:** cada flow tiene un tiempo máximo (`--flow-timeout`, 10 minutos por defecto). Pasado, el flow falla y el motivo dice en qué paso se quedó, con `${NOMBRE}` en lugar del valor de una variable, y `timeout.png` muestra la pantalla de ese momento. `testigo` le pide a Maestro que se cierre, para que suelte el dispositivo, y cierra también lo que haya lanzado. Si no se cierra en 10 segundos lo mata, y espera 22 antes del flow siguiente: Maestro da por ocupado el dispositivo durante 21 segundos, y en ese rato los flows fallan con `Device server died`. Lo mismo si la corrida anterior murió con su Maestro (`kill -9`, la terminal cerrada de golpe).
 - **Maestro de una corrida anterior:** si `testigo` murió sin poder limpiar (`kill -9`), su Maestro sigue tocando el dispositivo. La corrida siguiente lo cierra antes de empezar, lo dice, y borra la carpeta temporal con lo que esa corrida no llegó a sanitizar y el video que dejó en el dispositivo. El de una corrida que sigue en marcha no se toca.
 - **Logcat:** el buffer del dispositivo sube a 16 MiB mientras corre el flow y vuelve a su tamaño al terminar (cada buffer al suyo), para que una ráfaga de `adb shell input` no se coma líneas. Si la corrida se corta, los devuelve también: con Ctrl+C o si Maestro falla, al momento; si murió sin poder limpiar (`kill -9`), la corrida siguiente lo hace antes de empezar, junto con cerrar el `adb logcat` que quedó abierto. El de otra corrida en marcha sobre el mismo dispositivo no se toca, y los buffers los devuelve la última en salir. Solo se cierra el `adb -s <serial> logcat` que esa corrida lanzó, reconocido por cuándo arrancó y no solo por su pid, que el sistema reusa; y se borra el logcat crudo que esa corrida dejó en la carpeta temporal.
 
@@ -620,7 +621,7 @@ src/main/kotlin/testigo/
 ├── network/    Chucker → texto, HAR 1.2, resumen por endpoint, alertas y llamadas por paso
 ├── redact/     presets, sanitización y leak scan
 ├── report/     reporte de Maestro autocontenido, git, summary.md, metadata.json y junit.xml
-├── android/    adb, SDK, elección de dispositivo, acceso a los archivos de la app (run-as o root) y el guardián del dispositivo (listo, pantalla, reinicios)
+├── android/    adb, SDK, elección de dispositivo, acceso a los archivos de la app (run-as o root) y el guardián del dispositivo (listo, pantalla, reinicios), y la captura
 ├── process/    ejecución de herramientas externas con timeout y limpieza si la corrida se corta
 ├── artifact/   APK o AAB: lectura del manifest, bundletool, caché e instalación
 └── util/

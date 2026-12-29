@@ -3,6 +3,7 @@ package testigo.network
 import testigo.BuildInfo
 import testigo.android.AppFiles
 import testigo.config.NetworkFormat
+import testigo.process.BinaryOutput
 import testigo.process.Cleanup
 import testigo.process.CommandRunner
 import testigo.redact.RawEvidence
@@ -10,9 +11,7 @@ import testigo.redact.Redactor
 import testigo.util.Json
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.deleteIfExists
-import kotlin.io.path.fileSize
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.writeText
@@ -65,7 +64,7 @@ class ChuckerCapture(
     private val runner: CommandRunner,
     private val format: NetworkFormat = NetworkFormat.DEFAULT,
     /** Ejecuta un comando y guarda su salida binaria en el archivo. true si terminó bien. */
-    private val copy: (List<String>, Path) -> Boolean = ::execOut,
+    private val copy: (List<String>, Path) -> Boolean = { command, target -> BinaryOutput.save(command, target) },
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
     /** La hora de esta máquina, para medir el desfase con el reloj del dispositivo. */
     private val hostClock: () -> Long = System::currentTimeMillis,
@@ -184,19 +183,6 @@ class ChuckerCapture(
             } else {
                 "la app no tiene base de Chucker (¿este build trae Chucker?, ¿hizo alguna llamada?)"
             }
-        }
-
-        /** `adb exec-out` es binario: la salida va directo al archivo, sin pasar por texto. */
-        fun execOut(command: List<String>, target: Path): Boolean {
-            val process = ProcessBuilder(command)
-                .redirectOutput(target.toFile())
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start()
-            if (!process.waitFor(2, TimeUnit.MINUTES)) {
-                process.destroyForcibly()
-                return false
-            }
-            return process.exitValue() == 0 && target.isRegularFile() && target.fileSize() > 0
         }
     }
 }

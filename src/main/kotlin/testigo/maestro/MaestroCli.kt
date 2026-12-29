@@ -41,8 +41,8 @@ class MaestroCli(
     private val closeGrace: Duration = CLOSE_GRACE,
 ) {
 
-    /** [onStart] recibe el proceso apenas arranca. */
-    fun test(test: MaestroTest, onStart: (ProcessHandle) -> Unit = {}): MaestroOutcome {
+    /** [onStart] recibe el proceso apenas arranca. [onTimeout], si se agotó el tiempo, corre antes de cerrarlo. */
+    fun test(test: MaestroTest, onStart: (ProcessHandle) -> Unit = {}, onTimeout: () -> Unit = {}): MaestroOutcome {
         val args = buildList {
             add("test")
             add("--device")
@@ -69,6 +69,7 @@ class MaestroCli(
         onStart(process.toHandle())
         try {
             if (!process.waitFor(test.timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) {
+                onTimeout()
                 return MaestroOutcome(exitCode = -1, timedOut = true, forced = !close(process.toHandle(), closeGrace))
             }
             return MaestroOutcome(process.exitValue(), timedOut = false)

@@ -6,6 +6,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 
 ### Agregado
 
+- Si un flow supera el tiempo máximo, `timeout.png` muestra la pantalla de ese momento, en cualquier perfil. Antes, sin video, no quedaba ninguna imagen. En `metadata.json` es `timeout_screenshot`.
 - Cuando el leak scan encuentra algo (código 4), la consola y `summary.md` dicen la línea exacta de `redact` que falta en `testigo.yaml`. Si `redact` ya lo cubría y no lo reconoció ahí, la consola lo dice en vez de mandarte a cambiar la configuración.
 
 ## 0.5.0 - 2026-12-29

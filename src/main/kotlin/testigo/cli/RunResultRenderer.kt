@@ -50,6 +50,7 @@ object RunResultRenderer {
             flow.reason?.lines()?.forEach { appendLine("      $it") }
             if (flow.reason == null) flow.deviceNote?.let { appendLine("      ! $it") }
             flow.crashFile?.let { appendLine("      crash: ${it.displayFrom(cwd)}") }
+            flow.screenshot?.let { appendLine("      captura: ${it.displayFrom(cwd)}") }
             flow.network?.let { network ->
                 network.summary?.let { s ->
                     appendLine("      red: ${s.requests} llamadas · ${s.failed} con error · ${s.slow} lentas (≥ ${s.slowMs} ms)")
@@ -100,6 +101,7 @@ object RunResultRenderer {
             run.reason?.lines()?.forEach { appendLine("          $it") }
             run.report?.let { appendLine("          ${it.displayFrom(cwd)}") }
             run.crashFile?.let { appendLine("          crash: ${it.displayFrom(cwd)}") }
+            run.screenshot?.let { appendLine("          captura: ${it.displayFrom(cwd)}") }
             run.videos.forEach { appendLine("          video: ${it.displayFrom(cwd)}") }
         }
         leaks(run, "          ")

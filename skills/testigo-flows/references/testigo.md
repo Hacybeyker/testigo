@@ -71,6 +71,7 @@ evidence/<fecha>_<ticket>_<commit>/
     ├── network-steps.txt  las llamadas de red agrupadas por el paso del flow
     ├── logcat.txt
     ├── crash.txt    solo si la app se cerró
+    ├── timeout.png  solo si se agotó el tiempo: la pantalla de ese momento
     └── maestro/<flow>/takeScreenshot/<nombre>.png   las capturas del flow, y logs y comandos de Maestro
 ```
 
@@ -140,4 +141,4 @@ No son fallos del flow: avísale al dev qué hacer y no cambies el YAML por ello
 | La corrida tarda en arrancar o se corta sin paso fallido | Dispositivo bloqueado o con la pantalla apagada. testigo enciende la pantalla y quita el bloqueo de deslizar antes de cada flow; con PIN, patrón o contraseña no puede | Con PIN, la corrida se detiene con código 2 y lo dice: el dev quita el bloqueo del dispositivo de pruebas (`adb shell locksettings clear --old <PIN>` en un emulador) |
 | «Corrida interrumpida: … no estuvo listo» (código 2) | El dispositivo no terminó de arrancar, o se reinició, y no volvió en 3 minutos | No es del flow ni de la app. El dev espera a que el dispositivo termine de arrancar y repite; `summary.md` dice cuántas corridas no se ejecutaron |
 | Un flow dice «el dispositivo se reinició … no lo tomes como un defecto de la app» | El emulador o el teléfono se reinició antes o durante ese flow (`boot_id` distinto) | Repite el flow. Si pasa seguido, es del dispositivo: poca memoria, un build que lo tumba, un emulador sin recursos |
-| «superó el tiempo máximo» | Maestro se colgó (por ejemplo, tras cerrar la app con Atrás) o el flow es más largo que `--flow-timeout` | Repite el flow; si es largo de verdad, sube `--flow-timeout`. testigo ya corta Maestro y reinstala su driver en el flow siguiente |
+| «superó el tiempo máximo» (la pantalla de ese momento está en `timeout.png`) | Maestro se colgó (por ejemplo, tras cerrar la app con Atrás) o el flow es más largo que `--flow-timeout` | Repite el flow; si es largo de verdad, sube `--flow-timeout`. testigo ya corta Maestro y reinstala su driver en el flow siguiente |
