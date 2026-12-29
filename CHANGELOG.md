@@ -25,6 +25,12 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - `testigo doctor` avisa si el entorno que dejó `testigo setup` quedó viejo o si tu perfil no lo carga.
 - `install.sh` dice de qué versión a cuál pasaste y la línea para volver.
 - La guía explica cómo correr `testigo` desde un `cron`, por `ssh` o en un servidor de CI.
+- **ANR:** si la app deja de responder, el flow falla aunque Maestro haya pasado. El motivo dice por qué lo decidió Android, `anr.txt` trae su mensaje y `metadata.json` suma `anr`. Antes no se veía en ninguna parte.
+- Si un flow falla y la app se cerró sin un crash (`System.exit`, una señal del sistema o la falta de memoria), el motivo lo dice, desde Android 11.
+- `testigo run` y `testigo doctor` avisan si al dispositivo le quedan menos de 500 MB, si apaga la pantalla en menos de un minuto o si su Android es menor a 7, el mínimo de Maestro.
+- Si un flow falla y la pantalla estaba apagada al terminar, `device_note` y el motivo lo dicen: antes parecía un defecto de la app.
+- **Otro usuario de Android:** si en pantalla está un usuario que no es el principal, `testigo` instala, filtra los logs y lee la base de Chucker en ese usuario, que es donde Maestro abre la app. Antes el flow fallaba, o pasaba con `logcat.txt` vacío. `metadata.json` suma `device.user`.
+- Si Android no encuentra qué pantalla de la app abrir, `testigo` lo avisa tras la espera de 15 segundos, que antes era callada.
 
 ### Cambiado
 
@@ -38,6 +44,9 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - El Java que descarga `testigo setup` es Eclipse Temurin 21.0.13.1.
 - `install.sh` se niega a correr con `sudo` sobre tu carpeta personal, porque quedaría de root. Si ya te pasó, muestra el comando que lo arregla.
 - `install.sh --uninstall` nombra solo lo que de verdad queda de `testigo setup`, con el comando exacto para quitar cada cosa.
+- La caché de APKs generados desde AAB tiene un límite de 2 GB: al pasarlo se borran los que hace más que no se usan. `testigo doctor` dice cuánto ocupa.
+- Un dispositivo que se está conectando ya no corta la corrida: `testigo` lo espera 5 segundos. Si ninguno está listo, los nombra a todos con lo que le falta a cada uno, también en modo recovery, sideload o bootloader.
+- Si `adb` se cuelga, el mensaje dice cómo reiniciar su servidor.
 
 ### Corregido
 
@@ -74,6 +83,16 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Varios `install.sh` a la vez en la misma máquina ya no se estorban, y un disco que no deja ejecutar programas o una carpeta de otro usuario tienen un mensaje claro.
 - Si no se puede crear la debug key, `testigo setup` muestra el error completo de `keytool`.
 - El comando de las notas del release para verificar los archivos ya no da error si no los bajaste todos.
+- Los comandos que `testigo` muestra para copiar llevan comillas cuando el serial las necesita, como el de la depuración inalámbrica con espacios y paréntesis.
+- En Android 10 y 11, `logcat.txt` quedaba solo con un error (`Unknown option '--uid=…'`) y nadie avisaba. El filtro por app se usa desde Android 12, que es donde existe; antes se guarda el logcat completo.
+- Si `adb` o `logcat` se cortan a mitad de un flow, `logs_note` lo dice: antes `logcat.txt` quedaba cortado sin aviso. Si el flow falló porque `adb` perdió el dispositivo, `device_note` y el motivo lo aclaran.
+- Un crash en un proceso de la app con otro nombre (`android:process="com.otro"`) ahora hace fallar el flow, desde Android 12.
+- El resumen de un crash dice su causa: la excepción de un build ofuscado, el último `Caused by` cuando Android no lo repite (Android 17) y el `Abort message` de uno nativo. Antes podía quedar en «la app se cerró inesperadamente».
+- Con un `app.apk.idsig` viejo al lado del APK, `testigo` decía que la instalación había fallado cuando la app sí quedaba instalada.
+- Sin espacio en el dispositivo, Android 15 a veces responde solo con su error interno: ahora también sale qué hacer.
+- Dos corridas que instalan a la vez, en dispositivos distintos, ya no se borran lo anotado: una de las dos reinstalaba la app sin necesidad.
+- Si el dispositivo no contesta qué tiene instalado, el error dice eso y no «no aparece».
+- En Android 7.0, los buffers de logcat vuelven a su tamaño al terminar, y si `adb` no contesta al agrandarlos, queda anotado.
 
 ## 0.5.0 - 2026-12-29
 
