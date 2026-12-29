@@ -50,6 +50,27 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         }
     }
 
+    /**
+     * Cada `clave=valor` de una URL o de un formulario que lleva un `%`, con su posición: hay que mirarlo decodificado. Un `;`
+     * o una `,` seguidos de otra `clave=` separan: juntos, un espacio decodificado cortaría el valor de la segunda.
+     */
+    private fun encodedParameters(text: String): List<Pair<Int, String>> {
+        if ('%' !in text) return emptyList()
+        val found = mutableListOf<Pair<Int, String>>()
+        var from = 0
+        while (true) {
+            val name = PARAMETER_NAME.find(text, from) ?: return found
+            var end = name.range.last + 1
+            while (end < text.length && !text[end].isWhitespace() && text[end] !in "&\"<>#") {
+                if (text[end] in ";," && PARAMETER_NAME.matchesAt(text, end + 1)) break
+                end++
+            }
+            val pair = text.substring(name.range.first, end)
+            if ('%' in pair) found += name.range.first to pair
+            from = end
+        }
+    }
+
     private fun changed(value: String): String? = text(value).takeIf { it != value }
 
     private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8)
@@ -88,7 +109,8 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
     }
 
     private fun plain(value: String): String {
-        val withoutEnv = PARAMETER.replace(env.mask(value)) { if ('%' in it.value) parameter(it.value) else it.value }
+        val masked = env.mask(value)
+        val withoutEnv = apply(masked, encodedParameters(masked).map { (start, pair) -> Edit(start, start + pair.length, parameter(pair)) })
         val hits = TextKeys.find(withoutEnv, rules).filterNot { it.masked }
         return TextPatterns.redact(apply(withoutEnv, hits.map { Edit(it.start, it.end, it.replacement) }), rules.patterns)
     }
@@ -122,7 +144,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
             variable.pattern.findAll(text).map { it.range.first }
                 .filterNot { variable.numeric && inCallLine(text, it) }
                 .map { it to "variable ${variable.name}" }.toList()
-        } + PARAMETER.findAll(text).filter { '%' in it.value && parameter(it.value) != it.value }.map { it.range.first to "parámetro ${it.groupValues[1]}" } +
+        } + encodedParameters(text).filter { (_, pair) -> parameter(pair) != pair }.map { (start, pair) -> start to "parámetro ${pair.substringBefore('=')}" } +
             TextKeys.find(text, rules).filterNot { it.masked }.map { it.start to "clave ${it.key}" } + patterns(text)
 
     /** `#3  GET  200  114 ms` de `network.txt`: ese 200 lo escribió testigo, no es el valor de una variable `CANTIDAD=200`. */
@@ -140,12 +162,8 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         const val MASK = "***"
         const val ENV_MASK = "****"
         private val CALL_LINE = Regex("""#\d+  \S+  |\d+ llamadas · """)
-        /**
-         * `clave=valor` de una URL o de un formulario: con un `%` hay que mirarlo decodificado. Un `;` o una `,` seguidos de
-         * otra `clave=` separan: juntos, un espacio decodificado cortaría el valor de la segunda.
-         */
-        private val PARAMETER = Regex("""(?<![\w%.\-\[\]])([\w.\-\[\]%]+)=(?:[^\s&"<>#;,]|[;,](?![\w.%\[\]\-]+=))+""")
-        private val ENCODED = Regex("(?:%[0-9A-Fa-f]{2})+")
+        private val PARAMETER_NAME = Regex("""(?<![\w%.\-\[\]])[\w.\-\[\]%]++=""")
+        private val ENCODED = Regex("(?:%[0-9A-Fa-f]{2})++")
         private val URL_START = Regex("""^(?:https?:/)?/""")
 
         /** Sin sanitizar: todo queda tal como salió de la app, Maestro y Chucker. */
