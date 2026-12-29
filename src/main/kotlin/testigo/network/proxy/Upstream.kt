@@ -39,8 +39,9 @@ internal class Upstream(
     private val resolve: (String) -> InetAddress = InetAddress::getByName,
 ) {
     fun connect(host: String, port: Int, tls: Boolean): Route {
-        val local = redirect(host, port) ?: if (isLoopback(host)) deviceLoopback(port) else null
-        val proxy = if (local == null) proxyFor(host, tls) else null
+        val network = proxyFor(host, tls)
+        val local = redirect(host, port) ?: if (isLoopback(host) || (network != null && loopsBack(network, host))) deviceLoopback(port) else null
+        val proxy = if (local == null) network else null
         val socket = open(local ?: proxy?.address ?: resolved(host, port), host)
         if (proxy == null) return Route(socket, absolute = false)
         if (!tls) return Route(socket, absolute = true)
@@ -65,11 +66,26 @@ internal class Upstream(
         return if (address.isLoopbackAddress || address.isAnyLocalAddress) deviceLoopback(port) else InetSocketAddress(address, port)
     }
 
+    /**
+     * Con un proxy de la red, el nombre lo resuelve él. Si corre en esta máquina (Charles, cntlm), uno que apunta a `127.0.0.1`
+     * volvería a entrar por ahí. El que aquí no se puede resolver se le deja: puede que solo él tenga DNS.
+     */
+    private fun loopsBack(proxy: NetworkProxy, host: String): Boolean {
+        if (proxy.address.address?.let { it.isLoopbackAddress || it.isAnyLocalAddress } != true) return false
+        val address = try {
+            resolve(host)
+        } catch (_: UnknownHostException) {
+            return false
+        }
+        return address.isLoopbackAddress || address.isAnyLocalAddress
+    }
+
     /** Lo que ya dice que es `127.0.0.1` sin preguntarle a un DNS: `localhost`, `127.1` o `::1`. */
     private fun isLoopback(host: String): Boolean {
-        if (host.equals("localhost", ignoreCase = true) || host.endsWith(".localhost", ignoreCase = true)) return true
-        if (!LITERAL.matches(host)) return false
-        val address = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return false
+        val name = host.trimEnd('.')
+        if (name.equals("localhost", ignoreCase = true) || name.endsWith(".localhost", ignoreCase = true)) return true
+        if (!LITERAL.matches(name)) return false
+        val address = runCatching { InetAddress.getByName(name) }.getOrNull() ?: return false
         return address.isLoopbackAddress || address.isAnyLocalAddress
     }
 

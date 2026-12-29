@@ -28,7 +28,7 @@ class UpstreamTest {
 
     @Test
     fun `cualquier forma de decir 127_0_0_1 lleva al dispositivo`() {
-        listOf("localhost", "LocalHost", "api.localhost", "127.0.0.1", "127.0.0.2", "127.1", "0.0.0.0", "::1", "::", "::ffff:127.0.0.1", "0:0:0:0:0:0:0:1")
+        listOf("localhost", "LocalHost", "localhost.", "api.localhost", "127.0.0.1", "127.0.0.2", "127.1", "0.0.0.0", "::1", "::", "::ffff:127.0.0.1", "0:0:0:0:0:0:0:1")
             .forEach { assertEquals(1, devicePort(it), it) }
     }
 
@@ -43,6 +43,13 @@ class UpstreamTest {
     fun `con el proxy de la red, 127_0_0_1 sigue siendo el dispositivo`() {
         val proxy = mapOf("HTTP_PROXY" to "http://192.0.2.1:3128")
         listOf("localhost", "127.0.0.2", "::1").forEach { assertEquals(1, devicePort(it, proxy), it) }
+
+        // Uno que corre en esta máquina, como Charles, devolvería la conexión a esta misma máquina.
+        val here = mapOf("HTTP_PROXY" to "http://127.0.0.1:1")
+        val names = mapOf("rebind.example.com" to "127.0.0.1", "api.example.com" to "192.0.2.7")
+        assertEquals(1, devicePort("rebind.example.com", here, names))
+        assertEquals(null, devicePort("api.example.com", here, names))
+        assertEquals(null, devicePort("solo-lo-conoce-el-proxy.example.com", here, names))
     }
 
     @Test
