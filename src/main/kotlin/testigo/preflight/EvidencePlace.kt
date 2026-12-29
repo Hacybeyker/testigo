@@ -24,7 +24,7 @@ class EvidencePlace(
 
     /** Lo que conviene saber, sin detener la corrida. */
     fun warnings(): List<String> = listOfNotNull(
-        lowest()?.takeIf { it.bytes < LOW_FREE }?.let { "${it.says()}: un video largo puede no caber." },
+        lowest()?.takeIf { it.bytes < LOW_FREE }?.let { "${it.says()}: puede no alcanzar, sobre todo con video." },
         cloud()?.let { "La evidencia va a una carpeta que $it sube a internet, y trae datos de la app: elige otra con --out o evidence.dir." },
     )
 

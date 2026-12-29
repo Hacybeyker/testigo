@@ -53,7 +53,15 @@ fun Path.tilde(home: Path): String {
 fun Path.ensureDirectory(): Path = if (Files.isDirectory(this)) this else Files.createDirectories(this)
 
 /** El motivo de un error de archivos, en español: el `message` de Java suele ser solo la ruta. */
-fun IOException.reason(): String = when (this) {
+fun IOException.reason(): String = when {
+    // Según qué estaba escribiendo, llega en una clase u otra.
+    NO_SPACE in message.orEmpty() -> "no queda espacio en el disco"
+    else -> reasonByType()
+}
+
+private const val NO_SPACE = "No space left on device"
+
+private fun IOException.reasonByType(): String = when (this) {
     is AccessDeniedException -> "no tienes permiso (revisa los permisos o si es de solo lectura)"
     is NoSuchFileException -> "no existe"
     is FileAlreadyExistsException -> "ya existe y no es una carpeta"
@@ -62,7 +70,7 @@ fun IOException.reason(): String = when (this) {
     else -> message ?: javaClass.simpleName
 }
 
-/** El motivo y el archivo, desde [root] si está ahí: `No space left on device (login/logcat.txt)`. */
+/** El motivo y el archivo, desde [root] si está ahí: `no queda espacio en el disco (login/logcat.txt)`. */
 fun IOException.detail(root: Path): String {
     val file = (this as? FileSystemException)?.let { it.otherFile ?: it.file }?.let(Path::of) ?: return reason()
     return "${reason()} (${if (file.startsWith(root)) root.relativize(file) else file})"

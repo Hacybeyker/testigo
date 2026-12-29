@@ -38,7 +38,7 @@ class EvidencePlaceTest {
 
         val low = place(out, mapOf("evidence" to 499 * mega))
         assertNull(low.problem())
-        assertEquals(listOf("Quedan 499 MB libres en el disco de la evidencia ($out): un video largo puede no caber."), low.warnings())
+        assertEquals(listOf("Quedan 499 MB libres en el disco de la evidencia ($out): puede no alcanzar, sobre todo con video."), low.warnings())
 
         assertEquals(emptyList<String>(), place(out, mapOf("evidence" to 500 * mega)).warnings())
         assertEquals(emptyList<String>(), place(out, mapOf("evidence" to null, "tmp" to null)).also { it.check() }.warnings())
