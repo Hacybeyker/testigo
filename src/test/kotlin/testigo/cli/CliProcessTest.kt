@@ -286,6 +286,30 @@ class CliProcessTest {
     }
 
     @Test
+    fun `dos corridas no se cruzan en un dispositivo, y en otro si se puede`() {
+        val waiting = device.resolve("waiting")
+        device.resolve("maestro.sh").writeText("case \"$*\" in *emulator-5554*) echo $$ >'$waiting'; while [ -f '$waiting' ]; do sleep 0.1; done ;; esac\n")
+        val first = start("run", "--profile", "dev", "--device", "emulator-5554", "--out", "evidence", output = "first")
+        await("el primer flow") { waiting.isRegularFile() }
+        val installs = { device.resolve("adb.log").readText().lines().count { "install " in it } }
+        val before = installs()
+
+        val (code, output) = run()
+        assertEquals(2, code, output)
+        assertTrue("Otra corrida de testigo (pid ${first.pid()}) está usando emulator-5554" in output, output)
+        assertEquals(before, installs(), "no llegó a tocar el dispositivo")
+
+        val (other, second) = testigo("run", "--profile", "dev", "--device", "emulator-5556", "--out", "other")
+        assertEquals(0, other, second)
+
+        device.resolve("maestro.sh").deleteIfExists()
+        waiting.deleteIfExists()
+        val (done, text) = end(first, "first")
+        assertEquals(0, done, text)
+        assertEquals(0, run().first, "al terminar lo suelta, aunque el archivo siga ahí")
+    }
+
+    @Test
     fun `si Maestro no arranca, lo dice antes de instalar la app`() {
         script("bin/maestro", "echo 'Unsupported class file major version'; exit 1\n")
 
