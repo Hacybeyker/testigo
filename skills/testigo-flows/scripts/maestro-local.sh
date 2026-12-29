@@ -13,6 +13,7 @@ unset MAESTRO_CLOUD_API_KEY
 export MAESTRO_CLI_NO_ANALYTICS=1
 export MAESTRO_DISABLE_UPDATE_CHECK=true
 export MAESTRO_API_URL=http://127.0.0.1:9
+export MAESTRO_CLOUD_API_URL=http://127.0.0.1:9
 export MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true
 
 # El mismo orden de búsqueda que testigo: PATH, $MAESTRO_DIR/bin y ~/.maestro/bin.

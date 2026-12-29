@@ -462,7 +462,7 @@ El runner guarda su estado en `~/.testigo/` (`installs.properties`, `cache/` y `
 
 ## Formato de los flows
 
-Maestro exige la misma forma en cada archivo, también en los subflows que se llaman con `runFlow`: la configuración con `appId` (o `url`), una línea con `---` y debajo los comandos. Sin eso falla con `Config Section Required`, `Config Field Required` o `Commands Section Required` antes de ejecutar nada.
+Maestro exige la misma forma en cada archivo, también en los subflows que se llaman con `runFlow` o `retry`: la configuración con `appId` (o `url`), una línea con `---` y debajo los comandos. Sin eso falla con `Config Section Required`, `Config Field Required` o `Commands Section Required` antes de ejecutar nada.
 
 `testigo run` lo revisa antes de tocar el dispositivo o Maestro, en los mismos archivos que la política. Si un archivo no cumple, imprime cuál y qué agregar, con el `appId` del flow que lo llama, y termina con código 2, también con `--dry-run`:
 
@@ -478,7 +478,7 @@ Formato de Maestro: 1 archivo que no acepta
 
 ## Política local-only
 
-Antes de tocar el dispositivo o Maestro, `testigo run` revisa cada flow, sus subflows (`runFlow`), sus scripts (`runScript`) y cada expresión `${…}`. Si encuentra algo de esto, la corrida termina con código 3, también con `--dry-run`:
+Antes de tocar el dispositivo o Maestro, `testigo run` revisa cada flow, sus subflows (`runFlow` y `retry` con `file`), sus scripts (`runScript`) y cada expresión `${…}`. Si encuentra algo de esto, la corrida termina con código 3, también con `--dry-run`:
 
 - comandos de IA (`assertWithAI`, `assertNoDefectsWithAI`, `extractTextWithAI`);
 - `http` en JavaScript hacia un host que no sea localhost, o con una URL que no se puede verificar;
@@ -487,7 +487,7 @@ Antes de tocar el dispositivo o Maestro, `testigo run` revisa cada flow, sus sub
 
 Solo usan internet `install.sh`, para bajar `testigo` de sus releases en GitHub, y [`testigo setup`](#testigo-setup), para descargar herramientas de sus sitios oficiales después de tu confirmación. Ninguno envía nada de tus apps, tus flows ni tu evidencia. `testigo init` y el resto no se conectan a nada.
 
-Cada proceso de Maestro se lanza con `MAESTRO_CLI_NO_ANALYTICS=1`, `MAESTRO_DISABLE_UPDATE_CHECK=true`, `MAESTRO_API_URL=http://127.0.0.1:9` y `MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true`, sin `MAESTRO_CLI_AI_*` ni `MAESTRO_CLOUD_API_KEY`. Solo se ejecutan `maestro test` y `maestro --version`.
+Cada proceso de Maestro se lanza con `MAESTRO_CLI_NO_ANALYTICS=1`, `MAESTRO_DISABLE_UPDATE_CHECK=true`, `MAESTRO_API_URL` y `MAESTRO_CLOUD_API_URL` en `http://127.0.0.1:9`, y `MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true`, sin `MAESTRO_CLI_AI_*` ni `MAESTRO_CLOUD_API_KEY`. Solo se ejecutan `maestro test` y `maestro --version`.
 
 ## Instalación
 

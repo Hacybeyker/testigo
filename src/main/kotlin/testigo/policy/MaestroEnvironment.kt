@@ -13,6 +13,8 @@ object MaestroEnvironment {
         // La consulta de versión llama igual a api.copilot.mobile.dev al iniciar.
         // Con una URL local falla sin salir de la máquina.
         "MAESTRO_API_URL" to "http://127.0.0.1:9",
+        // Los comandos de IA usan la sesión de `maestro login` y esta URL, aunque no haya ninguna clave en el entorno.
+        "MAESTRO_CLOUD_API_URL" to "http://127.0.0.1:9",
         // Oculta el aviso que invita a usar Maestro Cloud.
         "MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED" to "true",
     )

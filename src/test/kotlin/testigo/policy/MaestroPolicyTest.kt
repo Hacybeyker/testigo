@@ -22,6 +22,8 @@ class MaestroPolicyTest {
 
         assertEquals("/usr/bin", env["PATH"])
         MaestroEnvironment.REQUIRED.forEach { (name, value) -> assertEquals(value, env[name], name) }
+        // Las dos URL de Maestro: la de la consulta de versión y la de los comandos de IA.
+        listOf("MAESTRO_API_URL", "MAESTRO_CLOUD_API_URL").forEach { assertEquals("http://127.0.0.1:9", env[it], it) }
         assertFalse("MAESTRO_CLI_AI_KEY" in env)
         assertFalse("MAESTRO_CLOUD_API_KEY" in env)
     }

@@ -217,6 +217,7 @@ export PATH="$HOME/.testigo/cli/current/bin:$HOME/.maestro/bin:$ANDROID_HOME/pla
 export MAESTRO_CLI_NO_ANALYTICS=1
 export MAESTRO_DISABLE_UPDATE_CHECK=true
 export MAESTRO_API_URL=http://127.0.0.1:9
+export MAESTRO_CLOUD_API_URL=http://127.0.0.1:9
 export MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true
 ```
 
