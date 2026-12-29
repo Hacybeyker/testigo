@@ -427,7 +427,7 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
 | Campo | Qué trae |
 | --- | --- |
 | `run_id`, `started_at`, `duration_s` | El nombre de la carpeta, el inicio (ISO 8601) y la duración de la corrida |
-| `git` | `repo`, `branch`, `commit`, `dirty` y `ticket`; `null` fuera de un repo |
+| `git` | `repo`, `branch`, `commit`, `dirty` (`null` si git no contestó) y `ticket`; `null` fuera de un repo |
 | `app` | `package`, `version_name`, `version_code`, `format`, `sha256`, `debuggable` y `artifact` (la ruta) |
 | `device` | `serial`, `model`, `android`, `sdk` y `user` (el usuario de Android en pantalla; el principal es `0`) |
 | `tools` | Las versiones de `runner`, `maestro` y `java` |
@@ -446,7 +446,7 @@ Cada entrada de `flows`: `name` (el de su carpeta), `file`, `status` (`passed` o
 
 **GraphQL.** Todas las llamadas son `POST /graphql → 200`, así que cada una lleva el nombre de su operación (`operationName`, o el de la `query`), y el resumen cuenta por operación. Una respuesta con `errors` es un error aunque el status sea 200.
 
-**Alertas iguales.** Se agrupan, con su cantidad. `summary.md` no lleva bodies ni query strings. El branch y el commit salen del repo de git del artefacto (el de la app) o, si no está en uno, del de la suite; solo se lee git local (`rev-parse` y `status`).
+**Alertas iguales.** Se agrupan, con su cantidad. `summary.md` no lleva bodies ni query strings. El branch y el commit salen del repo de git del artefacto (el de la app) o, si no está en uno, del de la suite; solo se lee git local (`rev-parse`, `symbolic-ref` y `status`). Un repo que ocupa toda tu carpeta personal (dotfiles) no cuenta.
 
 El primer flow instala el driver de Maestro y los siguientes lo reutilizan. Si un flow falla, los demás igual se ejecutan.
 

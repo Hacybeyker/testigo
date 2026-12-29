@@ -227,7 +227,7 @@ class CliProcessTest {
             git(dir, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "inicio")
         }
 
-        val (code, output) = run(env = mapOf("GIT_DIR" to "${hook.resolve(".git")}"))
+        val (code, output) = run(env = mapOf("GIT_DIR" to "${hook.resolve(".git")}", "GIT_WORK_TREE" to "$hook"))
 
         assertEquals(0, code, output)
         assertTrue("rama-suite" in evidence().single { it.fileName.toString() == "metadata.json" }.readText(), output)

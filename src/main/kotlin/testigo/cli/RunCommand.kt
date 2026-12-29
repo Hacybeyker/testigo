@@ -272,12 +272,14 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
             listOfNotNull(pinned?.takeIf { installed != null && it != installed }?.let { "Maestro $installed instalado, pero testigo.yaml fija $it." })
         val config = plan.project.config
         // El repo del artefacto (la app, con el branch del ticket) y, si no, el de la suite. Solo lectura local.
+        var gitProblem: String? = null
         val git = Git.read(
             listOf(preflight.app.artifact.path.parent, plan.project.dir),
             Regex(config.evidence.ticketPattern),
             ProcessCommandRunner(withoutEnv = Git.HOOK_ENV),
+            onProblem = { gitProblem = gitProblem ?: it },
         )
-        echo("  Git            ${git?.label ?: "no es un repo de git"}")
+        echo("  Git            ${git?.label ?: gitProblem?.let { "no se pudo leer: $it" } ?: "no es un repo de git"}")
         warnings.forEach { echo("  ! $it") }
 
         echo("\nFlows")
