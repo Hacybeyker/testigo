@@ -33,6 +33,8 @@ internal object JsPolicy {
      */
     private val GLOBAL_OBJECTS = setOf("globalThis", "this", "self", "window", "global")
 
+    private val BEFORE_LIST = setOf("(", "=", ":", "[", ";", "&", "|", "!")
+
     /** Lo que `globalThis` hereda de `Object` y puede devolverlo a él mismo. */
     private val INHERITED = setOf("valueOf", "toString", "toLocaleString", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable")
 
@@ -62,7 +64,8 @@ internal object JsPolicy {
                     }
                 }
                 JsToken.Kind.STRING -> {
-                    val indirect = tokens.isSymbol(i - 1, "[")
+                    // `['http', 'https'].includes(x)` es una lista, no un acceso.
+                    val indirect = tokens.isSymbol(i - 1, "[") && !startsList(tokens, i - 1)
                     if (token.text == "constructor") {
                         findings += constructorFinding(token.line)
                     } else if (indirect && tokens.getOrNull(i - 2)?.text != "globalThis" && (token.text == "http" || token.text in BLOCKED)) {
@@ -107,6 +110,10 @@ internal object JsPolicy {
         val owner = tokens.getOrNull(i - 2)
         return !(owner?.kind == JsToken.Kind.IDENT && owner.text in GLOBAL_OBJECTS)
     }
+
+    /** El `[` de [i] abre una lista: lo que hay antes no puede ser un objeto. Ante la duda, es un acceso. */
+    private fun startsList(tokens: List<JsToken>, i: Int): Boolean =
+        i == 0 || tokens[i - 1].let { it.kind == JsToken.Kind.PUNCT && it.text in BEFORE_LIST }
 
     /** `{ http: 1 }`: una clave de objeto, no el cliente. */
     private fun isObjectKey(tokens: List<JsToken>, i: Int): Boolean =
@@ -167,6 +174,9 @@ internal object JsTokenizer {
         private var pos = 0
         private var line = 1
 
+        /** Cuántos tokens había después del último `i++` o `i--`: una `/` justo ahí divide. */
+        private var afterPostfix = -1
+
         /** Por cada `(` abierto, si lo que sigue a su `)` es una sentencia: `if (x) /re/.test(y)`. */
         private val parentheses = ArrayDeque<Boolean>()
 
@@ -191,6 +201,11 @@ internal object JsTokenizer {
                     src.startsWith("...", pos) -> {
                         out += JsToken(JsToken.Kind.PUNCT, "...", line)
                         pos += 3
+                    }
+                    (c == '+' || c == '-') && peek(1) == c && followsOperand() -> {
+                        repeat(2) { out += JsToken(JsToken.Kind.PUNCT, c.toString(), line) }
+                        pos += 2
+                        afterPostfix = out.size
                     }
                     else -> {
                         if (untilBrace && c == '}') {
@@ -239,9 +254,23 @@ internal object JsTokenizer {
         private fun isKeyword(index: Int, words: Set<String>): Boolean =
             out[index].kind == JsToken.Kind.IDENT && out[index].text in words && !out.isSymbol(index - 1, ".")
 
+        /** En la misma línea y justo antes de [pos] hay un nombre o un `]`: `i++`, y no el `++` de `a \n ++b`. */
+        private fun followsOperand(): Boolean {
+            var index = pos - 1
+            while (index >= 0 && (src[index] == ' ' || src[index] == '\t')) index--
+            val before = src.getOrNull(index) ?: return false
+            return when {
+                before == ']' -> out.isSymbol(out.size - 1, "]")
+                before.isLetterOrDigit() || before == '_' || before == '$' ->
+                    out.lastOrNull()?.kind == JsToken.Kind.IDENT && !isKeyword(out.size - 1, BEFORE_REGEX) && !isKeyword(out.size - 1, OTHER_WORDS)
+                else -> false
+            }
+        }
+
         /** La `/` de [pos] empieza una expresión regular; si no, divide. Depende de lo que hay antes. */
         private fun startsRegex(): Boolean {
             val last = out.lastOrNull() ?: return true
+            if (out.size == afterPostfix) return false
             return when (last.kind) {
                 JsToken.Kind.STRING, JsToken.Kind.NUMBER, JsToken.Kind.REGEX -> false
                 JsToken.Kind.IDENT -> {
@@ -315,6 +344,12 @@ internal object JsTokenizer {
             out += JsToken(JsToken.Kind.STRING, value.toString(), startLine)
         }
 
+        /** Lo que se recuerda del token anterior no vale en otra lista. */
+        private fun startExpression() {
+            afterPostfix = -1
+            lastClosesCondition = false
+        }
+
         private fun readTemplate() {
             val startLine = line
             val value = StringBuilder()
@@ -333,9 +368,16 @@ internal object JsTokenizer {
                         interpolated = true
                         pos += 2
                         val outer = out
-                        out = inner
+                        // Cada `${…}` es una expresión aparte: con los tokens de la anterior a la vista, una `/` al empezar
+                        // parecería una división.
+                        val expression = mutableListOf<JsToken>()
+                        out = expression
+                        startExpression()
                         scan(untilBrace = true)
                         out = outer
+                        startExpression()
+                        if (inner.isNotEmpty()) inner += JsToken(JsToken.Kind.PUNCT, ";", line)
+                        inner += expression
                     }
                     else -> {
                         if (c == '\n') line++

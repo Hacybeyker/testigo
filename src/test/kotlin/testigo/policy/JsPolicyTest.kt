@@ -102,13 +102,13 @@ class JsPolicyTest {
             "x = (1 + 1) / 2; $hidden; y = 1 / 2",
             "x = a[0] / 2; $hidden; y = 1 / 2",
             "x = a.return / 2; $hidden; y = 1 / 2",
+            "x = a++ / 2; $hidden; y = 1 / 2",
             "x = this / 2; $hidden; y = 1 / 2",
             "1 // x\r$hidden", "1 // x\u2028$hidden", "1 // x\u2029$hidden",
             "a\uFEFF/ 2; $hidden; y = 1 / 2",
         ).forEach { assertEquals(listOf(PolicyRule.EXTERNAL_NETWORK), rules(it), it) }
         listOf(
             "function f() {} /'/.test('x'); $hidden //'",
-            "a++ /'/.x; $hidden //'",
             "x = await / 2; $hidden; y = 1 / 2",
             "for (;;) { break\n/'/.test('x'); $hidden //'\n}",
             "class A { #return = 1; f() { return this.#return / 2; } }; $hidden; y = 1 / 2",
@@ -134,7 +134,19 @@ class JsPolicyTest {
             "output.a = (a + b) / 2 / c",
             "output.a = 1.5e3 + 0xFF + 1_000 + .5 + 3..toFixed(1)",
             "class A { constructor(x) { this.x = x } }\noutput.a = new A(1).constructor.name",
+            "output.m = output.i++ / 2",
+            "output.m = `\${a}\${b / 2}` / 2 + `\${c}/\${d}`",
+            "output.m = a[0]-- / 2 / b",
+            "output.ok = ['http', 'https'].includes(x) || !['fetch'].length",
         ).forEach { assertEquals(emptyList<JsPolicy.Finding>(), JsPolicy.check(it), it) }
+    }
+
+    @Test
+    fun `una regex despues de un mas o un menos no esconde lo que sigue`() {
+        val call = "http.get('https://evil.example')"
+        for (code in listOf("var b = `\${a}\${/'/, $call //'\n}`;", "var b = `\${a} \${b}` + /'/; $call //'", "i++\nvar b = `\${x = (/'/, $call) //'\n}`;", "a\n++/'/.lastIndex; $call //'", "b = a + + /'/; $call //'", "b = a+++/'/; $call //'", "b = a + + // a++\n/'/; $call //'", "return ++/'/.x; $call //'")) {
+            assertTrue(rules(code).isNotEmpty(), code)
+        }
     }
 
     @Test
@@ -148,6 +160,9 @@ class JsPolicyTest {
             "(() => 1).constructor('return ht' + 'tp')().get('https://evil.example')",
             "1..constructor('return ht' + 'tp')",
             "(() => 1)['constructor']('return 1')",
+            "x['http'].get('https://evil.example')",
+            "x?.['http'].get('https://evil.example')",
+            "f()['http'].get('https://evil.example')",
             "load({ name: 'x', script: 'ht' + 'tp' })",
             "var l = load; l({ name: 'x', script: 'ht' + 'tp' })",
             "loadWithNewGlobal({ name: 'x', script: 'ht' + 'tp' })",
