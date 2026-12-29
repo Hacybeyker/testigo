@@ -1,5 +1,8 @@
 package testigo.artifact
 
+import java.util.zip.ZipOutputStream
+import java.util.zip.ZipEntry
+import java.nio.file.Files
 import testigo.process.CommandResult
 import testigo.process.CommandRunner
 import java.nio.file.Path
@@ -103,7 +106,7 @@ class FakeAndroidTools(val adb: Path, val java: Path) : CommandRunner {
                 ok("")
             }
             "build-apks" -> buildApksError?.let { CommandResult(1, "", it) } ?: run {
-                Path.of(flag("output")).writeText("apks")
+                ZipOutputStream(Files.newOutputStream(Path.of(flag("output")))).use { it.putNextEntry(ZipEntry("toc.pb")) }
                 ok("")
             }
             "install-apks" -> install().let { if (it.ok) ok("") else CommandResult(1, "", "Error: ${it.stderr}") }

@@ -451,8 +451,14 @@ class FlowExecutor(
         root.resolve(".gitignore").takeIf { !it.exists() }?.writeText(GITIGNORE)
         var dir = root.resolve(base)
         var suffix = 2
-        while (dir.exists()) dir = root.resolve("$base-${suffix++}")
-        return dir.createDirectories()
+        while (true) {
+            try {
+                return Files.createDirectory(dir)
+            } catch (_: java.nio.file.FileAlreadyExistsException) {
+                // Otra corrida empezó en el mismo segundo.
+                dir = root.resolve("$base-${suffix++}")
+            }
+        }
     }
 
     companion object {
