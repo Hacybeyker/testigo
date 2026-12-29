@@ -1,7 +1,6 @@
 package testigo.redact
 
 import testigo.util.Json
-import java.net.URLDecoder
 import java.net.URLEncoder
 
 /** Un hallazgo del leak scan dentro de un texto. Nunca incluye el valor encontrado. */
@@ -35,7 +34,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
     fun url(value: String): String {
         if (!active) return value
         val masked = text(value)
-        val path = masked.substringBefore('?').split('/').joinToString("/") { part -> decoded(part, plus = false)?.let(::changed)?.let(::encode) ?: part }
+        val path = masked.substringBefore('?').split('/').joinToString("/") { part -> changed(decoded(part, plus = false))?.let(::encode) ?: part }
         if ('?' !in masked) return path
         val fragment = masked.substringAfter('?').indexOf('#').let { if (it < 0) "" else masked.substringAfter('?').substring(it) }
         return path + "?" + masked.substringAfter('?').removeSuffix(fragment).split('&').joinToString("&", transform = ::parameter) + fragment
@@ -43,8 +42,8 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
 
     private fun parameter(pair: String): String {
         val name = pair.substringBefore('=')
-        val value = decoded(pair.substringAfter('=', ""), plus = true) ?: return pair
-        val key = KeyValues.normalizeField(decoded(name, plus = true) ?: name)
+        val value = decoded(pair.substringAfter('=', ""), plus = true)
+        val key = KeyValues.normalizeField(decoded(name, plus = true))
         return when {
             key in rules.keys && !KeyValues.isMasked(value) && value !in KeyValues.LITERALS -> "$name=" + KeyValues.mask(key, value, rules)
             else -> changed(value)?.let { "$name=" + encode(it) } ?: pair
@@ -55,9 +54,11 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
 
     private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8)
 
-    /** null si no está bien codificado. En el path, un `+` es un `+`. */
-    private fun decoded(value: String, plus: Boolean): String? =
-        runCatching { URLDecoder.decode(if (plus) value else value.replace("+", "%2B"), Charsets.UTF_8) }.getOrNull()
+    /** Un `%` suelto o cortado queda como está: el resto se decodifica igual. En el path, un `+` es un `+`. */
+    private fun decoded(value: String, plus: Boolean): String =
+        ENCODED.replace(if (plus) value.replace('+', ' ') else value) { match ->
+            String(match.value.split('%').drop(1).map { it.toInt(16).toByte() }.toByteArray())
+        }
 
     /** Un header con nombre de clave declarada (`Authorization`, `apikey`, `token`) se enmascara entero; los demás se revisan. */
     fun header(name: String, value: String): String = when {
@@ -140,7 +141,8 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         const val ENV_MASK = "****"
         private val CALL_LINE = Regex("""#\d+  \S+  |\d+ llamadas · """)
         /** `clave=valor` de una URL o de un formulario: con un `%` hay que mirarlo decodificado. */
-        private val PARAMETER = Regex("""(?<![\w%.\-])([\w.\-\[\]%]+)=[^\s&"'<>#,;(){}]+""")
+        private val PARAMETER = Regex("""(?<![\w%.\-\[\]])([\w.\-\[\]%]+)=[^\s&"<>#]+""")
+        private val ENCODED = Regex("(?:%[0-9A-Fa-f]{2})+")
         private val URL_START = Regex("""^(?:https?:/)?/""")
 
         /** Sin sanitizar: todo queda tal como salió de la app, Maestro y Chucker. */
