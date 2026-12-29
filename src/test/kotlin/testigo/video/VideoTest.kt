@@ -247,7 +247,7 @@ class VideoTest {
         val flow = tmp.resolve("abrir_app.yaml").also { it.writeText("appId: com.empresa.app\n---\n- launchApp\n") }
         val dead = ProcessBuilder("true").start().also { it.waitFor() }.pid()
         val alive = ProcessHandle.current().parent().get().pid()
-        val stale = tmp.resolve(".testigo-video-$dead-abrir_app.yaml").also { it.writeText("viejo") }
+        val stale = tmp.resolve(".testigo-video-$dead-otro_flow.yaml").also { it.writeText("viejo") }
         val other = tmp.resolve(".testigo-video-$alive-abrir_app.yaml").also { it.writeText("de otra corrida en marcha") }
 
         VideoSession(FakeRecorder(), FlowFile(flow, FlowHeader()), "com.empresa.app").use { session ->
