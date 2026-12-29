@@ -300,7 +300,7 @@ internal object TextKeys {
             val valueMark = markAt(p)
             return when {
                 valueMark != null -> if (keyMark == null && closes(valueMark)) null else quoted(valueMark)
-                text[p] == '{' || text[p] == '[' -> hit(blockEnd(p), keyMark)
+                text[p] == '{' || text[p] == '[' || text[p] == '(' && keyMark == null && !inFields() -> hit(blockEnd(p), keyMark)
                 keyMark != null -> hit(match(SCALAR, p) ?: return null, keyMark)
                 separator == '=' && !inBrackets && inFields() -> hit(fieldEnd(), null)
                 else -> bare()
