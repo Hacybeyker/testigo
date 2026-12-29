@@ -39,6 +39,9 @@ class DeviceGuardTest {
 
         /** Cuántas veces el keyguard sigue visible después de quitarlo. */
         var dismissDelay = 0
+
+        /** Mientras arranca, el Package Manager ya contesta. */
+        var packagesFirst = false
         val shells = mutableListOf<String>()
 
         override fun run(command: List<String>, timeout: Duration): CommandResult {
@@ -48,7 +51,7 @@ class DeviceGuardTest {
                 shell.startsWith("cat /proc/sys/kernel/random/boot_id") ->
                     if (bootReadable) ok("$boot\n") else CommandResult(1, "", "error: device offline")
                 shell == "getprop sys.boot_completed; pm path android" ->
-                    if (bootingPolls-- > 0) CommandResult(20, "\n", "cmd: Can't find service: package") else ok("1\npackage:/system/framework/framework-res.apk\n")
+                    if (bootingPolls-- > 0) { if (packagesFirst) ok("\npackage:/system/framework/framework-res.apk\n") else CommandResult(20, "\n", "cmd: Can't find service: package") } else ok("1\npackage:/system/framework/framework-res.apk\n")
                 shell.startsWith("getprop sys.boot_completed") -> ok(if (bootingPolls-- > 0) "\n" else "1\n")
                 shell.startsWith("pm path") -> if (installed) ok("package:/data/app/base.apk\n") else CommandResult(1, "", "")
                 shell.startsWith("cmd package resolve-activity") ->
@@ -298,6 +301,15 @@ class DeviceGuardTest {
 
         val stuck = guard(swipe(delay = 1_000)).beforeFlow().problem!!
         assertTrue("no pude quitar el bloqueo de deslizar" in stuck && "PIN" !in stuck, stuck)
+    }
+
+    @Test
+    fun `antes de instalar espera a que termine de arrancar, aunque el Package Manager ya conteste`() {
+        val device = FakeDevice().apply { bootingPolls = 2; packagesFirst = true }
+
+        BootWait(Adb(Path.of("adb"), device), "emulator-5554", sleep = { clock += it.inWholeMilliseconds }, now = { clock }).await {}
+
+        assertEquals(2_000L, clock, "dos sondeos: al primero todavía no")
     }
 
     @Test
