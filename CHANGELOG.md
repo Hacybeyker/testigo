@@ -66,6 +66,8 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - La skill `testigo-flows`: `pantalla.py` rechaza una opción mal escrita en vez de mostrar los textos que se querían ocultar, y `mapa.py` entiende claves con comentarios o entre comillas.
 - La política revisa también las expresiones `${…}` en los valores de `.env.testigo` y `--env`, porque Maestro las ejecuta.
 - La política detecta una credencial escrita como respaldo de una variable (`PASSWORD: ${PASSWORD || '…'}`).
+- `summary.md` nombra el archivo de red que de verdad se escribió (`network.har` con `--network-format har`), y el plan dice de dónde salen la calidad del video y el formato de red si no es de donde sale su fila.
+- `--save` avisa si la captura elegida en las preguntas no es la de ningún perfil y por eso no se guarda.
 
 ## 0.4.0 - 2026-11-09
 

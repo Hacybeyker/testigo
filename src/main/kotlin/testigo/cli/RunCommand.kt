@@ -347,7 +347,7 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
         val edits = questions.saveable(answers, project)
         val file = project.file
         val save = when {
-            flags != null -> SaveRequest(edits) + flags
+            flags != null -> SaveRequest(edits, questions.unsaveable(answers, project)) + flags
             // Con --dry-run no se guarda nada: tampoco se pregunta.
             dryRun || edits.isEmpty() || file == null -> null
             questions.askSave(edits, file.name) ?: cancelled() -> SaveRequest(edits)
