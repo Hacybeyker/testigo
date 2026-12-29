@@ -101,7 +101,7 @@ if command -v adb >/dev/null 2>&1; then
 fi
 
 if command -v maestro >/dev/null 2>&1; then
-  maestro_version=$(MAESTRO_CLI_NO_ANALYTICS=1 MAESTRO_DISABLE_UPDATE_CHECK=true MAESTRO_API_URL=http://127.0.0.1:9 MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true maestro --version 2>/dev/null | tail -n 1)
+  maestro_version=$(MAESTRO_CLI_NO_ANALYTICS=1 MAESTRO_DISABLE_UPDATE_CHECK=true MAESTRO_API_URL=http://127.0.0.1:9 MAESTRO_CLOUD_API_URL=http://127.0.0.1:9 MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true maestro --version 2>/dev/null | tail -n 1)
   ok "Maestro $maestro_version"
 else
   fail "Maestro no está instalado" "curl -fsSL \"https://get.maestro.mobile.dev\" | bash"
@@ -110,20 +110,27 @@ fi
 # MAESTRO_DISABLE_UPDATE_CHECK solo oculta el aviso: sin MAESTRO_API_URL local,
 # Maestro igual consulta api.copilot.mobile.dev al iniciar (comprobado con LuLu).
 absent=""
-for name in MAESTRO_CLI_NO_ANALYTICS MAESTRO_DISABLE_UPDATE_CHECK MAESTRO_API_URL MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED; do
+for name in MAESTRO_CLI_NO_ANALYTICS MAESTRO_DISABLE_UPDATE_CHECK MAESTRO_API_URL MAESTRO_CLOUD_API_URL MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED; do
   [ -n "${!name:-}" ] || absent="$absent $name"
 done
 if [ -n "$absent" ]; then
-  warn "faltan variables local-only de Maestro:$absent" "agrega el bloque de variables de la guía a ~/.zshrc"
+  warn "faltan variables local-only de Maestro:$absent" "testigo setup las configura; a mano, agrega el bloque de variables de la guía a ~/$profile"
 else
-  case "$MAESTRO_API_URL" in
-    http://127.0.0.1:*|http://localhost:*) ok "variables local-only de Maestro (MAESTRO_API_URL=$MAESTRO_API_URL)" ;;
-    *) warn "MAESTRO_API_URL=$MAESTRO_API_URL apunta fuera de esta máquina" "usa: export MAESTRO_API_URL=http://127.0.0.1:9" ;;
-  esac
+  external=""
+  for name in MAESTRO_API_URL MAESTRO_CLOUD_API_URL; do
+    case "${!name}" in
+      http://127.0.0.1:*|http://localhost:*) ;;
+      *)
+        external="$external $name"
+        warn "$name=${!name} apunta fuera de esta máquina" "usa: export $name=http://127.0.0.1:9"
+        ;;
+    esac
+  done
+  [ -n "$external" ] || ok "variables local-only de Maestro (MAESTRO_API_URL=$MAESTRO_API_URL)"
 fi
 
 if [ -n "${MAESTRO_CLI_AI_KEY:-}" ]; then
-  warn "MAESTRO_CLI_AI_KEY está definida: los comandos de IA de Maestro envían capturas fuera" "quítala de ~/.zshrc y ejecuta: unset MAESTRO_CLI_AI_KEY"
+  warn "MAESTRO_CLI_AI_KEY está definida: los comandos de IA de Maestro envían capturas fuera" "quítala de ~/${profile%% *} y ejecuta: unset MAESTRO_CLI_AI_KEY"
 fi
 
 echo
