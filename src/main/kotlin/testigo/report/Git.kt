@@ -2,6 +2,7 @@ package testigo.report
 
 import testigo.process.CommandResult
 import testigo.process.CommandRunner
+import testigo.util.userHome
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
@@ -51,7 +52,7 @@ object Git {
         dirs: List<Path>,
         ticketPattern: Regex?,
         runner: CommandRunner,
-        home: Path = Path.of(System.getProperty("user.home")),
+        home: Path = userHome(),
         onProblem: (String) -> Unit = {},
     ): GitInfo? = dirs.asSequence().mapNotNull { read(it, ticketPattern, runner, home, onProblem) }.firstOrNull()
 

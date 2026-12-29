@@ -425,6 +425,7 @@ class VideoTest {
     /** adb que no puede traer el segmento [failing]; los demás, sí. */
     private class PartialAdb(private val failing: Int) : CommandRunner {
         val removed = mutableListOf<String>()
+        var listed = CommandResult(0, "", "")
 
         override fun run(command: List<String>, timeout: Duration): CommandResult {
             val args = command.drop(3)
@@ -433,7 +434,7 @@ class VideoTest {
                 Path.of(args[2]).writeText("mp4")
             }
             if (args.take(2) == listOf("shell", "rm")) removed += args.drop(3)
-            return CommandResult(0, "", "")
+            return if (args.take(2) == listOf("shell", "ls")) listed else CommandResult(0, "", "")
         }
     }
 
@@ -454,6 +455,27 @@ class VideoTest {
         assertTrue(recorder.problem!!.contains("no se pudo traer video-2.mp4: sigue en el dispositivo, en /sdcard/testigo-video-"), recorder.problem)
         assertEquals(videos.size, adb.removed.size)
         assertFalse(adb.removed.any { it.endsWith("-2.mp4") }, adb.removed.toString())
+    }
+
+    @Test
+    fun `de una parte que no se pudo traer solo dice que sigue en el dispositivo si la ve`() {
+        val answers = mapOf(
+            "tampoco está ya en el dispositivo" to CommandResult(1, "", "ls: /sdcard/x.mp4: No such file or directory"),
+            "puede seguir en el dispositivo, en /sdcard/testigo-video-" to CommandResult(1, "", "adb: device offline"),
+        )
+        for ((expected, answer) in answers) {
+            val adb = PartialAdb(failing = 0)
+            val recorder = ScreenRecorder(
+                adb = Path.of("adb"), serial = "NJ4", bitrateMbps = 4, runner = { command, timeout -> if ("pull" in command) CommandResult(1, "", "adb: error") else adb.run(command, timeout) },
+                tail = Duration.ZERO, settle = Duration.ZERO, startProcess = { ProcessBuilder("sleep", "0.3").start() },
+            )
+            recorder.start()
+            recorder.stop()
+            adb.listed = answer
+            recorder.pull(tmp)
+
+            assertTrue("no se pudo traer video.mp4: $expected" in recorder.problem!!, recorder.problem)
+        }
     }
 
     @Test

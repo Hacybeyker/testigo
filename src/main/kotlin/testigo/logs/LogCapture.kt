@@ -133,8 +133,8 @@ class LogCapture(
     fun closeStale(): List<String> = store?.let { StaleCapture.close(it, serial, ::restore) }.orEmpty()
 
     override fun finish(dir: Path, redactor: Redactor): LogOutcome {
-        // `adb logcat` no termina solo: si ya no vive, se cortó y lo que vino después no está.
-        val cut = process?.isAlive == false
+        // `adb logcat` no termina solo: si ya no vive, se cortó y lo que vino después no está. Con Ctrl+C, la señal también lo mata a él.
+        val cut = process?.isAlive == false && !Cleanup.closing
         process?.let {
             it.destroy()
             if (!it.waitFor(5, TimeUnit.SECONDS)) it.destroyForcibly()

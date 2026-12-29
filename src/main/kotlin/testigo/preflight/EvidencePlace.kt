@@ -1,6 +1,7 @@
 package testigo.preflight
 
 import testigo.TestigoException
+import testigo.util.userHome
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.exists
@@ -12,7 +13,7 @@ import kotlin.io.path.exists
 class EvidencePlace(
     private val evidence: Path,
     private val temp: Path = Path.of(System.getProperty("java.io.tmpdir")),
-    private val home: Path = Path.of(System.getProperty("user.home")),
+    private val home: Path = userHome(),
     /** Bytes libres en el disco de una carpeta que existe; null si no se sabe. */
     private val free: (Path) -> Long? = ::usable,
 ) {

@@ -1,6 +1,7 @@
 package testigo.logs
 
 import testigo.TestigoException
+import testigo.process.Cleanup
 import testigo.process.CommandResult
 import testigo.process.CommandRunner
 import testigo.redact.RedactRules
@@ -263,7 +264,7 @@ class LogCaptureTest {
     }
 
     /** Un `adb logcat` que escribe [raw] y termina solo, como cuando se corta la conexión. */
-    private fun cutAfter(raw: String): LogOutcome {
+    private fun cutAfter(raw: String, beforeFinish: () -> Unit = {}): LogOutcome {
         lateinit var started: Process
         val capture = LogCapture(
             adb = Path.of("/sdk/platform-tools/adb"), serial = "NJ4", packageName = "com.empresa.app", uid = 10234, sdk = 33, runner = SizedAdb(),
@@ -274,6 +275,7 @@ class LogCaptureTest {
         )
         capture.start(tmp)
         started.waitFor()
+        beforeFinish()
         return capture.finish(tmp, Redactor(RedactRules.NONE))
     }
 
@@ -285,6 +287,19 @@ class LogCaptureTest {
         assertTrue(outcome.disconnected)
         assertTrue(outcome.note!!.contains("adb perdió la conexión"), outcome.note)
         assertTrue(outcome.note.contains("a logcat.txt le falta"), outcome.note)
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `si la corrida se corta con Ctrl+C, la nota no culpa a la conexion`() {
+        val outcome = try {
+            cutAfter("10-16 15:10:00.000  5555  5555 I MiApp: hola\n") { Cleanup.closing = true }
+        } finally {
+            Cleanup.closing = false
+        }
+
+        assertFalse(outcome.disconnected)
+        assertNull(outcome.note)
     }
 
     @Test

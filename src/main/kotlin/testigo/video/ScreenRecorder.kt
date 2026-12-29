@@ -163,7 +163,14 @@ class ScreenRecorder(
             missing.forEach { (what, _) -> problems(what) }
             return videos
         }
-        missing.forEach { (what, remote) -> problems("$what: sigue en el dispositivo, en $remote") }
+        missing.forEach { (what, remote) ->
+            val where = when (isThere(remote)) {
+                true -> "sigue en el dispositivo, en $remote"
+                false -> "tampoco está ya en el dispositivo"
+                null -> "puede seguir en el dispositivo, en $remote"
+            }
+            problems("$what: $where")
+        }
         if (!deleted) problems("no se pudo borrar del dispositivo: sigue en ${pulled.joinToString(" ")}")
         // Lo que no se pudo traer se queda a propósito, y la nota dice dónde.
         leftover = false
@@ -209,6 +216,14 @@ class ScreenRecorder(
     }
 
     /** false si adb no pudo: [leftover] sigue en true. */
+    /** Si [remote] está en el dispositivo; null si no contesta. */
+    private fun isThere(remote: String): Boolean? = try {
+        val listed = runner.run(listOf(adb.toString(), "-s", serial, "shell", "ls", remote), 10.seconds)
+        if (listed.ok) true else if ("No such file" in listed.output) false else null
+    } catch (_: TestigoException) {
+        null
+    }
+
     private fun deleteFromDevice(remotes: List<String>): Boolean {
         if (remotes.isEmpty()) return true
         val deleted = runner.run(listOf(adb.toString(), "-s", serial, "shell", "rm", "-f") + remotes, 30.seconds).ok
