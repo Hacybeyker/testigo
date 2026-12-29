@@ -82,6 +82,9 @@ class LogCapture(
     private var raw: Path? = null
     private val notes = mutableListOf<String>()
 
+    /** Para que logcat solo dé lo de la app; vacío si no se puede. */
+    private val uidFilter = if (uid != null && (sdk ?: 0) >= UID_FILTER_MIN_SDK) listOf("--uid=$uid") else emptyList()
+
     /** Lo que ya había en el buffer de crashes, si no se pudo limpiar: no es de este flow. */
     private var earlierCrashes: Set<String> = emptySet()
 
@@ -102,12 +105,11 @@ class LogCapture(
             earlierCrashes = crashBuffer().stdout.lines().toSet()
             notes += "el dispositivo no dejó limpiar logcat (logcat -c): logcat.txt puede traer líneas de antes del flow"
         }
-        val filter = if (uid != null && (sdk ?: 0) >= UID_FILTER_MIN_SDK) listOf("--uid=$uid") else emptyList()
         val _ = Cleanup.start(
             open = {
                 val file = Files.createTempFile("testigo-logcat-", ".txt").also { raw = it }
                 update(record.copy(rawFile = file.toString()))
-                startProcess(adb(listOf("logcat", "-v", "threadtime") + filter), file).also { started ->
+                startProcess(adb(listOf("logcat", "-v", "threadtime") + uidFilter), file).also { started ->
                     process = started
                     update(record.copy(logcatPid = started.pid(), logcatStart = Identity.startOf(started.toHandle())))
                 }
@@ -145,7 +147,13 @@ class LogCapture(
             val buffer = crashBuffer()
             // Solo stderr: en stdout puede haber parte del volcado, con datos de la app.
             if (!buffer.ok) throw TestigoException(buffer.stderr.trim().lines().last().ifEmpty { "adb terminó con código ${buffer.exitCode}" })
-            CrashLog.extract(buffer.stdout.lines().filter { it !in earlierCrashes }.joinToString("\n"), packageName)
+            // El uid es el mismo en todos los procesos de la app, también en uno con otro nombre.
+            val own = if (uidFilter.isEmpty()) emptyList() else crashBuffer(uidFilter).takeIf { it.ok }?.stdout.orEmpty().lines()
+            CrashLog.extract(
+                buffer.stdout.lines().filter { it !in earlierCrashes }.joinToString("\n"),
+                packageName,
+                CrashLog.pids(own.filter { it !in earlierCrashes }),
+            )
         } catch (e: TestigoException) {
             notes += "no pude revisar si la app se cerró por un error: ${redactor.text(e.message.orEmpty())}"
             null
@@ -168,7 +176,8 @@ class LogCapture(
         file.useLines(Charsets.ISO_8859_1) { lines -> lines.lastOrNull { it.isNotBlank() } }?.trim()?.takeIf { OWN_ERROR.containsMatchIn(it) }
     }.getOrNull()
 
-    private fun crashBuffer() = runner.run(adb(listOf("logcat", "-b", "crash", "-d", "-v", "threadtime")), 30.seconds)
+    private fun crashBuffer(filter: List<String> = emptyList()) =
+        runner.run(adb(listOf("logcat", "-b", "crash", "-d", "-v", "threadtime") + filter), 30.seconds)
 
     override fun abort() {
         val _ = runCatching {
@@ -285,37 +294,5 @@ internal object LogBuffer {
             }
         }
         return sizes
-    }
-}
-
-/** Lee el buffer de crashes de logcat (formato threadtime). */
-internal object CrashLog {
-    /** `10-16 14:55:10.123  1234  1234 E AndroidRuntime: mensaje` → pid, tag y mensaje. */
-    private val LINE = Regex("""^\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+(\d+)\s+\d+\s+\w\s+(.*?)\s*: (.*)$""")
-    private val EXCEPTION = Regex("""^[\w.$]+(Exception|Error|Throwable)\b.*""")
-
-    /**
-     * Solo las líneas del crash de [packageName]: las del proceso que dice `Process: <package>, PID` (Java/Kotlin)
-     * o `>>> <package> <<<` (crash nativo). Un proceso propio de la app (`android:process=":push"`) lleva su nombre detrás:
-     * `<package>:push`. null si la app no crasheó.
-     */
-    fun extract(buffer: String, packageName: String): String? {
-        val lines = buffer.lines()
-        val process = Regex.escape(packageName) + """(:[\w.]+)?"""
-        val header = Regex("Process: $process,|>>> $process <<<")
-        val pids = lines
-            .filter { header.containsMatchIn(it) }
-            .mapNotNull { LINE.find(it)?.groupValues?.get(1) }
-            .toSet()
-        if (pids.isEmpty()) return null
-        return lines.filter { LINE.find(it)?.groupValues?.get(1) in pids }.joinToString("\n")
-    }
-
-    /** La excepción (`java.lang.IllegalStateException: …`) o la señal de un crash nativo. */
-    fun summary(crash: String): String {
-        val messages = crash.lines().mapNotNull { LINE.find(it)?.groupValues?.get(3)?.trim() }
-        return messages.firstOrNull { EXCEPTION.matches(it) }
-            ?: messages.firstOrNull { it.startsWith("signal ") }
-            ?: "la app se cerró inesperadamente"
     }
 }

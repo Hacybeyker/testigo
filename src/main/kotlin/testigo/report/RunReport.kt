@@ -3,6 +3,7 @@ package testigo.report
 import testigo.BuildInfo
 import testigo.android.DeviceInfo
 import testigo.artifact.ArtifactInfo
+import testigo.logs.CrashLog
 import testigo.maestro.FlowExecutor
 import testigo.maestro.FlowResult
 import testigo.maestro.FlowStatus
@@ -337,7 +338,7 @@ object RunReport {
 
     /** `crash: IllegalStateException`, `GET /3/movie/0 → 404 ×3`. */
     private fun alertItems(flow: FlowResult): List<String> = buildList {
-        flow.crash?.let { add("crash: " + it.substringBefore(':').substringAfterLast('.')) }
+        flow.crash?.let { add("crash: " + CrashLog.label(it)) }
         groups(flow.network?.summary?.alerts.orEmpty()).forEach { group ->
             val outcome = if (group.onlySlow) "${group.maxMs} ms" else group.status
             add("${group.method} ${group.endpoint} → $outcome" + if (group.count > 1) " ×${group.count}" else "")

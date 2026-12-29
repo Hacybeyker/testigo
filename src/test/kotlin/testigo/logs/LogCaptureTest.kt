@@ -59,13 +59,69 @@ class LogCaptureTest {
         assertEquals("signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0", CrashLog.summary(CrashLog.extract(buffer, "com.empresa.app")!!))
     }
 
-    /** adb simulado: devuelve [crash] para `logcat -b crash` y anota cada comando. */
-    private class FakeAdb(private val crash: String) : CommandRunner {
+    private fun java(pid: Int, process: String, vararg trace: String) =
+        (listOf("FATAL EXCEPTION: main", "Process: $process, PID: $pid") + trace)
+            .joinToString("\n") { "10-16 15:10:05.200  $pid  $pid E AndroidRuntime: $it" }
+
+    @Test
+    fun `el resumen trae la excepcion aunque este ofuscada, y su causa si el mensaje no la repite`() {
+        assertEquals("b4.f: HTTP 500", CrashLog.summary(java(1, "com.empresa.app", "b4.f: HTTP 500", "\tat a.b.c(SourceFile:1)")))
+
+        // Android 17 ya no repite la causa en el mensaje; antes sí.
+        val service = "java.lang.RuntimeException: Unable to start service com.empresa.app.Sync@1 with Intent { cmp=com.empresa.app/.Sync }"
+        val causes = arrayOf("\tat android.app.ActivityThread.x(ActivityThread.java:1)", "Caused by: java.io.IOException: red", "Caused by: java.lang.IllegalStateException: sin token")
+        val summary = CrashLog.summary(java(1, "com.empresa.app", service, *causes))
+        assertEquals("$service · causa: java.lang.IllegalStateException: sin token", summary)
+        assertEquals("IllegalStateException", CrashLog.label(summary))
+        val repeated = "java.lang.RuntimeException: Unable to start activity: java.lang.IllegalStateException: sin token"
+        assertEquals(repeated, CrashLog.summary(java(1, "com.empresa.app", repeated, *causes)))
+    }
+
+    @Test
+    fun `con dos crashes, la causa es la del primero`() {
+        val twice = java(1, "com.empresa.app", "a.b: uno") + "\n" + java(2, "com.empresa.app", "a.c: dos", "Caused by: a.d: tres")
+
+        assertEquals("a.b: uno", CrashLog.summary(twice))
+    }
+
+    @Test
+    fun `un crash nativo trae la senal y el mensaje con el que aborto`() {
+        val buffer = """
+            10-16 15:20:00.000  7777  7777 F DEBUG   : pid: 6666, tid: 6666, name: empresa.app  >>> com.empresa.app <<<
+            10-16 15:20:00.000  7777  7777 F DEBUG   : signal 6 (SIGABRT), code -1 (SI_QUEUE), fault addr --------
+            10-16 15:20:00.000  7777  7777 F DEBUG   : Abort message: 'sin memoria'
+        """.trimIndent()
+
+        val summary = CrashLog.summary(buffer)
+        assertEquals("signal 6 (SIGABRT), code -1 (SI_QUEUE), fault addr -------- · Abort message: 'sin memoria'", summary)
+        assertEquals("signal 6 (SIGABRT)", CrashLog.label(summary))
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `un proceso de la app con otro nombre se reconoce por su uid`() {
+        val own = java(7001, "com.otro.nombre", "a.b: boom")
+        val adb = FakeAdb(crash = java(4321, "com.otra.app", "x.y: ajeno") + "\n" + own, own = own)
+
+        val outcome = outcome(adb)
+
+        assertEquals("a.b: boom", outcome.crash)
+        assertFalse(outcome.crashFile!!.readText().contains("com.otra.app"))
+    }
+
+    /** adb simulado: devuelve [crash] para `logcat -b crash`, u [own] si se pide solo lo de la app, y anota cada comando. */
+    private class FakeAdb(private val crash: String, private val own: String = "") : CommandRunner {
         val commands = mutableListOf<List<String>>()
 
         override fun run(command: List<String>, timeout: Duration): CommandResult {
             commands += command
-            return CommandResult(0, if ("-g" in command) EMULATOR_SIZES else if ("-d" in command && "crash" in command) crash else "", "")
+            val stdout = when {
+                "-g" in command -> EMULATOR_SIZES
+                "crash" !in command -> ""
+                command.any { it.startsWith("--uid=") } -> own
+                else -> crash
+            }
+            return CommandResult(0, stdout, "")
         }
     }
 
@@ -336,7 +392,8 @@ class LogCaptureTest {
         override fun run(command: List<String>, timeout: Duration): CommandResult = when {
             "-g" in command -> CommandResult(0, EMULATOR_SIZES, "")
             "-c" in command -> CommandResult(if (clearOk) 0 else 1, "", if (clearOk) "" else "failed to clear the 'main' log")
-            "-d" in command -> if (hangs) throw TestigoException("adb logcat no terminó en 30s.") else CommandResult(0, crashes[reads++.coerceAtMost(crashes.lastIndex)], "")
+            hangs && "-d" in command -> throw TestigoException("adb logcat no terminó en 30s.")
+            command.last() == "threadtime" -> CommandResult(0, crashes[reads++.coerceAtMost(crashes.lastIndex)], "")
             else -> CommandResult(0, "", "")
         }
     }
