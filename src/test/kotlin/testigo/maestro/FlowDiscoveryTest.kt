@@ -122,6 +122,12 @@ class FlowDiscoveryTest {
         val names = FlowDiscovery.discover(listOf(flows)) { FlowHeader() }.flows.map { flows.relativize(it.path).toString() }
         assertEquals(listOf("equipo/login.yaml", "pagos/pago.yaml"), names)
 
+        // Un enlace a subflows/ son piezas, no casos, se llame como se llame.
+        flows.resolve("subflows/comun").createDirectories().resolve("entrar.yaml").writeText("appId: a\n---\n- launchApp")
+        Files.createSymbolicLink(flows.resolve("pagos/comunes"), flows.resolve("subflows"))
+        Files.createSymbolicLink(flows.resolve("pagos/piezas"), flows.resolve("subflows/comun"))
+        assertEquals(2, FlowDiscovery.discover(listOf(flows)) { FlowHeader() }.flows.size)
+
         Files.createSymbolicLink(tmp.resolve("enlace"), flows)
         assertEquals(2, FlowDiscovery.discover(listOf(tmp.resolve("enlace"))) { FlowHeader() }.flows.size)
     }

@@ -46,7 +46,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Sin `--redact`, los logs y los archivos de Maestro se copian byte a byte: los que no eran UTF-8 cambiaban.
 - La política local-only revisa también el subflow que llama `retry` con `file`: antes podía usar comandos de IA o la red sin que nadie lo viera. Maestro corre además con `MAESTRO_CLOUD_API_URL` en la máquina.
 - La política local-only ya no confunde una expresión regular ni un comentario de JavaScript: antes podían esconder un `http` externo, y un `replace(/\D/g, "")` normal terminaba con código 3. También revisa las claves de un mapa y otros caminos hacia `http`.
-- Un flow que empieza con `---`, con un comentario después del `---`, con anclas de YAML o con `tags:` vacío conserva su nombre y sus tags: antes `--tags` lo dejaba fuera sin avisar. Y los flows de una carpeta enlazada se encuentran, una sola vez cada uno.
+- Un flow que empieza con `---`, con un comentario después del `---`, con anclas de YAML o con `tags:` vacío conserva su nombre y sus tags: antes `--tags` lo dejaba fuera sin avisar. Y los flows de una carpeta enlazada se encuentran, una sola vez cada uno, salvo si el enlace lleva a `subflows/`.
 - `install.sh --uninstall` quita solo las versiones de testigo. Antes borraba la carpeta `cli/` entera, también si `TESTIGO_HOME` apuntaba a una carpeta tuya que ya tenía una.
 - Repetir `install.sh` ya no borra la versión anterior, y si algo falla al poner la nueva o se corta a medias, vuelve la que estaba.
 - Sin red, o si GitHub no responde, `install.sh` lo dice y reintenta: antes decía que la versión no existía. También acepta `TESTIGO_HOME` y `TESTIGO_BIN_DIR` relativas o con `/` al final.

@@ -13,6 +13,7 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
+import kotlin.io.path.isSymbolicLink
 
 /** Bloque de configuración de un flow de Maestro: lo que va antes de `---`. Solo lo que el runner usa. */
 data class FlowHeader(
@@ -93,8 +94,17 @@ object FlowDiscovery {
     /** Entra también a las carpetas enlazadas. Un flow que se alcanza por dos caminos cuenta una vez, por el que no es un enlace. */
     private fun walk(root: Path): List<Path> {
         val base = root.toAbsolutePath().normalize()
+        val realBase = base.toRealPath()
         val found = mutableListOf<Path>()
         Files.walkFileTree(base, setOf(FileVisitOption.FOLLOW_LINKS), Int.MAX_VALUE, object : SimpleFileVisitor<Path>() {
+            /** Un enlace a `subflows/`, con el nombre que sea, sigue siendo `subflows/`. */
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
+                if (dir != base && dir.isSymbolicLink() && realBase.relativize(dir.toRealPath()).any { it.toString() == SUBFLOWS_DIR }) {
+                    FileVisitResult.SKIP_SUBTREE
+                } else {
+                    FileVisitResult.CONTINUE
+                }
+
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                 if (attrs.isRegularFile && isFlowFile(base.relativize(file))) found.add(file)
                 return FileVisitResult.CONTINUE
@@ -108,7 +118,6 @@ object FlowDiscovery {
                 else -> throw TestigoException("No pude leer $file: ${e.reason()}")
             }
         })
-        val realBase = base.toRealPath()
         return found.sortedBy { it.toRealPath() != realBase.resolve(base.relativize(it)) }.distinctBy { it.toRealPath() }.sorted()
     }
 }
