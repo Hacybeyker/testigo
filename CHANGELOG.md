@@ -86,7 +86,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - `junit.xml` sigue siendo XML válido con `--redact`: enmascarar el archivo ya armado podía llevarse una etiqueta. Y si la corrida se interrumpió, trae un `<error>` con el motivo.
 - Con `--redact`, un formulario multipart bien enmascarado, o una variable que vale lo mismo que una palabra que escribe `testigo` (`GET`, `headers`, `test`), ya no dejan la evidencia como no apta.
 - `--redact` enmascara también `<string name="token">…`, un JSON entero codificado en una URL, una clave privada o un XML cortados, y una variable de varias líneas con sangría.
-- La revisión local-only mira también las variables `MAESTRO_*` de tu terminal, que Maestro le pasa a cada flow, y no deja pasar un comando escondido tras un salto de línea invisible.
+- La revisión local-only mira también las variables `MAESTRO_*` de tu terminal, que Maestro le pasa a cada flow, y no deja pasar un comando escondido tras un salto de línea invisible. `--redact` enmascara el valor de esas variables: podía quedar en la evidencia sin aviso.
 - La política local-only ya no bloquea flows válidos: tocar «Secretaría» o «Buscar por palabra clave» antes de un texto fijo, `i++ / 2`, `['http', 'https'].includes(x)`, o un archivo guardado con BOM.
 - Scripts de la skill: `validar.py` revisa también los subflows con espacios en la ruta o escritos en un bloque, y no los comentados; sin `testigo` en el PATH, `validar.py` y `maestro-local.sh` lo dicen y terminan con 2; `mapa.py` avisa si no reconoce una pantalla.
 

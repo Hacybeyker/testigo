@@ -44,6 +44,7 @@ class MaestroEnvironmentTest {
         val shell = mapOf("MAESTRO_CLAVE" to "a", "MAESTRO_OPTS" to "b", "MAESTRO_API_URL" to "c", "MAESTRO_CLI_AI_KEY" to "d", "PATH" to "e")
 
         assertEquals(mapOf("MAESTRO_CLAVE" to "a", "MAESTRO_OPTS" to "b"), MaestroEnvironment.passedToFlows(shell))
+        assertEquals(mapOf("MAESTRO_CLAVE" to "a"), MaestroEnvironment.toMask(shell + ("MAESTRO_DRIVER_STARTUP_TIMEOUT" to "60000")), "un ajuste de Maestro no es un dato del flow")
     }
 
     @Test

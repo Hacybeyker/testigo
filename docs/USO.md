@@ -448,7 +448,7 @@ Con `--redact`, Maestro, logcat y la base de Chucker escriben primero fuera de `
 
 | Regla | Qué cubre | Queda |
 | --- | --- | --- |
-| Variables de los flows | Los valores de `.env.testigo` y `--env` (3 caracteres o más), también escapados en JSON, en HTML o en una URL | `****` |
+| Variables de los flows | Los valores de `.env.testigo`, de `--env` y de las variables `MAESTRO_*` de tu terminal que Maestro pasa a los flows (3 caracteres o más), también escapados en JSON, en HTML o en una URL | `****` |
 | Preset `base` | Headers `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `X-Auth-Token`; claves `password`, `newPassword`, `passwordConfirmation`, `pin`, `otp`, `token`, `accessToken`, `refreshToken`, `idToken`, `secret`, `apiKey` y parecidas; patrones jwt, bearer y clave privada | `***` |
 | Preset `pii` | Claves `email`, `phone`, `phoneNumber`, `document`, `documentNumber`, `dni`, `ssn`, `birthDate`, `dateOfBirth`; patrón email | `***` |
 | Preset `payments` | Claves `cardNumber`, `pan`, `cvv`, `cvc`, `securityCode`, `expirationDate`; patrón card_luhn (prefijo y largo de una marca real, y Luhn) | `***` y los últimos 4 dígitos de la tarjeta |

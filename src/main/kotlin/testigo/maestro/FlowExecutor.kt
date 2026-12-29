@@ -164,6 +164,8 @@ class FlowExecutor(
     private val network: ((device: String) -> NetworkCollector)? = null,
     /** null (por defecto): sin sanitizar, la evidencia queda tal cual para replicar los requests, y sin leak scan. */
     private val rules: RedactRules? = null,
+    /** Las que Maestro toma de la terminal y pasa a los flows: su valor se trata como el de las variables de la corrida. */
+    private val terminalEnv: Map<String, String> = emptyMap(),
     /** `--keep-raw`: los crudos de Maestro quedan en `<flow>/raw/maestro/`. */
     private val keepRaw: Boolean = false,
     /** Tiempo máximo de cada flow: pasado ese tiempo se corta Maestro y el flow falla. */
@@ -201,7 +203,7 @@ class FlowExecutor(
         val startedAt = now()
         val runDir = createRunDir(evidenceRoot, startedAt.format(RUN_ID) + runSuffix)
         val names = uniqueNames(flows)
-        val redactor = rules?.let { Redactor(it, env) } ?: Redactor.NONE
+        val redactor = rules?.let { Redactor(it, terminalEnv + env) } ?: Redactor.NONE
         val total = flows.size * repeat
         heldSession = stale?.close()?.let { closed ->
             closed.notes.forEach { progress("! $it") }
@@ -342,7 +344,7 @@ class FlowExecutor(
         logOutcome?.note?.let { progress("  ! logcat: $it") }
         val networkOutcome = networkCollector?.let { orNote({ note -> NetworkOutcome(note = note) }) { it.finish(dir, redactor) } }
         var stepsFile: Path? = null
-        val lastStep = if (outcome.timedOut) LastStep.describe(rawOutput, flow.path.fileName.toString(), env, redactor::text) else null
+        val lastStep = if (outcome.timedOut) LastStep.describe(rawOutput, flow.path.fileName.toString(), terminalEnv + env, redactor::text) else null
         val consoleText = try {
             // Antes de recoger: con --keep-raw, collect() mueve los crudos de donde se leen los pasos.
             stepsFile = stepNetwork(name, networkOutcome, dir, work, redactor)
