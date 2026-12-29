@@ -15,6 +15,8 @@ args = sys.argv[1:]
 path = Path("app-map.yaml")
 if "--mapa" in args:
     i = args.index("--mapa")
+    if i + 1 == len(args):
+        sys.exit("--mapa necesita un archivo: --mapa app-map/auth.yaml")
     path = Path(args[i + 1])
     del args[i : i + 2]
 if not path.is_file():
@@ -22,8 +24,10 @@ if not path.is_file():
 
 lines = path.read_text(encoding="utf-8").splitlines()
 TOP = re.compile(r"^[A-Za-z_][\w-]*:")
-SCREEN = re.compile(r"^  ([\w-]+):\s*$")
-ELEMENT = re.compile(r"^      ([\w-]+):\s*$")
+# Una clave sin valor en la línea; puede ir entre comillas y con un comentario detrás.
+SCREEN = re.compile(r"""^  (["']?)([\w-]+)\1:\s*(?:#.*)?$""")
+ELEMENT = re.compile(r"""^      (["']?)([\w-]+)\1:\s*(?:#.*)?$""")
+FLOWS = re.compile(r"^\s*flows:\s*(?:#.*)?$")
 
 # Bloques de primer nivel
 blocks, current = {}, None
@@ -42,7 +46,7 @@ screens, name = {}, None
 for line in blocks.get("screens", [])[1:]:
     m = SCREEN.match(line)
     if m:
-        name = m.group(1)
+        name = m.group(2)
         screens[name] = [line]
     elif name:
         screens[name].append(line)
@@ -65,7 +69,7 @@ for s, body in screens.items():
     flows = 0
     in_flows = False
     for l in body:
-        if l.strip() == "flows:":
+        if FLOWS.match(l):
             in_flows = True
             continue
         if in_flows:
@@ -76,7 +80,7 @@ for s, body in screens.items():
         inline = re.match(r"^\s*flows:\s*\[(.*)\]\s*(#.*)?$", l)
         if inline:
             flows = len([x for x in inline.group(1).split(",") if x.strip()])
-    window = next((l.split(":", 1)[1].strip() for l in body if l.strip().startswith("window:")), "")
+    window = next((re.sub(r"(^|\s)#.*$", "", l.split(":", 1)[1]).strip() for l in body if l.strip().startswith("window:")), "")
     print(f"  {s}: {elements} elementos ({confirmed} confirmados) · {flows} flows" + (f" · {window}" if window and window != "main" else ""))
 if "subflows" in blocks:
     print("\n".join(blocks["subflows"]).rstrip())
