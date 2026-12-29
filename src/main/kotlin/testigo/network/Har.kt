@@ -67,7 +67,7 @@ object Har {
                     "redirectURL" to t.responseHeaders.firstOrNull { it.name.equals("Location", ignoreCase = true) }?.value.orEmpty(),
                     "headersSize" to (t.responseHeadersSize ?: -1),
                     "bodySize" to (t.responsePayloadSize ?: -1),
-                ),
+                ) + listOfNotNull(t.error?.let { "_error" to it }), // aquí lo busca Chrome DevTools
             )
             put("cache", emptyMap<String, Any>())
             put("timings", mapOf("send" to 0, "wait" to wait, "receive" to 0))

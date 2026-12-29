@@ -332,7 +332,7 @@ class ChuckerCallsTest {
             "responseHeaders" to headers("Set-Cookie" to "sid=9; Path=/; HttpOnly", "Set-Cookie" to "***", "Content-Encoding" to "gzip"),
             "responseBody" to "ñ".repeat(100), "responsePayloadSize" to 23L,
         )
-        val cached = call.copy(cached = true, requestDate = null, responseGap = "Chucker guardó 1 de 2 bytes", serverIp = "192.0.2.1")
+        val cached = call.copy(cached = true, requestDate = null, responseGap = "Chucker guardó 1 de 2 bytes", serverIp = "192.0.2.1", error = "timeout")
         val entries = (Har.build(listOf(call, cached), "1")["log"] as Map<*, *>)["entries"] as List<*>
         fun side(index: Int, name: String) = (entries[index] as Map<*, *>)[name] as Map<*, *>
 
@@ -343,6 +343,7 @@ class ChuckerCallsTest {
         val second = entries[1] as Map<*, *>
         assertEquals(listOf("disk", "192.0.2.1", Har.NO_TIME, (entries[0] as Map<*, *>)["startedDateTime"]), listOf("_fromCache", "serverIPAddress", "comment", "startedDateTime").map { second[it] })
         assertEquals("Chucker guardó 1 de 2 bytes", (side(1, "response")["content"] as Map<*, *>)["comment"])
+        assertEquals(listOf(null, "timeout"), listOf(side(0, "response")["_error"], side(1, "response")["_error"]), "ahí lo busca Chrome DevTools")
     }
 
     @Test
