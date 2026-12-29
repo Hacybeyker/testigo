@@ -121,4 +121,38 @@ class TextFormatsTest {
             node(""""resource-id":"com.app:id/title","text":"Bienvenido"""") to node(""""resource-id":"com.app:id/title","text":"Bienvenido""""),
         )
     }
+
+    @Test
+    fun `un valor con forma de etiqueta, o dentro de una`() {
+        check(
+            "D Login: password=<abc>" to "D Login: password=***",
+            "D Login: password=<abc>9 listo" to "D Login: password=*** listo",
+            "D Login: password: <b>abc</b> ok" to "D Login: password: <b>***</b> ok",
+            "D Login: password: <valor>abc</valor>" to "D Login: password: <valor>***</valor>",
+            """D Web: <span>PIN: <strong class="x">1234</strong></span>""" to """D Web: <span>PIN: <strong class="x">***</strong></span>""",
+            """D Web: <p>Password: <input type="text"></p>""" to """D Web: <p>Password: <input type="text"></p>""",
+            "D Web: <b>Password:</b> <br> </p>" to "D Web: <b>Password:</b> <br> </p>",
+        )
+    }
+
+    @Test
+    fun `otras formas de escribir una clave y su valor`() {
+        check(
+            "'password' => 'Secreta1'" to "'password' => '***'",
+            "D Pago: expirationDate: 12 / 29 ok" to "D Pago: expirationDate: *** ok",
+            "D Perfil: birthDate: 1 de enero de 1990" to "D Perfil: birthDate: ***",
+            // El toString() de protobuf.
+            """D Grpc: document { number: "45678912" } ok""" to """D Grpc: document *** ok""",
+            "D OkHttp: Cookies: [SESSION=op4c0; path=/]" to "D OkHttp: Cookies: ***",
+        )
+    }
+
+    @Test
+    fun `el Request de OkHttp conserva los headers que siguen al que se enmascara`() {
+        check(
+            "D Http: Request{method=GET, url=https://a.test/b, headers=[Authorization:Basic cWE6eA==, X-Trace:t-1], tags={}} en 120 ms" to
+                "D Http: Request{method=GET, url=https://a.test/b, headers=[Authorization:***, X-Trace:t-1], tags={}} en 120 ms",
+            "D Http: headers=[Cookie:a=1; b=2]" to "D Http: headers=[Cookie:***]",
+        )
+    }
 }

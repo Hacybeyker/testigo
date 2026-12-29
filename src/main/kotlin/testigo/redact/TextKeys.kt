@@ -18,8 +18,20 @@ internal object TextKeys {
     private const val LETTERS = """\p{L}\p{N}_"""
     private val WORD: Pattern = Pattern.compile("""(?<![$LETTERS\-])(?!\d)(?:[$LETTERS\-]|\\++u00[c-fC-F][0-9A-Fa-f])++""")
 
-    /** Un número en grupos: `987 654 321`, `(01) 555 1234`, `4111 1111 1111 1111`. Una hora o una fecha que siga no es parte de él. */
-    private val NUMBER_GROUPS: Pattern = Pattern.compile("""[+(]?\d[\d.\-]*\)?(?: \(?\d{1,4}\)?(?![\d:/.\-]))+""")
+    /**
+     * Un número en grupos o una fecha con espacios: `987 654 321`, `(01) 555 1234`, `4111 1111 1111 1111`, `12 / 29`, `1 de enero de
+     * 1990`. Una hora o una fecha que siga no es parte de él.
+     */
+    private val NUMBER_GROUPS: Pattern = Pattern.compile(
+        """\d{1,2} / \d{2,4}|\d{1,2} de \p{L}+ de \d{4}|[+(]?\d[\d.\-]*\)?(?: \(?\d{1,4}\)?(?![\d:/.\-]))+""",
+    )
+
+    /** Una etiqueta que abre, y las de HTML que dan formato: el valor de la clave puede estar dentro. */
+    private val OPEN_TAG: Pattern = Pattern.compile("""<(\p{L}[$LETTERS:.\-]*)(?:\s[^<>\r\n]*)?>""")
+    private const val MAX_TAGGED = 500
+    private val FORMAT_TAGS = setOf(
+        "a", "b", "big", "br", "code", "div", "em", "font", "i", "input", "label", "li", "p", "pre", "small", "span", "strong", "td", "th", "tr", "u",
+    )
 
     /** Las claves cuyo valor puede llevar espacios aunque no vaya entre comillas. */
     private val PHRASES = setOf("password", "passwd")
@@ -50,6 +62,9 @@ internal object TextKeys {
 
     /** En un `toString()`, donde empieza el campo siguiente. */
     private val NEXT_FIELD: Pattern = Pattern.compile(""",\s*[\p{L}_][$LETTERS.\-]*=""")
+
+    /** En una lista de headers, donde empieza el siguiente: `[Authorization:Basic abc, X-Trace:t-1]`. */
+    private val NEXT_HEADER: Pattern = Pattern.compile(""",\s*[$LETTERS\-]+:""")
 
     /** Lo mismo en un objeto de Dart o de JavaScript: `{user: qa, password: mi clave}`. */
     private val NEXT_COLON_FIELD: Pattern = Pattern.compile(""",\s*['"]?[\p{L}_][$LETTERS.\-]*['"]?:\s""")
@@ -350,9 +365,12 @@ internal object TextKeys {
             if (separator == ',' && keyMark != null && PAIR_LIST.containsMatchIn(text.subSequence(maxOf(0, start - MAX_LIST_MARGIN), start - keyMark.quote.length))) {
                 return valueAt(blanks(p + 1), quoted = true)
             }
-            if (separator != ':' && (separator != '=' || keyMark != null)) return null
+            // El toString() de protobuf: `document { number: "123" }`.
+            if (separator == '{' && keyMark == null && p > end) return hit(blockEnd(p), null)
+            val arrow = separator == '=' && text.getOrNull(p + 1) == '>'
+            if (separator != ':' && (separator != '=' || (keyMark != null && !arrow))) return null
             // `password := abc`, `token == null`, `password => abc`: los dos son el separador.
-            if (text.getOrNull(p + 1) == '=' || (separator == '=' && text.getOrNull(p + 1) == '>')) p++
+            if (text.getOrNull(p + 1) == '=' || arrow) p++
             p = blanks(p + 1)
             if (p >= text.length) return null
             line.moveTo(start)
@@ -402,6 +420,7 @@ internal object TextKeys {
                 if (text[p] in OPENING) return hit(valueEnd(p), null)
                 if (inFields()) return hit(fieldEnd(), null)
             }
+            if (line.opened(']') && inFields()) return hit(fieldEnd(NEXT_HEADER), null)
             var e = p
             // Un header llega al final de la línea. Unas comillas lo cierran solo si después no puede seguir su valor (`a="1"; b=2`).
             while (e < text.length && text[e] != '\n' && text[e] != '\r') {
@@ -429,6 +448,7 @@ internal object TextKeys {
         }
 
         private fun bare(): KeyHit? {
+            if (text[p] == '<') tagged()?.let { return hit(it, null) }
             match(NUMBER_GROUPS, p)?.let { return hit(it, null) }
             val scheme = SCHEME.matcher(text).region(p, text.length)
             val from = if (scheme.lookingAt()) scheme.end() else p
@@ -436,6 +456,18 @@ internal object TextKeys {
             // El toString() de ContentValues separa los campos con un espacio y no pone comillas: `password=mi clave larga user=qa`.
             val phrase = if (PHRASES.any { normalized.endsWith(it) } && text.getOrNull(start - 1) !in "?&") match(PHRASE, end) else null
             return hit(phrase ?: end, null)
+        }
+
+        /** El valor va dentro de una etiqueta (`<b>abc</b>`) y [p] pasa a donde empieza, o él mismo parece una: `<abc>`. null si no es ninguno. */
+        private fun tagged(): Int? {
+            while (p < text.length) {
+                val tag = OPEN_TAG.matcher(text).region(p, text.length).takeIf { it.lookingAt() } ?: return null
+                val rest = text.substring(tag.end(), minOf(text.length, tag.end() + MAX_TAGGED)).substringBefore('\n')
+                val isTag = tag.group(1).lowercase() in FORMAT_TAGS || "</${tag.group(1)}" in rest
+                if (!isTag) return valueEnd(tag.end())
+                p = blanks(tag.end())
+            }
+            return null
         }
 
         /** Un valor sin comillas sigue después de cada grupo que abre: `Document(number=123)`, `(ab)12`, `ab[c]d`. */
@@ -590,7 +622,7 @@ internal object TextKeys {
 
     private val QUOTES = listOf("\"", "'", "&quot;", "&#34;", "&#39;", "&apos;")
 
-    private const val SEPARATORS = ":="
+    private const val SEPARATORS = ":={"
 
     /** También las comillas y los corchetes que rodean la clave. */
     private const val AFTER_KEY = "$SEPARATORS\"'\\&]"

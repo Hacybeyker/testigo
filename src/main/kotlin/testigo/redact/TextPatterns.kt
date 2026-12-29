@@ -98,7 +98,7 @@ internal object TextPatterns {
         PatternHit(start, match.range.last + 1)
     }
 
-    private val DOMAIN = Regex("""[A-Za-z0-9][A-Za-z0-9-]*+(?:\.[A-Za-z0-9-]++)++""")
+    private val DOMAIN = Regex("""[\p{L}\p{N}][\p{L}\p{N}-]*+(?:\.[\p{L}\p{N}-]++)++""")
     private val TOP_LEVEL = Regex("""[A-Za-z][a-z]+|[A-Z]{2,}""")
 
     /** `AudioManager@fb0baaecom.empresa.MediaUtil`: el nombre de una clase, no un dominio. */

@@ -139,19 +139,20 @@ object RedactPresets {
         headers = listOf("Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie", "X-Api-Key", "X-Auth-Token"),
         keys = listOf(
             "password", "passwd", "newPassword", "oldPassword", "currentPassword", "confirmPassword", "passwordConfirmation",
-            "pin", "otp", "token", "accessToken", "refreshToken", "idToken", "authToken", "sessionToken", "secret", "clientSecret", "apiKey", "pwd", "passphrase", "passcode", "pinCode", "otpCode", "verificationCode",
+            "pin", "otp", "token", "accessToken", "refreshToken", "idToken", "authToken", "sessionToken", "secret", "clientSecret", "apiKey", "pwd", "passphrase", "passcode", "pinCode", "otpCode", "verificationCode", "smsCode", "mfaCode",
             "jwt", "sessionId", "jsessionid", "phpsessid", "privateKey", "secretKey", "secretAccessKey",
             "contraseña", "clave", "claveSecreta", "claveActual", "claveAnterior", "claveDigital", "codigoVerificacion", "senha",
-            "signature", "credential", "subscriptionKey", "appCheck",
+            "cookies", "signature", "credential", "subscriptionKey", "appCheck",
         ),
         patterns = listOf(TextPattern.PRIVATE_KEY, TextPattern.BEARER, TextPattern.JWT, TextPattern.CREDENTIAL),
+        exact = listOf("cookies"),
     )
 
     private val PII = Preset(
         headers = emptyList(),
         keys = listOf(
             "email", "phone", "phoneNumber", "mobilePhone", "cellphone", "document", "documentNumber", "dni", "ssn",
-            "birthDate", "dateOfBirth", "emailAddress", "passport", "passportNumber", "firstName", "lastName", "fullName",
+            "birthDate", "dateOfBirth", "dob", "mobileNumber", "emailAddress", "passport", "passportNumber", "firstName", "lastName", "fullName",
             "correo", "correoElectronico", "telefono", "telefone", "celular", "documento", "numeroDocumento", "nroDocumento", "numDocumento",
             "documentoIdentidad", "cedula", "pasaporte", "fechaNacimiento", "fecNacimiento", "direccion", "domicilio",
             "nombres", "apellidos", "apellidoPaterno", "apellidoMaterno", "primerNombre", "nombreCompleto",
