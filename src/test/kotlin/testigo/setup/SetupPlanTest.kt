@@ -1,8 +1,12 @@
 package testigo.setup
 
+import testigo.TestigoException
 import testigo.doctor.Check
 import testigo.doctor.CheckStatus
+import testigo.maestro.MaestroNotStarting
 import testigo.policy.MaestroEnvironment
+import testigo.process.CommandResult
+import testigo.process.CommandRunner
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -12,6 +16,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
+import org.junit.jupiter.api.Assertions.assertNull
 
 class SetupPlanTest {
 
@@ -44,16 +49,21 @@ class SetupPlanTest {
         wanted: Pair<String, Path>? = null,
         maestroVersion: String? = "2.11.0",
         appHome: Path = app,
+        osName: String = "Mac OS X",
+        arch: String = "aarch64",
+        maestroProblem: TestigoException? = null,
+        tools: CommandRunner = CommandRunner { _, _ -> CommandResult(0, "", "") },
     ) = Machine.inspect(
         env = env,
-        osName = "Mac OS X",
-        arch = "aarch64",
+        osName = osName,
+        arch = arch,
         home = home,
         javaVersion = "21.0.12.1",
         javaHomeProperty = jdk,
         appHome = appHome,
         wanted = wanted,
-        maestroVersion = { maestroVersion },
+        maestroVersion = { maestroProblem?.let { throw it } ?: maestroVersion },
+        tools = tools,
     )
 
     private fun installEverything() {
@@ -95,7 +105,7 @@ class SetupPlanTest {
         val actions = SetupPlan.actions(state)
         assertEquals(listOf("Maestro", "Android SDK", "Debug key", "Terminal"), actions.map { it.name })
         val maestro = actions[0] as SetupAction.InstallMaestro
-        assertEquals("2.11.0" to home.resolve(".maestro"), maestro.version to maestro.dir)
+        assertEquals("2.14.0" to home.resolve(".maestro"), maestro.version to maestro.dir)
         val android = actions[1] as SetupAction.InstallAndroidSdk
         assertEquals(sdk, android.root)
         assertEquals(listOf("platform-tools", "build-tools;36.0.0"), android.packages)
@@ -124,6 +134,60 @@ class SetupPlanTest {
 
         assertEquals(emptyList<SetupAction>(), SetupPlan.actions(state))
         assertTrue(SetupPlan.checks(state).all { it.status == CheckStatus.OK }, SetupPlan.checks(state).toString())
+    }
+
+    @Test
+    fun `un Maestro que no arranca dice por que y se ofrece reinstalar la misma version`() {
+        installEverything()
+        executable(home.resolve(".maestro/lib/maestro-cli-2.12.0.jar"))
+        val broken = MaestroNotStarting("terminó con código 1: Error: Could not find or load main class")
+
+        val state = inspect(configured(), maestroProblem = broken)
+        val check = SetupPlan.checks(state).of("Maestro")
+        assertEquals(CheckStatus.FAIL, check.status)
+        assertEquals("~/.maestro/bin/maestro no arranca: terminó con código 1: Error: Could not find or load main class", check.detail)
+        val action = SetupPlan.actions(state).filterIsInstance<SetupAction.InstallMaestro>().single()
+        assertEquals(listOf("2.12.0", true), listOf(action.version, action.repair))
+        assertEquals("2.11.0", SetupPlan.actions(inspect(configured(), wanted = "2.11.0" to tmp.resolve("testigo.yaml"), maestroProblem = broken))
+            .filterIsInstance<SetupAction.InstallMaestro>().single().version, "la del testigo.yaml manda")
+
+        // Uno que solo tardó no se reinstala, y el de Homebrew tampoco.
+        val slow = inspect(configured(), maestroProblem = TestigoException("no respondió en 60 s"))
+        assertEquals(CheckStatus.WARN, SetupPlan.checks(slow).of("Maestro").status)
+        assertTrue(SetupPlan.actions(slow).none { it is SetupAction.InstallMaestro })
+        val brew = executable(tmp.resolve("brew/bin/maestro"))
+        val external = inspect(configured() + ("PATH" to "${brew.parent}:" + configured()["PATH"]), maestroProblem = broken)
+        assertEquals(CheckStatus.FAIL, SetupPlan.checks(external).of("Maestro").status)
+        assertTrue(SetupPlan.actions(external).none { it is SetupAction.InstallMaestro })
+    }
+
+    @Test
+    fun `adb y aapt2 que no corren son un problema`() {
+        installEverything()
+        val state = inspect(configured(), tools = { command, _ -> CommandResult(1, "", "${command.first().substringAfterLast('/')}: exec format error") })
+
+        listOf("adb", "aapt2").forEach { tool ->
+            val check = SetupPlan.checks(state).of(tool)
+            assertEquals(CheckStatus.FAIL, check.status)
+            assertTrue("no arranca: $tool: exec format error" in check.detail, check.detail)
+        }
+    }
+
+    @Test
+    fun `en Linux ARM no descarga el SDK de Google, que es para x86-64, y usa el de la distribucion`() {
+        val env = clean() + ("SHELL" to "/bin/bash")
+        val state = inspect(env, osName = "Linux", arch = "aarch64")
+        assertTrue(SetupPlan.actions(state).none { it is SetupAction.InstallAndroidSdk })
+        listOf("adb", "aapt2").forEach { tool ->
+            val check = SetupPlan.checks(state).of(tool)
+            assertEquals(CheckStatus.FAIL, check.status)
+            assertTrue("sudo apt install adb aapt" in check.fix.orEmpty(), check.fix)
+        }
+
+        val bin = listOf("adb", "aapt2").map { executable(tmp.resolve("usr/bin/$it")) }.first().parent
+        val installed = SetupPlan.checks(inspect(env + ("PATH" to "$bin"), osName = "Linux", arch = "aarch64"))
+        assertEquals(listOf(CheckStatus.SKIP, CheckStatus.OK, CheckStatus.OK), listOf("Android SDK", "adb", "aapt2").map { installed.of(it).status })
+        assertEquals("$bin/aapt2", installed.of("aapt2").detail, "no es un build-tools: no dice su versión")
     }
 
     @Test
@@ -223,6 +287,17 @@ class SetupPlanTest {
     }
 
     @Test
+    fun `el autocompletado sale de cli current, y es el de la version activa`() {
+        installEverything()
+        val active = installScript("0.6.0")
+        fun rendered(): String = inspect(clean(), appHome = active).let { SetupPlan.rendered(it, SetupPlan.envEntries(it)) }
+        assertFalse("completions" in rendered(), "una versión que no lo trae no lo nombra")
+
+        active.resolve("completions").createDirectories()
+        assertTrue("\"\$HOME/.testigo/cli/current/completions/testigo.zsh\"" in rendered(), rendered())
+    }
+
+    @Test
     fun `una version de install sh que no es la activa, o una instalacion a mano, ponen su propia carpeta`() {
         val old = installScript("0.2.0")
         installScript("0.3.0")
@@ -256,12 +331,44 @@ class SetupPlanTest {
         val env = clean() + mapOf("SHELL" to "/bin/tcsh", "TESTIGO_JAVA_IGNORED" to "/no/existe", "PATH" to "${tmp.resolve("otro")}:/usr/bin:/bin")
         val first = inspect(env)
         home.resolve(".testigo").createDirectories().resolve("env.sh").writeText(SetupPlan.rendered(first, SetupPlan.envEntries(first)))
-        first.shell.profile!!.writeText(ShellEnv.block(home.resolve(".testigo/env.sh"), home) + "\n")
+        assertNull(first.shell.profile, "no se le agrega nada a un ~/.profile que no lee")
 
         val checks = SetupPlan.checks(inspect(env))
 
-        assertTrue("no lee" in checks.of("Terminal").detail, checks.toString())
+        assertTrue("no carga ~/.testigo/env.sh" in checks.of("Terminal").detail, checks.toString())
         assertTrue(checks.none { "terminal nueva" in "${it.detail} ${it.fix}" }, checks.toString())
+    }
+
+    @Test
+    fun `el enlace de local bin ya deja testigo en el PATH`() {
+        installEverything()
+        val active = installScript("0.6.0")
+        val link = home.resolve(".local/bin").createDirectories().resolve("testigo")
+        Files.createSymbolicLink(link, home.resolve(".testigo/cli/current/bin/testigo"))
+        val env = clean() + ("PATH" to "${link.parent}:/usr/bin:/bin")
+
+        val state = inspect(env, appHome = active)
+        assertTrue(SetupPlan.envEntries(state).none { it is EnvEntry.PathDir && it.tag == ShellEnv.TAG_TESTIGO })
+        assertFalse("testigo en el PATH" in SetupPlan.checks(state).of("Terminal").detail)
+
+        // Si el env.sh de antes ya lo maneja, se mantiene: quitarlo no arregla nada.
+        home.resolve(".testigo/env.sh").writeText("testigo_path_add \"\$HOME/.testigo/cli/current/bin\"    # testigo\n")
+        assertTrue(SetupPlan.envEntries(inspect(env, appHome = active)).any { it is EnvEntry.PathDir && it.tag == ShellEnv.TAG_TESTIGO })
+    }
+
+    @Test
+    fun `sin SHELL usa la terminal del usuario en etc passwd`() {
+        val passwd = tmp.resolve("passwd").also { it.writeText("root:x:0:0:root:/root:/bin/ash\nana:x:1000:1000::/home/ana:/bin/bash\nweb:x:33:33::/var:/usr/sbin/nologin\n") }
+        assertEquals(listOf("/bin/bash", null, null), listOf("ana", "web", "?").map { ShellEnv.loginShell(it, passwd) })
+        assertNull(ShellEnv.loginShell("ana", tmp.resolve("no-existe")))
+
+        fun shell(env: Map<String, String>) = Machine.inspect(
+            env = env, osName = "Linux", arch = "amd64", home = home, appHome = app, maestroVersion = { null },
+            tools = { _, _ -> CommandResult(0, "", "") }, loginShell = { "/bin/bash" },
+        ).shell
+        assertEquals(home.resolve(".bashrc"), shell(clean() - "SHELL").profile)
+        assertEquals(home.resolve(".bashrc"), shell(clean() + ("SHELL" to "")).profile)
+        assertEquals(ShellKind.ZSH, shell(clean()).kind, "la variable manda")
     }
 
     @Test
@@ -291,7 +398,7 @@ class SetupPlanTest {
     fun `en Windows solo revisa`() {
         val state = Machine.inspect(
             env = clean(), osName = "Windows 11", arch = "amd64", home = home, javaVersion = "21", javaHomeProperty = jdk,
-            appHome = app, maestroVersion = { null },
+            appHome = app, maestroVersion = { null }, tools = { _, _ -> CommandResult(0, "", "") },
         )
         assertEquals(emptyList<SetupAction>(), SetupPlan.actions(state))
     }

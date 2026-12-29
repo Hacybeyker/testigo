@@ -344,10 +344,64 @@ class FlowLinterTest {
     }
 
     @Test
-    fun `un YAML invalido no se puede revisar`() {
-        val flow = file("flows/caso.yaml", "appId: com.empresa.app\n---\n- tapOn: [sin cerrar")
+    fun `un YAML invalido no se puede revisar, y dice la causa sin copiar el archivo`() {
+        fun violation(commands: String) = lint(file("flows/caso${commands.hashCode()}.yaml", "appId: com.empresa.app\n---\n$commands")).violations.single()
 
-        assertEquals(listOf(PolicyRule.UNVERIFIABLE), lint(flow).violations.map { it.rule })
+        for ((commands, cause) in listOf(
+            "- tapOn: [sin cerrar" to "falta cerrar una comilla, una llave o un corchete",
+            "- inputText: \${CI ? 'hunter2' : CLAVE}" to "pon entre comillas todo el valor que lleva \${…}",
+            "- runFlow:\n    env: { USUARIO: \${ADMIN} }" to "pon entre comillas todo el valor que lleva \${…}",
+            "- tapOn: hunter2: x" to "hay un «:» de más",
+            "- tapOn:\n    id: a\n    id: hunter2" to "la clave «id» está dos veces",
+            "- tapOn: @hunter2" to "un valor no puede empezar con «@»",
+            "-\tback\n\t- back" to "hay un tabulador",
+            "- tapOn: \"\\d hunter2\"" to "entre comillas dobles, la \\ es especial",
+        )) {
+            val violation = violation(commands)
+            assertEquals(PolicyRule.UNVERIFIABLE, violation.rule)
+            assertTrue(cause in violation.message && "hunter2" !in violation.message, violation.message)
+        }
+        assertEquals(5, violation("- back\n- tapOn: [\"a\", \${B}]").line?.plus(1), "la línea del archivo, no la del bloque")
+    }
+
+    @Test
+    fun `un flow web es violacion, porque Maestro abriria Chrome en esta maquina`() {
+        val flow = file("flows/web.yaml", "appId: com.empresa.app\nurl: https://example.com\n---\n- launchApp")
+
+        val violation = lint(flow).violations.single()
+
+        assertEquals(PolicyRule.EXTERNAL_NETWORK to 2, violation.rule to violation.line)
+        assertTrue("usa `appId`" in violation.message, violation.message)
+    }
+
+    @Test
+    fun `un comando mal armado, que Maestro rechaza, dice la linea y como se corrige`() {
+        fun problems(text: String) = lint(file("flows/caso${text.hashCode()}.yaml", text)).problems.map { "${it.line} ${it.message}" }
+
+        val header = "appId: com.empresa.app\n---\n"
+        assertEquals(listOf("4 id queda al lado de tapOn, como si fuera otro comando"), problems("$header- tapOn:\n  id: x"))
+        assertEquals(listOf("4 clearState queda al lado de launchApp, como si fuera otro comando"), problems("$header- launchApp:\n  clearState: true"))
+        assertEquals(listOf("3 los comandos van en una lista, cada uno con su guion"), problems("${header}tapOn: Hola"))
+        assertEquals(listOf("4 tapOn: no lleva nada después de los dos puntos"), problems("$header- back\n- tapOn:"))
+        assertEquals(listOf("6 id queda al lado de tapOn, como si fuera otro comando"), problems("$header- repeat:\n    commands:\n      - tapOn:\n        id: x"))
+        assertEquals(listOf("4 text queda al lado de tapOn, como si fuera otro comando"), problems("appId: a\nonFlowStart:\n  - tapOn:\n    text: x\n---\n- back"))
+        assertEquals(emptyList<String>(), problems("$header- tapOn: { id: x, optional: true }\n- back\n- launchApp:\n    clearState: true"))
+    }
+
+    @Test
+    fun `un name o unos tags que no se pueden leer detienen la corrida, tambien en un flow que el filtro deja fuera`() {
+        val smoke = file("flows/a.yaml", "appId: a\ntags: smoke\n---\n- back")
+        val nombre = file("flows/b.yaml", "appId: a\nname: [b]\n---\n- back")
+        val roto = file("flows/c.yaml", "appId: a\ntags: [smoke\n---\n- back")
+        val sinTags = file("flows/d.yaml", "appId: a\ntags:\n---\n- tapOn:")
+
+        val problems = FlowLinter().lint(emptyList(), skipped = listOf(smoke, nombre, roto, sinTags)).problems
+
+        assertEquals(listOf(smoke to 2, nombre to 2, roto to 2), problems.map { it.file to it.line }, problems.toString())
+        assertEquals(listOf("tags: [smoke]"), problems.first().snippet)
+        assertTrue("no se pueden leer sus tags" in problems[2].message && "falta cerrar" in problems[2].fix, problems[2].toString())
+        assertEquals(listOf(smoke to 2), lint(smoke).problems.map { it.file to it.line })
+        assertEquals(4, lint(sinTags).problems.single().line, "si va en la corrida, se revisa entero")
     }
 
     @Test
@@ -386,10 +440,9 @@ class FlowLinterTest {
         val sinAppId = file("flows/a.yaml", "# caso\nname: Sin appId\ntags: [smoke]\n---\n- launchApp")
         val sinComandos = file("flows/b.yaml", "appId: com.empresa.app\ntags: [smoke]")
         val vacio = file("flows/c.yaml", "# por hacer")
-        val conUrl = file("flows/d.yaml", "url: https://localhost:3000\n---\n- launchApp")
         val sinComandosTrasSeparador = file("flows/e.yaml", "appId: com.empresa.app\n---\n# luego")
 
-        val result = FlowLinter().lint(listOf(sinAppId, sinComandos, vacio, conUrl, sinComandosTrasSeparador), appId = "com.empresa.app.qa")
+        val result = FlowLinter().lint(listOf(sinAppId, sinComandos, vacio, sinComandosTrasSeparador), appId = "com.empresa.app.qa")
 
         assertEquals(listOf(sinAppId, sinComandos, vacio, sinComandosTrasSeparador), result.problems.map { it.file })
         assertEquals(listOf(2, null, null, null), result.problems.map { it.line })
@@ -407,5 +460,24 @@ class FlowLinterTest {
 
         assertEquals(listOf("appId: com.empresa.app", "---"), lint(sinConfig, otro).problems.single().snippet)
         assertEquals(listOf("appId: ${FlowLinter.PLACEHOLDER_APP_ID}", "---"), lint(sinConfig).problems.single().snippet)
+    }
+
+    @Test
+    fun `cada violacion dice como seguir`() {
+        mapOf(
+            "- assertWithAI: Se ve bien" to "usa assertVisible, assertScreenshot o copyTextFrom",
+            "- runFlow: no_esta.yaml" to "la ruta se busca desde la carpeta de este archivo",
+            "- runFlow: '${'$'}{X}.yaml'" to "escribe la ruta fija; para elegir entre varias, un runFlow con when por cada una",
+            "- runScript: '${'$'}{X}.js'" to "escribe la ruta fija",
+            "- inputText: '${'$'}{fetch(1)}'" to "usa http.get con una URL de localhost o, si es un nombre tuyo, cámbialo",
+            "- inputText: '${'$'}{eval(1)}'" to "quítalo o, si es un nombre tuyo, cámbialo",
+            "- inputText: '${'$'}{x.constructor(1)}'" to "usa la clase por su nombre",
+            "- inputText: '${'$'}{x[\"http\"]}'" to "usa el nombre directo",
+            "- inputText: '${'$'}{globalThis[1]}'" to "usa el nombre directo",
+            "- inputText: '${'$'}{\"a}'" to "corrígelo o escribe esa línea de otra forma",
+        ).forEach { (command, fix) ->
+            val violation = lint(file("a.yaml", "appId: a\n---\n$command")).violations.first()
+            assertTrue(fix in violation.message, "$command: ${violation.message}")
+        }
     }
 }

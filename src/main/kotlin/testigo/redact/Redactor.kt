@@ -44,9 +44,9 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
     private fun parameter(pair: String): String {
         val name = pair.substringBefore('=')
         val value = decoded(pair.substringAfter('=', ""), plus = true)
-        val key = KeyValues.normalizeField(decoded(name, plus = true))
+        val key = rules.keyOf(KeyValues.field(decoded(name, plus = true)))
         return when {
-            key in rules.keys && !KeyValues.isMasked(value) && value !in KeyValues.LITERALS -> "$name=" + KeyValues.mask(key, value, rules)
+            key != null && !KeyValues.isMasked(value) && value !in KeyValues.LITERALS -> "$name=" + KeyValues.mask(key, value, rules)
             else -> changed(value)?.let { "$name=" + encode(it) } ?: pair
         }
     }
@@ -129,14 +129,14 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
     /** Un header con nombre de clave declarada (`Authorization`, `apikey`, `token`) se enmascara entero; los demás se revisan. */
     fun header(name: String, value: String): String = when {
         value.isEmpty() -> value
-        RedactRules.normalize(name) in rules.keys -> MASK
+        rules.keyOf(name) != null -> MASK
         URL_START.containsMatchIn(value) -> url(value)
         else -> text(value)
     }
 
     private fun redact(value: String, ownNumbers: Boolean): String {
         if (!active) return value
-        val parts = JsonParts.of(value, rules) ?: return plain(value)
+        val parts = JsonParts.of(value, rules) ?: return if (HtmlTexts.isHtml(value)) html(value) else plain(value)
         return apply(value, parts.mapNotNull { edit(it, ownNumbers) })
     }
 
@@ -158,12 +158,41 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         }
     }
 
+    private fun html(value: String): String {
+        val masked = apply(value, HtmlTexts.of(value).mapNotNull { part -> changed(part.content)?.let { Edit(part.start, part.end, part.written(it)) } })
+        return apply(masked, TextKeys.xml(masked, rules).filterNot { it.masked }.map { Edit(it.start, it.end, it.replacement) })
+    }
+
     private fun plain(value: String): String {
-        val masked = env.mask(value)
+        // Las tarjetas antes que las claves: una clave podría llevarse solo el primer grupo, y lo que queda ya no es una tarjeta.
+        val masked = TextPatterns.redact(env.mask(value), rules.patterns.intersect(CARDS))
         // Por separado: en `%7B…%7D=` los dos miran el mismo trozo, y de dos cambios encimados solo queda uno.
-        val withoutEnv = withoutParameters(apply(masked, encodedJson(masked)))
+        val withoutParameters = withoutParameters(apply(masked, encodedJson(masked)))
+        val withoutEnv = apply(withoutParameters, LogBlocks.find(withoutParameters, rules).map { Edit(it.start, it.end, it.replacement) })
         val hits = TextKeys.find(withoutEnv, rules).filterNot { it.masked }
-        return TextPatterns.redact(apply(withoutEnv, hits.map { Edit(it.start, it.end, it.replacement) }), rules.patterns)
+        val visible = TextPatterns.redact(apply(withoutEnv, hits.map { Edit(it.start, it.end, it.replacement) }), rules.patterns - CARDS)
+        return apply(visible, encodedValues(visible, rules.patterns).map { it.first })
+    }
+
+    /** Lo que solo se ve decodificando su línea (`token\u003dabc`), con lo que va en su lugar y su regla. */
+    private fun encodedValues(text: String, patterns: Set<TextPattern>): List<Pair<Edit, String>> {
+        val found = mutableListOf<Pair<Edit, String>>()
+        var mark = text.indexOfAny(MARKS)
+        while (mark >= 0) {
+            val start = text.lastIndexOf('\n', mark) + 1
+            val end = text.indexOf('\n', mark).let { if (it < 0) text.length else it }
+            Decoded.of(text.substring(start, end))?.let { line ->
+                fun add(from: Int, to: Int, mask: String, rule: String) {
+                    val written = line.written(from, to)
+                    found += Edit(start + written.first, start + written.last + 1, mask) to rule
+                }
+                env.variables.forEach { variable -> variable.find(line.text).forEach { add(it.first, it.last + 1, ENV_MASK, "variable ${variable.name}") } }
+                TextKeys.find(line.text, rules).filterNot { it.masked }.forEach { hit -> hit.inside(line.text).let { add(it.start, it.end, it.replacement, "clave ${hit.key}") } }
+                TextPattern.entries.filter { it in patterns }.forEach { pattern -> TextPatterns.find(line.text, pattern).forEach { add(it.start, it.end, it.replacement, pattern.label) } }
+            }
+            mark = text.indexOfAny(MARKS, end)
+        }
+        return found
     }
 
     /**
@@ -175,9 +204,20 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         return scan(text, ownNumbers = true).map { (position, rule) -> Finding(lines.of(position), rule) }.distinct().sortedBy { it.line }
     }
 
+    /**
+     * Lo que parece un dato y ninguna regla reconoce con certeza ([PossibleLeaks]). [found]: lo de [leaks]; de esas líneas ya se
+     * avisó.
+     */
+    fun possibleLeaks(text: String, found: List<Finding> = leaks(text)): List<Finding> {
+        val lines = LineIndex(text)
+        val known = found.map { it.line }.toSet()
+        return PossibleLeaks.find(text, rules, ::leaks).map { (position, rule) -> Finding(lines.of(position), rule) }
+            .filter { it.line !in known }.distinct().sortedBy { it.line }
+    }
+
     /** Dónde empieza cada hallazgo y su regla; el de un string de un JSON, donde empieza el string. */
     private fun scan(text: String, ownNumbers: Boolean): List<Pair<Int, String>> {
-        val parts = JsonParts.of(text, rules) ?: return scanPlain(text)
+        val parts = JsonParts.of(text, rules) ?: return if (HtmlTexts.isHtml(text)) scanHtml(text) else scanPlain(text)
         return parts.flatMap { part ->
             when (part) {
                 is JsonPart.Declared -> if (part.hit.masked) emptyList() else listOf(part.start to "clave ${part.hit.key}")
@@ -193,14 +233,20 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         }
     }
 
+    private fun scanHtml(text: String): List<Pair<Int, String>> =
+        HtmlTexts.of(text).flatMap { part -> scan(part.content, ownNumbers = false).map { part.start to it.second } } +
+            TextKeys.xml(text, rules).filterNot { it.masked }.map { it.start to "clave ${it.key}" }
+
     private fun scanPlain(text: String): List<Pair<Int, String>> =
         env.variables.flatMap { variable ->
-            variable.pattern.findAll(text).map { it.range.first }
+            variable.find(text).map { it.first }
                 .filterNot { inOwnLine(text, it) }
-                .map { it to "variable ${variable.name}" }.toList()
+                .map { it to "variable ${variable.name}" }
         } + encodedParameters(text).filter { (_, pair) -> parameter(pair) != pair }.map { (start, pair) -> start to "parámetro ${pair.substringBefore('=')}" } +
             encodedJson(text).map { it.start to "JSON codificado" } +
-            TextKeys.find(text, rules).filterNot { it.masked }.map { it.start to "clave ${it.key}" } + patterns(text)
+            TextKeys.find(text, rules).filterNot { it.masked }.map { it.start to "clave ${it.key}" } +
+            LogBlocks.find(text, rules).filter { it.first }.map { it.start to "clave ${it.key}" } + patterns(text) +
+            encodedValues(text, rules.patterns + RedactRules.ALWAYS_SCANNED).map { (edit, rule) -> edit.start to rule }
 
     /**
      * `#3  GET  200  114 ms` o `Response headers` de `network.txt`: eso lo escribió testigo, no es el valor de una variable
@@ -208,29 +254,44 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
      */
     private fun inOwnLine(text: String, position: Int): Boolean {
         val line = text.lastIndexOf('\n', position - 1) + 1
-        return OWN_LINE.matchesAt(text, line)
+        if (OWN_LINE.matchesAt(text, line) || OWN_PREFIX.matchAt(text, line)?.let { position <= it.range.last } == true) return true
+        val step = OWN_STEP.matchAt(text, line) ?: return false
+        return position !in (step.groups[1] ?: step.groups[2]!!).range
     }
 
     private fun patterns(text: String): List<Pair<Int, String>> =
         TextPatterns.find(text, rules.patterns + RedactRules.ALWAYS_SCANNED).map { (start, pattern) -> start to pattern.label }
 
-    private class Edit(val start: Int, val end: Int, val replacement: String)
+    internal class Edit(val start: Int, val end: Int, val replacement: String)
 
     companion object {
         const val MASK = "***"
         const val ENV_MASK = "****"
-        internal val OWN_LINE = Regex("""─{20,}\n|#\d+  \S+  |\d+ llamadas · |Hora del dispositivo\. |(?:Request|Response) (?:headers|body)(?: \([^)\n]*\))?(?:\n|$)|""" +
-            """  \((?:ninguno registrado|vacío|imagen: no se incluye|binario: Chucker no lo guarda como texto)\)(?:\n|$)|""" +
+        /** De estas líneas, solo el principio es de testigo. */
+        private val OWN_PREFIX = Regex("Error: |Operación: ")
+
+        /** Lo que `network.txt` y el HAR dicen de un body que no está entero. */
+        private const val GAP = """(?:no se guardó como texto(?:: \d+ bytes?)?|(?:Chucker|testigo) (?:no lo guardó(?:: \d+ bytes?)?|guardó (?:\d+ de|solo los primeros) \d+ bytes?)|""" +
+            """la app leyó \d+ de \d+ bytes?|comprimido con (?:br|zstd|compress|otro formato))"""
+        internal val OWN_LINE = Regex("""─{20,}\n|#\d+  \S+  |\d+ llamadas? · |Resumen de |Hora (?:del dispositivo|de esta máquina)\. |Sin leer: |Sin respuesta registrada: |Desde la caché de la app: |Error: errores de GraphQL, en el body|(?:Request|Response) (?:headers|body)(?: \([^)\n]*\))?(?:\n|$)|""" +
+            """  \((?:ninguno registrado|vacío|imagen: no se incluye|$GAP(?:; $GAP)*)\)(?:\n|$)|""" +
             """Para repetirla con curl(?: \([^)\n]*\))?(?:\n|$)|curl(?: (?:-X [A-Z]+|-I|--compressed))* \\\n""")
+
+        /** Una línea de `network-steps.txt`. De la app son solo el título del paso y la ruta de la llamada, en su grupo. */
+        private val OWN_STEP = Regex(""" *(?:paso \d+ · (.*?) · \+\d+\.\d s\b|#\d+ \S+ (.*?) → ).*""")
 
         /** Lo que testigo escribe como valor en `network.har` y `network-summary.json`. */
         private val OWN_WORDS = setOf(
             "testigo", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "1.2", BuildInfo.VERSION,
-            "imagen: no se incluye en el HAR", "cuerpo binario: Chucker no lo guarda como texto",
+            "imagen: no se incluye en el HAR", "disk", "sin hora propia: lleva la de la llamada anterior", "errores de GraphQL",
+            "la app no aceptó el certificado de testigo", "la app habla solo HTTP/2, como gRPC",
+            "el servidor tiene un certificado que esta máquina no reconoce", "el servidor pide un certificado de cliente",
+            "testigo no pudo abrir una conexión segura con el servidor",
+            "no es HTTP", "el build no acepta certificados instalados por el usuario",
         )
 
         /** La hora de una llamada y su versión de HTTP. */
-        private val OWN_TEXT = Regex("""\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z|HTTP/\d(?:\.\d)?""")
+        private val OWN_TEXT = Regex("""\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z|HTTP/\d(?:\.\d)?|$GAP(?:; $GAP)*""")
 
         /** Dónde empieza un JSON codificado sin `clave=` delante: un body entero (`%7B%22password%22…`, o `{%22…` si solo se codificaron las comillas). */
         private val ENCODED_JSON = Regex("""(?<![\w=%.\-])(?:%(?:7[Bb]|5[Bb])|[{\[]%22)""")
@@ -241,6 +302,8 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
 
         /** Un string cortado y ya enmascarado: lo que sigue es de la URL. */
         private const val MASKED_STRING = "%22$MASK"
+        private val CARDS = setOf(TextPattern.CARD)
+        private val MARKS = Decoded.MARKS.toCharArray()
 
         /** De esos, los que `URLEncoder` sí codifica. */
         private const val LITERALS = ":,;@/${'$'}!'(){}[]|^`\\$URL_PARTS"
@@ -251,7 +314,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         /** Sin sanitizar: todo queda tal como salió de la app, Maestro y Chucker. */
         val NONE = Redactor(RedactRules.NONE)
 
-        private fun apply(text: String, edits: List<Edit>): String {
+        internal fun apply(text: String, edits: List<Edit>): String {
             if (edits.isEmpty()) return text
             val out = StringBuilder(text.length)
             var last = 0
@@ -275,75 +338,5 @@ private class LineIndex(text: String) {
     fun of(position: Int): Int {
         val index = starts.binarySearch(position)
         return if (index >= 0) index + 1 else -index - 1
-    }
-}
-
-/** Los patrones de [TextPattern] sobre todo el texto. */
-internal object TextPatterns {
-    private val REGEX: Map<TextPattern, Regex> = mapOf(
-        TextPattern.PRIVATE_KEY to Regex(
-            """-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[^\r\n"]*(?:\r?\n[ \t]*[A-Za-z0-9+/=]{16,}(?=[ \t]*(?:[\r\n"]|\z))){0,200})""",
-        ),
-        TextPattern.BEARER to Regex("""(?i)\b(bearer)([ \t]+)[A-Za-z0-9._~+/-]{20,}=*"""),
-        TextPattern.JWT to Regex("""(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*"""),
-        TextPattern.EMAIL to Regex(
-            """(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+){0,126}\.[A-Za-z]{2,}(?![A-Za-z0-9-])""",
-        ),
-        // Seguidos (13 a 19 dígitos), en grupos de 4 (4111 1111 1111 1111) o como Amex (3782 822463 10005).
-        TextPattern.CARD to Regex(
-            """(?<![0-9A-Za-z])(?:[0-9]{13,19}|[0-9]{4}([ -])[0-9]{4}\1[0-9]{4}\1[0-9]{4}(?:\1[0-9]{3})?|3[47][0-9]{2}([ -])[0-9]{6}\2[0-9]{5})(?![0-9A-Za-z])""",
-        ),
-    )
-
-    fun redact(text: String, patterns: Set<TextPattern>): String =
-        TextPattern.entries.filter { it in patterns }.fold(text) { acc, pattern ->
-            REGEX.getValue(pattern).replace(acc) { match ->
-                if (!valid(pattern, match.value)) match.value else replacement(pattern, match)
-            }
-        }
-
-    fun find(text: String, patterns: Set<TextPattern>): List<Pair<Int, TextPattern>> =
-        TextPattern.entries.filter { it in patterns }.flatMap { pattern ->
-            REGEX.getValue(pattern).findAll(text).filter { valid(pattern, it.value) }.map { it.range.first to pattern }.toList()
-        }
-
-    private fun replacement(pattern: TextPattern, match: MatchResult): String = when (pattern) {
-        TextPattern.BEARER -> match.groupValues[1] + match.groupValues[2] + Redactor.MASK
-        TextPattern.CARD -> Redactor.MASK + match.value.filter { it.isDigit() }.takeLast(4)
-        else -> Redactor.MASK
-    }
-
-    private fun valid(pattern: TextPattern, value: String): Boolean = pattern != TextPattern.CARD || isCard(value.filter { it.isDigit() })
-
-    /**
-     * Prefijo y largo de una marca real, y Luhn. Así no pasan por tarjeta los timestamps en ms (empiezan con 1),
-     * los de vsync en ns (15 dígitos) ni los IDs que caen en Luhn por azar.
-     */
-    internal fun isCard(digits: String): Boolean {
-        val length = digits.length
-        fun prefix(n: Int) = digits.take(n).toInt()
-        val brand = when {
-            digits[0] == '4' -> length == 13 || length == 16 || length == 19 // Visa
-            prefix(2) in 51..55 || prefix(4) in 2221..2720 -> length == 16 // Mastercard
-            prefix(2) == 34 || prefix(2) == 37 -> length == 15 // Amex
-            prefix(4) == 6011 || prefix(2) == 65 || prefix(3) in 644..649 || prefix(2) == 62 -> length in 16..19 // Discover, UnionPay
-            prefix(4) in 3528..3589 -> length in 16..19 // JCB
-            prefix(2) == 36 || prefix(3) in 300..305 -> length == 14 // Diners
-            else -> false
-        }
-        return brand && luhn(digits)
-    }
-
-    private fun luhn(digits: String): Boolean {
-        var sum = 0
-        digits.reversed().forEachIndexed { i, c ->
-            var d = c - '0'
-            if (i % 2 == 1) {
-                d *= 2
-                if (d > 9) d -= 9
-            }
-            sum += d
-        }
-        return sum % 10 == 0
     }
 }

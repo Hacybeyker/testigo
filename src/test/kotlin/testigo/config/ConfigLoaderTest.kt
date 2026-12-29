@@ -118,4 +118,13 @@ class ConfigLoaderTest {
     fun `un --config inexistente es un error`() {
         assertThrows<TestigoException> { ConfigLoader.load(Path.of("no-existe.yaml"), tmp) }
     }
+
+    @Test
+    fun `network hosts acepta una URL, un puerto o un comodin, y se queda con el dominio`() {
+        val written = listOf("http://10.0.2.2:8080/v1", "10.0.2.2", " API.qa.acme.com. ", "*.acme.com", ".acme.com", "https://u:p@pagos.acme.com?x=1", "[::1]:80", "::1", "*", "")
+        assertEquals(listOf("10.0.2.2", "api.qa.acme.com", "acme.com", "pagos.acme.com", "::1"), NetworkConfig(hosts = written).withDomains().hosts)
+
+        val file = tmp.resolve("testigo.yaml").apply { writeText("network:\n  hosts: [\"https://api.acme.com/\"]\n") }
+        assertEquals(listOf("api.acme.com"), ConfigLoader.load(file, tmp).config.network.hosts)
+    }
 }

@@ -3,6 +3,8 @@ package testigo.maestro
 import testigo.TestigoException
 import testigo.policy.MaestroProcess
 import testigo.process.Cleanup
+import testigo.util.userHome
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -22,9 +24,17 @@ data class MaestroTest(
     val report: Path,
     /** `--test-output-dir`: logs, comandos y screenshots de Maestro. */
     val outputDir: Path,
+    /**
+     * `--debug-output`: el registro de la sesión, con lo que el flow escribe en la app, también las contraseñas. Sin esto,
+     * Maestro lo deja en `~/.maestro/tests`, fuera de la evidencia y sin enmascarar.
+     */
+    val sessionDir: Path,
     /** Salida de consola de Maestro. */
     val console: Path,
-    /** El driver se instala en el primer flow de la corrida; los siguientes lo reutilizan. */
+    /**
+     * true en el primer flow de la corrida: Maestro instala su driver y lo quita al cerrarse. Con false lo instala si falta y lo
+     * deja, así que se reutiliza desde el tercero.
+     */
     val reinstallDriver: Boolean,
     val timeout: Duration,
 ) {
@@ -33,6 +43,9 @@ data class MaestroTest(
 
 /** [forced]: no se cerró cuando se le pidió y hubo que matarlo. Ver [MaestroCli.SESSION_TTL]. */
 data class MaestroOutcome(val exitCode: Int, val timedOut: Boolean, val forced: Boolean = false)
+
+/** Maestro está, pero no arranca: `maestro --version` terminó con error o no se pudo ejecutar. Reinstalarlo puede servir. */
+class MaestroNotStarting(message: String) : TestigoException(message)
 
 /** El CLI de Maestro. Siempre se lanza con [MaestroProcess]: entorno local-only y solo `test` o `--version`. */
 class MaestroCli(
@@ -53,6 +66,8 @@ class MaestroCli(
             add(test.report.toString())
             add("--test-output-dir")
             add(test.outputDir.toString())
+            add("--debug-output")
+            add(test.sessionDir.toString())
             if (!test.reinstallDriver) add("--no-reinstall-driver")
             test.env.forEach { (key, value) ->
                 add("-e")
@@ -65,7 +80,11 @@ class MaestroCli(
             .redirectErrorStream(true)
             .redirectOutput(test.console.toFile())
         // Un kill a testigo no le llega a Maestro (Ctrl+C en la terminal, sí): sin esto seguiría tocando el dispositivo.
-        val process = Cleanup.start(builder::start) { close(it.toHandle(), closeGrace) }
+        val process = try {
+            Cleanup.start(builder::start) { close(it.toHandle(), closeGrace) }
+        } catch (e: IOException) {
+            throw TestigoException("No se pudo ejecutar Maestro: ${e.message}. Revísalo con testigo doctor.")
+        }
         onStart(process.toHandle())
         try {
             if (!process.waitFor(test.timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) {
@@ -79,18 +98,35 @@ class MaestroCli(
     }
 
     /** Versión instalada, por ejemplo `2.11.0`; null si no se pudo leer. */
-    fun version(timeout: Duration = 1.minutes): String? {
+    fun version(timeout: Duration = 1.minutes): String? = try {
+        checkedVersion(timeout)
+    } catch (e: TestigoException) {
+        null
+    }
+
+    /** Como [version], pero si no se pudo leer lanza el motivo: un [MaestroNotStarting] si Maestro no arranca. */
+    fun checkedVersion(timeout: Duration = 1.minutes): String {
         val output = Files.createTempFile("testigo-maestro-", ".txt")
         try {
-            val process = MaestroProcess.builder(executable.toString(), listOf("--version"))
-                .redirectErrorStream(true)
-                .redirectOutput(output.toFile())
-                .start()
+            val process = try {
+                MaestroProcess.builder(executable.toString(), listOf("--version"))
+                    .redirectErrorStream(true)
+                    .redirectOutput(output.toFile())
+                    .start()
+            } catch (e: IOException) {
+                throw MaestroNotStarting(e.message ?: "no se pudo ejecutar")
+            }
             if (!process.waitFor(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) {
                 process.destroyForcibly()
-                return null
+                throw TestigoException("no respondió en ${timeout.inWholeSeconds} s")
             }
-            return Regex("\\d+\\.\\d+\\.\\d+").findAll(output.readText()).lastOrNull()?.value
+            val text = output.readText()
+            if (process.exitValue() != 0) {
+                // La primera línea es la causa: las que siguen son consejos o un stack trace.
+                val cause = text.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("Picked up ") && !it.startsWith("WARNING: ") }
+                throw MaestroNotStarting("terminó con código ${process.exitValue()}" + (cause?.let { ": $it" } ?: ", sin decir por qué"))
+            }
+            return Regex("\\d+\\.\\d+\\.\\d+").findAll(text).lastOrNull()?.value ?: throw TestigoException("no dijo su versión")
         } finally {
             output.deleteIfExists()
         }
@@ -130,7 +166,7 @@ class MaestroCli(
          */
         fun locate(
             env: Map<String, String> = System.getenv(),
-            home: Path = Path.of(System.getProperty("user.home")),
+            home: Path = userHome(env),
             osName: String = System.getProperty("os.name"),
         ): MaestroCli {
             val names = if (osName.startsWith("Windows", ignoreCase = true)) {

@@ -1,8 +1,10 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import javax.inject.Inject
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -22,6 +24,8 @@ java {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
+        // jvmTarget solo elige el bytecode: sin esto compila una API de un Java más nuevo, y falla recién en un Java 17.
+        freeCompilerArgs.add("-Xjdk-release=17")
     }
 }
 
@@ -79,6 +83,47 @@ abstract class GenerateBuildInfo : DefaultTask() {
                 "package testigo\n\ninternal const val GENERATED_VERSION = \"${appVersion.get()}\"\n",
         )
     }
+}
+
+/**
+ * El autocompletado de bash y zsh, que escribe el propio CLI: Clikt lo muestra si existe `_TESTIGO_COMPLETE`. Se genera aquí y no
+ * al abrir la terminal, porque arrancar la JVM en cada una la haría más lenta.
+ */
+abstract class GenerateCompletions @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:Classpath
+    abstract val classpath: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val output: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        write("bash", script("bash"))
+        // compinit revisa todas las carpetas de autocompletado y tarda: ~/.testigo/env.sh lo usa solo si el perfil ya lo llamó.
+        val compinit = "autoload -Uz compinit\ncompinit\n"
+        val zsh = script("zsh")
+        check(compinit in zsh) { "El autocompletado de zsh ya no llama a compinit: cambió la plantilla de Clikt." }
+        write("zsh", zsh.replace(compinit, ""))
+    }
+
+    private fun script(shell: String): String {
+        val text = ByteArrayOutputStream()
+        exec.javaexec {
+            classpath = this@GenerateCompletions.classpath
+            mainClass.set("testigo.MainKt")
+            jvmArgs("-Dstdout.encoding=UTF-8", "-Dsun.stdout.encoding=UTF-8")
+            environment("_TESTIGO_COMPLETE", shell)
+            standardOutput = text
+        }
+        return text.toString(Charsets.UTF_8)
+    }
+
+    private fun write(shell: String, text: String) = output.get().file("testigo.$shell").asFile.writeText(text)
+}
+
+val generateCompletions = tasks.register<GenerateCompletions>("generateCompletions") {
+    classpath.from(sourceSets.main.map { it.runtimeClasspath })
+    output.set(layout.buildDirectory.dir("generated/completions"))
 }
 
 // La versión se cambia solo en `version`, arriba: el código la recibe generada en build/generated/.
@@ -145,6 +190,7 @@ distributions {
     main {
         contents {
             from(downloadBundletool) { into("tools") }
+            from(generateCompletions) { into("completions") }
             from("README.md")
             from("CHANGELOG.md")
             from("LICENSE")

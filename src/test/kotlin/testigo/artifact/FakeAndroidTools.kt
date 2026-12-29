@@ -31,6 +31,9 @@ class FakeAndroidTools(val adb: Path, val java: Path) : CommandRunner {
     /** El teléfono pide confirmar la instalación y nadie toca Instalar (MIUI sin «Instalar vía USB»). */
     var userRestricted = false
 
+    /** Lo que dice adb antes de instalar, si primero probó la instalación incremental y falló. */
+    var incrementalFailure = ""
+
     /** Idioma del dispositivo: entra en sus características, y de ahí en los APKs que bundletool saca del AAB. */
     var locale = "en-US"
 
@@ -86,19 +89,19 @@ class FakeAndroidTools(val adb: Path, val java: Path) : CommandRunner {
 
     private fun install(): CommandResult {
         if (userRestricted) {
-            return CommandResult(1, "", "adb: failed to install app.apk: Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]")
+            return CommandResult(1, incrementalFailure, "adb: failed to install app.apk: Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]")
         }
         val current = signatures[artifactPackage]
         if (current != null && current != artifactSignature) {
             return CommandResult(
                 1,
-                "",
+                incrementalFailure,
                 "adb: failed to install app.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Package $artifactPackage signatures do not match]",
             )
         }
         installed[artifactPackage] = "2026-10-16 10:00:%02d".format(clock++)
         signatures[artifactPackage] = artifactSignature
-        return ok("Performing Streamed Install\nSuccess\n")
+        return ok(incrementalFailure + "Performing Streamed Install\nSuccess\n")
     }
 
     private fun bundletool(args: List<String>): CommandResult {

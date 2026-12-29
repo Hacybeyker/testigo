@@ -14,7 +14,7 @@ class StepNetworkTest {
 
     /** El reloj del dispositivo va 100 ms adelante del de la máquina: [host] es la hora de la máquina. */
     private fun call(id: Int, method: String, path: String, host: Long, status: Int? = 200, took: Long? = 120) =
-        NetworkCall(id, method, path, status, took, requestMs = host + 100, failed = status == null || status >= 400)
+        NetworkCall(id, method, path, status, took, requestMs = host + 100, failed = (status ?: 0) >= 400, pending = status == null)
 
     private val calls = listOf(
         call(1, "GET", "/config", host = 1_500),
@@ -57,8 +57,17 @@ class StepNetworkTest {
         assertTrue("  paso 4 · inputText · +2.0 s · 0.3 s · sin llamadas" in text, text)
         assertTrue("paso 8 · assertNotVisible \"Cargando\" [sin_spinner] · +42.2 s · 0.1 s · FALLÓ · sin llamadas" in text, text)
         assertTrue("#6 PUT /x → 500 · 120 ms" in text && "· error" in text, text)
-        assertTrue("Fuera de los pasos (1)\n  #5 GET /late → sin respuesta" in text, text)
+        assertTrue("Fuera de los pasos (1)\n  #5 GET /late → sin terminar" in text, text)
         assertFalse("Secreto123" in text, "el texto de inputText nunca sale")
+    }
+
+    @Test
+    fun `un paso opcional que fallo y uno que se salto no parecen los que pasaron`() {
+        val changed = steps.map { if (it.sequence == 5) it.copy(status = "WARNED") else if (it.sequence == 3) it.copy(status = "SKIPPED") else it }
+        val text = StepNetwork.render("login", changed, calls, clock)!!
+
+        assertTrue("· 8.0 s · falló, pero es opcional · 1 llamada" in text, text)
+        assertTrue(text.lines().single { "paso 3 · runFlow" in it }.contains(" · se saltó · "), text)
     }
 
     @Test
@@ -82,5 +91,16 @@ class StepNetworkTest {
     fun `sin pasos o sin llamadas no hay archivo`() {
         assertNull(StepNetwork.render("login", emptyList(), calls, clock))
         assertNull(StepNetwork.render("login", steps, emptyList(), clock))
+    }
+
+    @Test
+    fun `una llamada sin hora no se le carga a ningun paso, y con el proxy no hay dos relojes`() {
+        val cached = call(7, "GET", "/config", host = 1_500, took = null).copy(requestMs = null, cached = true)
+        val login = call(8, "POST", "/graphql", host = 1_400).copy(operation = "Login")
+        val text = StepNetwork.render("login", steps, listOf(cached, login), ClockOffset.NONE)!!
+
+        assertTrue("# Los pasos y las llamadas llevan la hora de esta máquina." in text, text)
+        assertTrue("#8 POST /graphql (Login) → 200 · 120 ms · +" in text, text)
+        assertTrue(text.endsWith("Sin hora: no se sabe en qué paso (1)\n  #7 GET /config → 200 · desde la caché\n"), text)
     }
 }

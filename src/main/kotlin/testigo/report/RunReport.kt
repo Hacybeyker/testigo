@@ -3,12 +3,14 @@ package testigo.report
 import testigo.BuildInfo
 import testigo.android.DeviceInfo
 import testigo.artifact.ArtifactInfo
+import testigo.logs.CrashLog
 import testigo.maestro.FlowExecutor
 import testigo.maestro.FlowResult
 import testigo.maestro.FlowStatus
 import testigo.maestro.RunResult
 import testigo.network.NetworkSummary
 import testigo.redact.EvidenceStatus
+import testigo.redact.Leak
 import testigo.redact.Redactor
 import testigo.util.Json
 import testigo.util.displayFrom
@@ -40,27 +42,40 @@ object RunReport {
     private const val MAX_ALERTS_PER_FLOW = 20
     private const val MAX_RUNS_PER_NOTE = 5
     private const val MAX_ALERTS_IN_CELL = 2
+    private const val MAX_POSSIBLE = 5
+
+    /** `login #2`: en GitHub, `#2` es un enlace a otro issue. */
+    private val ROUND = Regex(""" #(\d+)$""")
 
     fun write(result: RunResult, context: RunContext, cwd: Path, redactor: Redactor): RunReportFiles {
-        val summary = result.dir.resolve("summary.md").also { it.writeText(redactor.text(summary(result, context, cwd))) }
+        val summary = result.dir.resolve("summary.md").also { it.writeText(summary(result, context, cwd, redactor)) }
         val metadata = result.dir.resolve("metadata.json")
             .also { it.writeText(redactor.document(Json.write(metadata(result, context, cwd)))) }
         val junit = if (context.ci) result.dir.resolve("junit.xml").also { it.writeText(junit(result, redactor)) } else null
         return RunReportFiles(summary, metadata, junit)
     }
 
-    internal fun summary(result: RunResult, context: RunContext, cwd: Path): String = buildString {
+    /** Se enmascara cada valor y no el texto ya armado: una variable `COD=404` no es el status de una alerta. */
+    internal fun summary(result: RunResult, context: RunContext, cwd: Path, redactor: Redactor = Redactor.NONE): String = buildString {
+        fun text(value: String) = Markdown.text(redactor.text(value))
+        fun cell(value: String) = Markdown.cell(redactor.text(value))
+        fun label(flow: FlowResult) = if (result.repeat > 1) "${text(flow.title)} (ronda ${flow.attempt})" else text(flow.title)
         val git = context.git
         val app = context.app.let { a ->
             listOfNotNull(a.packageName, a.versionName, a.versionCode?.let { "($it)" }).joinToString(" ")
         }
-        val title = listOfNotNull("E2E", git?.ticket, git?.commit, app, context.app.artifact.format.label)
+        val title = listOfNotNull("E2E") + listOfNotNull(git?.ticket, git?.commit, app).map(::text) + context.app.artifact.format.label
         appendLine("## ${title.joinToString(" · ")}")
-        val device = context.device.let { d -> "${d.model} · Android ${d.androidRelease}" + (d.sdk?.let { " (API $it)" } ?: "") }
+        val device = context.device.let { d -> "${text(d.model.orEmpty())} · Android ${d.androidRelease}" + (d.sdk?.let { " (API $it)" } ?: "") }
         appendLine((listOf(device, "perfil ${context.profile}") + outcome(result) + FlowExecutor.format(result.duration)).joinToString(" · "))
         appendLine()
         result.aborted?.let { reason ->
-            appendLine("**Corrida interrumpida:** ${cell(reason)}" + if (result.notRun > 0) " No corrieron ${quantity(result.notRun, "corrida", "corridas")}." else "")
+            appendLine("**Corrida interrumpida:** ${text(reason)}" + if (result.notRun > 0) " ${if (result.notRun == 1) "No corrió" else "No corrieron"} ${quantity(result.notRun, "corrida", "corridas")}." else "")
+            appendLine()
+        }
+        result.interrupted?.let { flow ->
+            val folder = result.dir.relativize(flow.dir).toString().replace('\\', '/')
+            appendLine("**Quedó a medias:** ${label(flow)}, a los ${FlowExecutor.format(flow.duration)}" + (flow.reason?.let { ": ${text(it.lines().first())}" } ?: "") + ". Lo que se pudo guardar está en `$folder/`.")
             appendLine()
         }
         if (result.repeat > 1) {
@@ -68,10 +83,10 @@ object RunReport {
             appendLine("| --- | --- | --- | --- | --- |")
             result.stability.forEach { flow ->
                 val runs = flow.runs.joinToString(" ") { if (it.status == FlowStatus.PASSED) "✅" else "❌" }
-                val alerts = alertsCell(flow.runs.flatMap { run -> alertItems(run).map { "#${run.attempt} $it" } })
+                val alerts = alertsCell(flow.runs.flatMap { run -> alertItems(run, redactor).map { "ronda ${run.attempt}: $it" } })
                 appendLine(
-                    "| ${cell(flow.name)} | $runs | ${flow.passed}/${flow.runs.size} ${flow.label} | " +
-                        "${FlowExecutor.format(flow.meanDuration)} | ${cell(alerts)} |",
+                    "| ${cell(flow.title)} | $runs | ${flow.passed}/${flow.runs.size} ${flow.label} | " +
+                        "${FlowExecutor.format(flow.meanDuration)} | $alerts |",
                 )
             }
         } else {
@@ -80,7 +95,7 @@ object RunReport {
             result.flows.forEach { flow ->
                 val status = if (flow.status == FlowStatus.PASSED) "✅" else "❌"
                 val requests = flow.network?.summary?.requests?.toString() ?: "—"
-                appendLine("| ${cell(flow.name)} | $status | ${FlowExecutor.format(flow.duration)} | $requests | ${cell(alertsCell(alertItems(flow)))} |")
+                appendLine("| ${cell(flow.title)} | $status | ${FlowExecutor.format(flow.duration)} | $requests | ${alertsCell(alertItems(flow, redactor))} |")
             }
         }
 
@@ -88,28 +103,29 @@ object RunReport {
         if (failed.isNotEmpty()) {
             appendLine()
             appendLine("### Por qué falló")
-            failed.forEach { flow -> appendLine("- **${cell(result.label(flow))}**: ${cell(flow.reason!!.lines().first())}") }
+            failed.forEach { flow -> appendLine("- **${label(flow)}**: ${text(flow.reason!!.lines().first())}") }
         }
 
         val withDeviceNote = result.flows.filter { it.deviceNote != null }
         if (withDeviceNote.isNotEmpty()) {
             appendLine()
             appendLine("### Dispositivo")
-            withDeviceNote.forEach { flow -> appendLine("- **${cell(result.label(flow))}**: ${cell(flow.deviceNote!!)}") }
+            withDeviceNote.forEach { flow -> appendLine("- **${label(flow)}**: ${text(flow.deviceNote!!)}") }
         }
 
         if (result.missing.isNotEmpty()) {
             appendLine()
             appendLine("### Evidencia que falta")
             result.missing.forEach { missing ->
+                val names = missing.runs.map { text(it.replace(ROUND, " (ronda $1)")) }
                 val others = missing.runs.size - MAX_RUNS_PER_NOTE
                 val runs = when {
-                    missing.runs.size == result.flows.size && result.flows.size > 1 ->
+                    missing.runs.size == result.saved.size && result.saved.size > 1 ->
                         if (result.notRun > 0) "en todos los que corrieron" else "en todos"
-                    others > 0 -> missing.runs.take(MAX_RUNS_PER_NOTE).joinToString() + " y $others más"
-                    else -> missing.runs.joinToString()
+                    others > 0 -> names.take(MAX_RUNS_PER_NOTE).joinToString() + " y $others más"
+                    else -> names.joinToString()
                 }
-                appendLine("- **${missing.what}** (${cell(runs)}): ${cell(missing.reason.lines().first())}")
+                appendLine("- **${missing.what}** ($runs): ${text(missing.reason.lines().first())}")
             }
         }
 
@@ -117,13 +133,13 @@ object RunReport {
             val alerts = flow.network?.summary?.alerts.orEmpty()
             if (alerts.isEmpty()) return@forEach
             appendLine()
-            appendLine("### Alertas de red · ${cell(result.label(flow))}")
+            appendLine("### Alertas de red · ${label(flow)}")
             appendLine("| Método | Endpoint | Status | Veces | Tiempo máx |")
             appendLine("| --- | --- | --- | --- | --- |")
             val groups = groups(alerts)
             groups.take(MAX_ALERTS_PER_FLOW).forEach { group ->
                 val time = group.maxMs?.let { "$it ms" + if (group.slow) " (lenta)" else "" } ?: "—"
-                appendLine("| ${group.method} | ${cell(group.endpoint)} | ${group.status} | ${group.count} | $time |")
+                appendLine("| ${cell(group.method)} | ${cell(group.endpoint)} | ${group.status} | ${group.count} | $time |")
             }
             if (groups.size > MAX_ALERTS_PER_FLOW) {
                 appendLine()
@@ -137,19 +153,20 @@ object RunReport {
         appendLine()
         appendLine(
             when (result.evidenceStatus) {
-                EvidenceStatus.OK -> "Evidencia sanitizada (`--redact`), sin hallazgos en el leak scan." + when (val count = result.unscanned) {
+                EvidenceStatus.OK -> "Evidencia sanitizada (`--redact`), sin hallazgos ${if (possible(result).isEmpty()) "" else "seguros "}en el leak scan." + when (val count = result.unscanned) {
                     0 -> ""
                     1 -> " Trae 1 imagen o video, que no se puede enmascarar: míralo antes de compartirla."
                     else -> " Trae $count imágenes o videos, que no se pueden enmascarar: míralos antes de compartirla."
-                }
+                } + possibleNote(result)
                 EvidenceStatus.NO_APTA ->
                     "**Evidencia NO APTA:** el leak scan encontró ${quantity(result.leaks.size, "dato", "datos")} sin enmascarar. No la compartas." +
-                        result.leakAdvice.let { advice -> advice.line?.let { " Para enmascarar ${advice.missing.joinToString()}: `$it` en `redact`, en `testigo.yaml`." } }.orEmpty()
+                        result.leakAdvice.let { advice -> advice.line?.let { " Para enmascarar ${advice.missing.joinToString()}: `$it` en `redact`, en `testigo.yaml`." } }.orEmpty() +
+                        possibleNote(result)
                 EvidenceStatus.SIN_SANITIZAR ->
                     "Evidencia sin sanitizar: trae tokens y datos tal cual. Para compartirla fuera del equipo, corre con `--redact`."
             },
         )
-        appendLine("Carpeta: `${result.dir.displayFrom(cwd)}`")
+        appendLine("Carpeta: ${Markdown.code(redactor.text(result.dir.displayFrom(cwd)))}")
     }
 
     /**
@@ -200,7 +217,7 @@ object RunReport {
             )
         },
         "device" to context.device.let {
-            linkedMapOf("serial" to it.serial, "model" to it.model, "android" to it.androidRelease, "sdk" to it.sdk)
+            linkedMapOf("serial" to it.serial, "model" to it.model, "android" to it.androidRelease, "sdk" to it.sdk, "user" to it.user)
         },
         "tools" to linkedMapOf(
             "runner" to BuildInfo.VERSION,
@@ -221,6 +238,7 @@ object RunReport {
         if (result.aborted != null) {
             put("aborted", result.aborted)
             put("not_run", result.notRun)
+            put("interrupted", result.interrupted?.let { flow(it, result, cwd) + ("status" to "interrupted") })
         }
     }
 
@@ -237,36 +255,60 @@ object RunReport {
             "timeout_screenshot" to flow.screenshot?.let { runDir.relativize(it).toString() },
             "device_note" to flow.deviceNote,
             "crash" to flow.crash,
+            "anr" to flow.anr,
             "network" to summary?.let {
                 linkedMapOf(
                     "requests" to it.requests,
                     "failed" to it.failed,
                     "slow" to it.slow,
+                    "pending" to it.pending,
+                    "cancelled" to it.cancelled,
+                    "cached" to it.cached,
                     "alerts" to it.alerts.map { alert ->
                         linkedMapOf(
                             "method" to alert.method,
                             "host" to alert.host,
                             "path" to alert.path,
+                            "operation" to alert.operation,
                             "status" to alert.status,
                             "duration_ms" to alert.durationMs,
                             "error" to alert.error,
                             "slow" to alert.slow,
                             "error_type" to alert.errorType,
+                            "pending" to alert.pending,
+                            "cancelled" to alert.cancelled,
+                            "incomplete" to alert.incomplete,
                         )
                     },
                 )
             },
+            "evidence_note" to flow.evidenceNote,
             "network_note" to flow.network?.note,
             "logs_note" to flow.logsNote,
             "video_note" to flow.videoNote,
             "videos" to flow.videos.map { runDir.relativize(it).toString() },
-            "leaks" to flow.leaks.map { linkedMapOf("file" to it.file.toString(), "line" to it.line, "rule" to it.rule) },
+            "leaks" to flow.leaks.map(::leak),
+            "possible_leaks" to flow.possibleLeaks.map(::leak),
         ).apply {
             if (result.repeat > 1) {
                 put("attempt", flow.attempt)
                 put("dir", runDir.relativize(flow.dir).toString().replace('\\', '/'))
             }
         }
+    }
+
+    private fun leak(leak: Leak): Map<String, Any?> = linkedMapOf("file" to leak.file.toString(), "line" to leak.line, "rule" to leak.rule)
+
+    /** Lo que parece un dato y no es seguro, con la carpeta de su flow: `login/logcat.txt:12`. */
+    private fun possible(result: RunResult): List<String> = result.saved.flatMap { flow ->
+        flow.possibleLeaks.map { result.dir.relativize(flow.dir).toString().replace('\\', '/') + "/" + it.place }
+    }
+
+    private fun possibleNote(result: RunResult): String {
+        val places = possible(result).ifEmpty { return "" }
+        val more = if (places.size > MAX_POSSIBLE) " y ${places.size - MAX_POSSIBLE} más" else ""
+        return " Trae ${quantity(places.size, "dato posible", "datos posibles")}, sin confirmar: ${if (places.size == 1) "míralo" else "míralos"} antes de compartirla " +
+            "(${places.take(MAX_POSSIBLE).joinToString { Markdown.code(it) }}$more)."
     }
 
     /** JUnit para CI: un testcase por flow; un flow que falló lleva su motivo. */
@@ -280,7 +322,9 @@ object RunReport {
         appendLine(""" timestamp="${result.startedAt.toLocalDateTime().withNano(0).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)}">""")
         result.flows.forEach { flow ->
             val classname = "testigo." + flow.flow.path.fileName.toString().substringBeforeLast('.')
-            val open = """  <testcase name="${value(result.label(flow))}" classname="${value(classname)}" time="${seconds(flow.duration.inWholeMilliseconds)}""""
+            // El de la carpeta, que no cambia: así CI reconoce el mismo caso en cada corrida.
+            val name = flow.name + if (result.repeat > 1) " #${flow.attempt}" else ""
+            val open = """  <testcase name="${value(name)}" classname="${value(classname)}" time="${seconds(flow.duration.inWholeMilliseconds)}""""
             if (flow.status == FlowStatus.PASSED) {
                 appendLine("$open/>")
             } else {
@@ -306,8 +350,9 @@ object RunReport {
         val status: String,
         val count: Int,
         val maxMs: Long?,
-        val error: Boolean,
         val slow: Boolean,
+        /** Lo único que tienen es que tardaron. */
+        val onlySlow: Boolean,
     )
 
     private fun groups(alerts: List<NetworkSummary.Alert>): List<AlertGroup> {
@@ -319,18 +364,19 @@ object RunReport {
                 status = key.third,
                 count = calls.size,
                 maxMs = calls.mapNotNull { it.durationMs }.maxOrNull(),
-                error = calls.any { it.error },
                 slow = calls.any { it.slow },
+                onlySlow = calls.all { it.onlySlow },
             )
         }
     }
 
-    /** `crash: IllegalStateException`, `GET /3/movie/0 → 404 ×3`. */
-    private fun alertItems(flow: FlowResult): List<String> = buildList {
-        flow.crash?.let { add("crash: " + it.substringBefore(':').substringAfterLast('.')) }
+    /** `crash: IllegalStateException`, `ANR`, `GET /3/movie/0 → 404 ×3`. */
+    private fun alertItems(flow: FlowResult, redactor: Redactor): List<String> = buildList {
+        flow.crash?.let { add(Markdown.cell("crash: " + CrashLog.label(it))) }
+        if (flow.anr != null) add("ANR")
         groups(flow.network?.summary?.alerts.orEmpty()).forEach { group ->
-            val outcome = if (group.error) group.status else "${group.maxMs} ms"
-            add("${group.method} ${group.endpoint} → $outcome" + if (group.count > 1) " ×${group.count}" else "")
+            val outcome = if (group.onlySlow) "${group.maxMs} ms" else group.status
+            add(Markdown.cell("${group.method} ${redactor.text(group.endpoint)} → $outcome") + if (group.count > 1) " ×${group.count}" else "")
         }
     }
 
@@ -342,10 +388,7 @@ object RunReport {
     }
 
     private fun endpoint(alert: NetworkSummary.Alert, withHost: Boolean): String =
-        (if (withHost) alert.host else "") + alert.path.ifEmpty { "/" }
-
-    /** Una celda de tabla Markdown: sin saltos de línea y con `|` escapado. */
-    private fun cell(text: String): String = text.replace("\r", "").replace('\n', ' ').replace("|", "\\|")
+        (if (withHost) alert.host else "") + alert.endpoint
 
     private fun xml(text: String): String = text
         .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")

@@ -11,13 +11,17 @@ import kotlin.time.Duration.Companion.minutes
 object BinaryOutput {
     /** true si [command] terminó bien, a tiempo, y escribió algo en [target]. */
     fun save(command: List<String>, target: Path, timeout: Duration = 2.minutes): Boolean {
-        val process = ProcessBuilder(command)
+        val builder = ProcessBuilder(command)
             .redirectOutput(target.toFile())
             .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
-        if (!process.waitFor(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) {
-            process.destroyForcibly()
-            return false
+        val process = Cleanup.startCommand(builder::start) { it.destroyForcibly() }
+        try {
+            if (!process.waitFor(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) {
+                process.destroyForcibly()
+                return false
+            }
+        } finally {
+            Cleanup.unregister(process)
         }
         return process.exitValue() == 0 && target.isRegularFile() && target.fileSize() > 0
     }

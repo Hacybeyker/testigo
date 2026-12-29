@@ -1,6 +1,7 @@
 package testigo.logs
 
 import testigo.TestigoException
+import testigo.process.Cleanup
 import testigo.process.CommandResult
 import testigo.process.CommandRunner
 import testigo.redact.RedactRules
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -59,13 +61,69 @@ class LogCaptureTest {
         assertEquals("signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0", CrashLog.summary(CrashLog.extract(buffer, "com.empresa.app")!!))
     }
 
-    /** adb simulado: devuelve [crash] para `logcat -b crash` y anota cada comando. */
-    private class FakeAdb(private val crash: String) : CommandRunner {
+    private fun java(pid: Int, process: String, vararg trace: String) =
+        (listOf("FATAL EXCEPTION: main", "Process: $process, PID: $pid") + trace)
+            .joinToString("\n") { "10-16 15:10:05.200  $pid  $pid E AndroidRuntime: $it" }
+
+    @Test
+    fun `el resumen trae la excepcion aunque este ofuscada, y su causa si el mensaje no la repite`() {
+        assertEquals("b4.f: HTTP 500", CrashLog.summary(java(1, "com.empresa.app", "b4.f: HTTP 500", "\tat a.b.c(SourceFile:1)")))
+
+        // Android 17 ya no repite la causa en el mensaje; antes sí.
+        val service = "java.lang.RuntimeException: Unable to start service com.empresa.app.Sync@1 with Intent { cmp=com.empresa.app/.Sync }"
+        val causes = arrayOf("\tat android.app.ActivityThread.x(ActivityThread.java:1)", "Caused by: java.io.IOException: red", "Caused by: java.lang.IllegalStateException: sin token")
+        val summary = CrashLog.summary(java(1, "com.empresa.app", service, *causes))
+        assertEquals("$service · causa: java.lang.IllegalStateException: sin token", summary)
+        assertEquals("IllegalStateException", CrashLog.label(summary))
+        val repeated = "java.lang.RuntimeException: Unable to start activity: java.lang.IllegalStateException: sin token"
+        assertEquals(repeated, CrashLog.summary(java(1, "com.empresa.app", repeated, *causes)))
+    }
+
+    @Test
+    fun `con dos crashes, la causa es la del primero`() {
+        val twice = java(1, "com.empresa.app", "a.b: uno") + "\n" + java(2, "com.empresa.app", "a.c: dos", "Caused by: a.d: tres")
+
+        assertEquals("a.b: uno", CrashLog.summary(twice))
+    }
+
+    @Test
+    fun `un crash nativo trae la senal y el mensaje con el que aborto`() {
+        val buffer = """
+            10-16 15:20:00.000  7777  7777 F DEBUG   : pid: 6666, tid: 6666, name: empresa.app  >>> com.empresa.app <<<
+            10-16 15:20:00.000  7777  7777 F DEBUG   : signal 6 (SIGABRT), code -1 (SI_QUEUE), fault addr --------
+            10-16 15:20:00.000  7777  7777 F DEBUG   : Abort message: 'sin memoria'
+        """.trimIndent()
+
+        val summary = CrashLog.summary(buffer)
+        assertEquals("signal 6 (SIGABRT), code -1 (SI_QUEUE), fault addr -------- · Abort message: 'sin memoria'", summary)
+        assertEquals("signal 6 (SIGABRT)", CrashLog.label(summary))
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `un proceso de la app con otro nombre se reconoce por su uid`() {
+        val own = java(7001, "com.otro.nombre", "a.b: boom")
+        val adb = FakeAdb(crash = java(4321, "com.otra.app", "x.y: ajeno") + "\n" + own, own = own)
+
+        val outcome = outcome(adb)
+
+        assertEquals("a.b: boom", outcome.crash)
+        assertFalse(outcome.crashFile!!.readText().contains("com.otra.app"))
+    }
+
+    /** adb simulado: devuelve [crash] para `logcat -b crash`, u [own] si se pide solo lo de la app, y anota cada comando. */
+    private class FakeAdb(private val crash: String, private val own: String = "") : CommandRunner {
         val commands = mutableListOf<List<String>>()
 
         override fun run(command: List<String>, timeout: Duration): CommandResult {
             commands += command
-            return CommandResult(0, if ("-g" in command) EMULATOR_SIZES else if ("-d" in command && "crash" in command) crash else "", "")
+            val stdout = when {
+                "-g" in command -> EMULATOR_SIZES
+                "crash" !in command -> ""
+                command.any { it.startsWith("--uid=") } -> own
+                else -> crash
+            }
+            return CommandResult(0, stdout, "")
         }
     }
 
@@ -110,14 +168,14 @@ class LogCaptureTest {
 
     @Test
     @DisabledOnOs(OS.WINDOWS)
-    fun `sin crash no hay crash txt, y en Android 9 no se filtra por uid`() {
+    fun `sin crash no hay crash txt, y en Android 11 no se filtra por uid`() {
         val launched = mutableListOf<List<String>>()
         val capture = LogCapture(
             adb = Path.of("/sdk/platform-tools/adb"),
             serial = "NJ4",
             packageName = "com.empresa.app",
             uid = 10234,
-            sdk = 28,
+            sdk = 30,
             runner = FakeAdb(""),
             startProcess = { command, output ->
                 launched += command
@@ -175,7 +233,7 @@ class LogCaptureTest {
 
         val sizes = adb.logcat.filter { "-G" in it }
         assertEquals(
-            listOf(listOf("logcat", "-G", "16M"), listOf("logcat", "-b", "main,system", "-G", "256K")),
+            listOf(listOf("logcat", "-G", "16M"), listOf("logcat", "-b", "main", "-b", "system", "-G", "256K")),
             sizes,
             "sube a 16M y vuelve a los 256 KiB que tenía",
         )
@@ -193,6 +251,65 @@ class LogCaptureTest {
         assertTrue(outcome.note!!.contains("no dejó agrandar el buffer"), outcome.note)
         assertEquals(1, adb.commands.count { "-G" in it }, "no intenta restaurar lo que no cambió")
         assertTrue(outcome.logcat!!.exists(), "la captura sigue funcionando")
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `si adb no contesta al agrandar el buffer tambien lo avisa`() {
+        val outcome = outcome { command, _ ->
+            if ("16M" in command) throw TestigoException("adb logcat no terminó en 30s.")
+            CommandResult(0, if ("-g" in command) EMULATOR_SIZES else "", "")
+        }
+
+        assertTrue(outcome.note!!.contains("no dejó agrandar el buffer"), outcome.note)
+    }
+
+    /** Un `adb logcat` que escribe [raw] y termina solo, como cuando se corta la conexión. */
+    private fun cutAfter(raw: String, beforeFinish: () -> Unit = {}): LogOutcome {
+        lateinit var started: Process
+        val capture = LogCapture(
+            adb = Path.of("/sdk/platform-tools/adb"), serial = "NJ4", packageName = "com.empresa.app", uid = 10234, sdk = 33, runner = SizedAdb(),
+            startProcess = { _, output ->
+                output.writeText(raw)
+                ProcessBuilder("true").start().also { started = it }
+            },
+        )
+        capture.start(tmp)
+        started.waitFor()
+        beforeFinish()
+        return capture.finish(tmp, Redactor(RedactRules.NONE))
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `si adb se corta durante el flow, la nota dice que a logcat le falta el final`() {
+        val outcome = cutAfter("10-16 15:10:00.000  5555  5555 I MiApp: error: hola\n")
+
+        assertTrue(outcome.disconnected)
+        assertTrue(outcome.note!!.contains("adb perdió la conexión"), outcome.note)
+        assertTrue(outcome.note.contains("a logcat.txt le falta"), outcome.note)
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `si la corrida se corta con Ctrl+C, la nota no culpa a la conexion`() {
+        val outcome = try {
+            cutAfter("10-16 15:10:00.000  5555  5555 I MiApp: hola\n") { Cleanup.closing = true }
+        } finally {
+            Cleanup.closing = false
+        }
+
+        assertFalse(outcome.disconnected)
+        assertNull(outcome.note)
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `si logcat termina con un error propio, la nota lo trae y no culpa a la conexion`() {
+        val outcome = cutAfter("10-16 15:10:00.000  5555  5555 I MiApp: hola\nlogcat: Unexpected EOF!\n\n")
+
+        assertFalse(outcome.disconnected)
+        assertTrue(outcome.note!!.contains("logcat: Unexpected EOF!"), outcome.note)
     }
 
     @Test
@@ -231,7 +348,7 @@ class LogCaptureTest {
 
         val restored = adb.logcat.filter { "-G" in it && "16M" !in it }
         assertEquals(
-            listOf(listOf("logcat", "-b", "main,system", "-G", "256K"), listOf("logcat", "-b", "crash", "-G", "64K")),
+            listOf(listOf("logcat", "-b", "main", "-b", "system", "-G", "256K"), listOf("logcat", "-b", "crash", "-G", "64K")),
             restored,
             "el buffer de crashes de 64 KiB no se sube a 256 KiB",
         )
@@ -291,7 +408,8 @@ class LogCaptureTest {
         override fun run(command: List<String>, timeout: Duration): CommandResult = when {
             "-g" in command -> CommandResult(0, EMULATOR_SIZES, "")
             "-c" in command -> CommandResult(if (clearOk) 0 else 1, "", if (clearOk) "" else "failed to clear the 'main' log")
-            "-d" in command -> if (hangs) throw TestigoException("adb logcat no terminó en 30s.") else CommandResult(0, crashes[reads++.coerceAtMost(crashes.lastIndex)], "")
+            hangs && "-d" in command -> throw TestigoException("adb logcat no terminó en 30s.")
+            command.last() == "threadtime" -> CommandResult(0, crashes[reads++.coerceAtMost(crashes.lastIndex)], "")
             else -> CommandResult(0, "", "")
         }
     }
@@ -303,6 +421,55 @@ class LogCaptureTest {
         )
         capture.start(tmp)
         return capture.finish(tmp, Redactor(RedactRules.NONE))
+    }
+
+    private val anrBuffer = listOf("ANR in com.empresa.app (com.empresa.app/.Main)", "PID: 1", "Reason: Broadcast of Intent")
+        .joinToString("\n") { "10-16 15:10:05.200   566   901 E ActivityManager: $it" }
+
+    /** Contesta [anr] al leer el buffer del sistema. */
+    private fun systemBuffer(clearOk: Boolean = true, anr: () -> CommandResult) = CommandRunner { command, _ ->
+        when {
+            "-g" in command -> CommandResult(0, EMULATOR_SIZES, "")
+            "-c" in command -> CommandResult(if (clearOk) 0 else 1, "", "")
+            "ActivityManager:E" in command -> anr()
+            "-d" in command -> CommandResult(0, crashBuffer, "")
+            else -> CommandResult(0, "", "")
+        }
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `un ANR deja su archivo y su motivo, y uno de antes del flow no cuenta`() {
+        val outcome = outcome(systemBuffer { CommandResult(0, anrBuffer, "") })
+        assertEquals("Broadcast of Intent", outcome.anr)
+        assertEquals(anrBuffer, outcome.anrFile!!.readText())
+        assertEquals(tmp.resolve("anr.txt"), outcome.anrFile)
+
+        assertNull(outcome(systemBuffer(clearOk = false) { CommandResult(0, anrBuffer, "") }).anr)
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `solo cuenta los cierres de la app que pasaron durante el flow`() {
+        fun exit(pid: Int) = "ApplicationExitInfo #0:\n timestamp=2026-12-29 10:46:20.047 pid=$pid user=0\n process=x reason=1 (EXIT_SELF) subreason=0 (UNKNOWN) status=$pid\n importance=100"
+        fun device(vararg dumps: String) = object : CommandRunner {
+            private var reads = 0
+
+            override fun run(command: List<String>, timeout: Duration) =
+                CommandResult(0, if ("exit-info" in command.last()) dumps[reads++] else if ("-g" in command) EMULATOR_SIZES else "", "")
+        }
+
+        assertNull(outcome(device(exit(1), exit(1))).exit)
+        assertEquals("la app se cerró sola, sin un crash (System.exit, código 2)", outcome(device(exit(1), exit(2) + "\n" + exit(1))).exit)
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `si no se puede leer si hubo un ANR, el crash no se pierde`() {
+        val outcome = outcome(systemBuffer { throw TestigoException("adb logcat no terminó en 30s.") })
+
+        assertTrue(outcome.crash != null)
+        assertTrue(outcome.note!!.contains("no pude revisar si la app dejó de responder (ANR)"), outcome.note)
     }
 
     @Test
@@ -324,6 +491,21 @@ class LogCaptureTest {
         assertEquals("linea de la app\n", outcome.logcat!!.readText())
         assertNull(outcome.crash)
         assertTrue(outcome.note!!.contains("no pude revisar si la app se cerró por un error"), outcome.note)
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `con el disco lleno el crash no se pierde, aunque no se guarde ni un archivo`() {
+        // Una carpeta con el nombre del archivo: escribir ahí falla, como con el disco lleno.
+        listOf("logcat.txt/x", "crash.txt/x").forEach { tmp.resolve(it).createDirectories() }
+
+        val outcome = outcome(FakeAdb(java(1, "com.empresa.app", "a.b: boom")))
+
+        assertEquals("a.b: boom", outcome.crash)
+        assertNull(outcome.logcat)
+        assertNull(outcome.crashFile)
+        assertTrue(outcome.unsaved != null)
+        assertTrue("no se guardó entero: " in outcome.note!! && "crash.txt" in outcome.note, outcome.note)
     }
 
     @Test

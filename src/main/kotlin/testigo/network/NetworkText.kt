@@ -13,45 +13,61 @@ import java.time.format.DateTimeFormatter
  */
 object NetworkText {
     private val TIME = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
+    internal const val PENDING = "Sin respuesta registrada: seguía en curso al terminar el flow, o la app no leyó la respuesta."
+    internal const val CACHED = "Desde la caché de la app: no salió a la red."
     private const val SEPARATOR = "────────────────────────────────────────────────────────────"
 
     fun render(
-        transactions: List<ChuckerTransaction>,
+        transactions: List<NetworkTransaction>,
         summary: NetworkSummary,
         /** El que sanitizó [transactions]. */
         redactor: Redactor,
         zone: ZoneId = ZoneId.systemDefault(),
+        source: NetworkSource = NetworkSource.CHUCKER,
     ): String = buildString {
-        appendLine("${transactions.size} llamadas · ${summary.failed} con error · ${summary.slow} lentas (≥ ${summary.slowMs} ms)")
-        if (summary.hosts.isNotEmpty()) appendLine("Resumen de: ${summary.hosts.joinToString(", ")}")
+        // Se listan todas; el resumen y las alertas cuentan solo las de network.hosts.
+        appendLine(NetworkSummary.of(transactions, emptyList(), summary.slowMs).headline())
+        if (summary.hosts.isNotEmpty()) appendLine("Resumen de ${summary.hosts.joinToString(", ")}: ${summary.headline()}")
         appendLine(
             if (redactor.active) {
-                "Hora del dispositivo. Datos sensibles como *** y valores de las variables de los flows como ****."
+                "${source.clock} Datos sensibles como *** y valores de las variables de los flows como ****."
             } else {
-                "Hora del dispositivo. Sin sanitizar: headers y bodies tal como los guardó Chucker."
+                "${source.clock} Sin sanitizar: headers y bodies ${source.raw}."
             },
         )
         transactions.forEachIndexed { index, t ->
             appendLine()
             appendLine(SEPARATOR)
-            val status = t.responseCode?.toString() ?: "sin respuesta"
+            val status = NetworkSummary.label(t.responseCode, t.pending, t.cancelled)
             val time = t.requestDate?.let { TIME.format(Instant.ofEpochMilli(it).atZone(zone)) } ?: "--:--:--"
             val flags = listOfNotNull(
                 "ERROR".takeIf { t.failed },
                 "LENTA".takeIf { (t.durationMs ?: 0) >= summary.slowMs },
+                "CANCELADA".takeIf { t.cancelled && t.responseCode != null },
+                "INCOMPLETA".takeIf { t.incomplete },
+                "CACHÉ".takeIf { t.cached },
             ).joinToString(" ")
             appendLine("#${index + 1}  ${t.method ?: "GET"}  $status  ${t.durationMs?.let { "$it ms" } ?: "-"}  $time  $flags".trimEnd())
             appendLine(t.url.orEmpty())
+            t.graphQlOperationName?.let { appendLine("Operación: $it") }
             t.error?.let { appendLine("Error: $it") }
+            if (t.graphQlErrors) appendLine("Error: ${GraphQl.FAILED}, en el body de la respuesta")
+            if (t.pending) appendLine(PENDING)
+            if (t.cached) appendLine(CACHED)
             section("Request headers", headers(t.requestHeaders))
-            section("Request body", body(t.requestBody, t.requestContentType, t.requestBodyEncoded, image = false))
+            section("Request body", body(t.requestBody, t.requestContentType, t.requestBodyEncoded, image = false, t.requestPayloadSize, t.requestGap))
             section("Response headers", headers(t.responseHeaders))
             section(
                 "Response body" + (t.responseContentType?.let { " ($it)" } ?: ""),
-                body(t.responseBody, t.responseContentType, t.responseBodyEncoded, t.responseHasImage),
+                body(t.responseBody, t.responseContentType, t.responseBodyEncoded, t.responseHasImage, t.responsePayloadSize, t.responseGap),
             )
             // Con un body raro, el leak scan puede ver algo en el curl que arriba no: un extra no debe dejar la evidencia no apta.
-            if (t.failed) Curl.of(t)?.takeIf { !redactor.active || redactor.leaks(it.command).isEmpty() }?.let { curl(it, redactor.active) }
+            if (t.failed || t.pending || t.cancelled) Curl.of(t)?.takeIf { !redactor.active || redactor.leaks(it.command).isEmpty() }?.let { curl(it, redactor.active) }
+        }
+        if (summary.unread.isNotEmpty()) {
+            appendLine()
+            appendLine(SEPARATOR)
+            summary.unread.forEach { appendLine("Sin leer: ${it.connections} ${if (it.connections == 1L) "conexión" else "conexiones"} a ${it.host} · ${it.reason}") }
         }
     }.trimEnd() + "\n"
 
@@ -65,6 +81,7 @@ object NetworkText {
     private fun StringBuilder.curl(curl: CurlCommand, redacted: Boolean) {
         val notes = listOfNotNull(
             curl.missing?.let { "falta el body: $it" },
+            curl.hidden.takeIf { it.isNotEmpty() }?.let { "Chucker ocultó ${it.joinToString(" y ")}: escribe su valor en lugar de ${Curl.HIDDEN}" },
             "cambia cada *** y **** por su valor".takeIf { redacted && Redactor.MASK in curl.command },
         )
         appendLine()
@@ -75,14 +92,14 @@ object NetworkText {
     private fun headers(headers: List<Header>): List<String> =
         if (headers.isEmpty()) listOf("(ninguno registrado)") else headers.map { "${it.name}: ${it.value}" }
 
-    private fun body(text: String?, contentType: String?, encoded: Boolean, image: Boolean): List<String> =
+    private fun body(text: String?, contentType: String?, encoded: Boolean, image: Boolean, size: Long?, gap: String?): List<String> =
         when {
             image -> listOf("(imagen: no se incluye)")
-            encoded -> listOf("(binario: Chucker no lo guarda como texto)")
-            text.isNullOrEmpty() -> listOf("(vacío)")
+            encoded -> listOf("(${BodyGap.notText(size)})")
+            text.isNullOrEmpty() -> if (gap == null) listOf("(vacío)") else emptyList()
             else -> {
                 val looksJson = contentType?.contains("json", ignoreCase = true) == true || text.trimStart().firstOrNull() in setOf('{', '[')
                 ((if (looksJson) Json.prettyPrint(text) else null) ?: text).lines()
             }
-        }
+        } + listOfNotNull(gap?.let { "($it)" })
 }

@@ -11,9 +11,12 @@ import testigo.BuildInfo
 /** Comando raíz: solo agrupa los subcomandos `setup`, `init`, `doctor`, `list` y `run`. */
 class TestigoCommand : CliktCommand(name = "testigo") {
     init {
-        versionOption(BuildInfo.VERSION)
-        // Los subcomandos heredan esta terminal: colores legibles con fondo claro u oscuro.
-        context { terminal = Terminal(theme = TestigoTheme.theme) }
+        versionOption(BuildInfo.VERSION, help = "Muestra la versión y termina.")
+        // Los subcomandos lo heredan: los colores se leen con fondo claro u oscuro, y los errores de uso salen en español.
+        context {
+            terminal = Terminal(theme = TestigoTheme.theme)
+            localization = Spanish
+        }
     }
 
     /** `testigo` sin argumentos muestra la ayuda. */

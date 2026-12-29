@@ -3,6 +3,7 @@ package testigo.artifact
 import testigo.TestigoException
 import testigo.android.Adb
 import testigo.android.DeviceInfo
+import testigo.process.CommandResult
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -29,6 +30,7 @@ class InstallerTest {
     private fun installer(
         signing: AabSigning? = null,
         confirm: (String) -> Boolean = { false },
+        cache: ApkCache = ApkCache(tmp.resolve("home/cache/apks")),
     ) = Installer(
         adb = Adb(tools.adb, tools),
         bundletool = Bundletool(tools, jar = { tmp.resolve("bundletool-all.jar") }, java = tools.java),
@@ -37,6 +39,7 @@ class InstallerTest {
         state = InstallState(tmp.resolve("home/installs.properties")),
         signing = signing,
         confirm = confirm,
+        cache = cache,
         // La debug key de la máquina; la crea la primera vez, como Android Studio.
         debugKeystore = {
             tmp.resolve("home/.android/debug.keystore").also {
@@ -106,6 +109,64 @@ class InstallerTest {
     }
 
     @Test
+    fun `una instalacion incremental que falla y sigue con la normal no es un fallo`() {
+        // Salida real de adb 37 con un app.apk.idsig de otro build al lado del APK.
+        tools.incrementalFailure = "Serving...\nPerforming Incremental Install\nFailure [INSTALL_PARSE_FAILED_NOT_APK: Failed to parse app.apk]\n"
+
+        assertEquals(InstallOutcome.INSTALLED, installer().ensureInstalled(device, app(ArtifactFormat.APK)))
+
+        tools.userRestricted = true
+        val error = assertThrows(TestigoException::class.java) { installer().ensureInstalled(device, app(ArtifactFormat.APK, "b".repeat(64))) }
+        assertTrue("INSTALL_FAILED_USER_RESTRICTED" in error.message!! && "dañado" !in error.message!!, "el motivo es el del último intento: ${error.message}")
+    }
+
+    @Test
+    fun `un adb que devuelve 0 aunque falle no cuenta como instalada`() {
+        val old = Installer(
+            adb = Adb(tools.adb) { command, _ ->
+                CommandResult(0, if ("install" in command) "Failure [INSTALL_FAILED_OLDER_SDK]" else "Unable to find package", "")
+            },
+            bundletool = Bundletool(tools, jar = { tmp.resolve("x.jar") }, java = tools.java),
+            aapt2 = { tmp }, cacheDir = tmp, state = InstallState(tmp.resolve("i.properties")), signing = null, confirm = { false },
+        )
+
+        val error = assertThrows(TestigoException::class.java) { old.ensureInstalled(device, app(ArtifactFormat.APK)) }
+        assertTrue("INSTALL_FAILED_OLDER_SDK" in error.message!!, error.message)
+    }
+
+    @Test
+    fun `dos corridas a la vez no se borran lo anotado`() {
+        val file = tmp.resolve("home/installs.properties")
+        // Procesos de verdad: el candado es entre ellos, no entre hilos.
+        val java = Path.of(System.getProperty("java.home"), "bin/java").toString()
+        val runs = listOf("NJ4", "FA7").map { serial ->
+            ProcessBuilder(java, "-cp", System.getProperty("java.class.path"), "testigo.artifact.InstallerTestKt", file.toString(), serial).inheritIO().start()
+        }
+        runs.forEach { assertEquals(0, it.waitFor()) }
+
+        val lost = listOf("NJ4", "FA7").sumOf { serial -> (1..WRITES).count { InstallState(file).get(serial, "app$it") == null } }
+        assertEquals(0, lost)
+    }
+
+    @Test
+    fun `si no se puede abrir el candado, la instalacion se anota igual`() {
+        val file = tmp.resolve("home/installs.properties")
+        file.resolveSibling("installs.properties.lock").createDirectories()
+
+        InstallState(file).put("NJ4", "com.empresa.app", InstallState.Record("sha", "hoy"))
+
+        assertEquals("sha", InstallState(file).get("NJ4", "com.empresa.app")?.sha256)
+    }
+
+    @Test
+    fun `si dumpsys falla no dice que la app no esta`() {
+        val broken = Adb(Path.of("adb")) { _, _ -> CommandResult(20, "", "cmd: Can't find service: package") }
+
+        val error = assertThrows(TestigoException::class.java) { broken.installedPackage("NJ4", "com.empresa.app") }
+        assertTrue("Can't find service: package" in error.message!!, error.message)
+    }
+
+    @Test
     fun `con otra firma y confirmacion desinstala e instala`() {
         tools.installed["com.empresa.app"] = "2026-10-01 09:00:00"
         tools.signatures["com.empresa.app"] = "release"
@@ -128,6 +189,20 @@ class InstallerTest {
         assertEquals(1, tools.count("bundletool", "build-apks"), "el set de APKs sale de la caché")
         assertEquals(2, tools.count("bundletool", "install-apks"))
         assertEquals(1, tmp.resolve("home/cache/apks").listDirectoryEntries("*.apks").size)
+    }
+
+    @Test
+    fun `al generar los de otro build borra los que sobran de la cache`() {
+        val cache = ApkCache(tmp.resolve("home/cache/apks"), limit = 1)
+        val installer = installer(cache = cache)
+        installer.ensureInstalled(device, app(ArtifactFormat.AAB))
+        val old = cache.files().single()
+        old.setLastModifiedTime(FileTime.fromMillis(System.currentTimeMillis() - 2 * 3_600_000))
+
+        installer.ensureInstalled(device, app(ArtifactFormat.AAB, "b".repeat(64)))
+
+        assertEquals(1, cache.files().size)
+        assertFalse(old.exists())
     }
 
     @Test
@@ -245,4 +320,12 @@ class InstallerTest {
         assertFalse(dead.exists())
         assertFalse(signing.toString().contains("clave-super-secreta"))
     }
+}
+
+private const val WRITES = 60
+
+/** Una corrida que anota muchas instalaciones seguidas. */
+fun main(args: Array<String>) {
+    val state = InstallState(Path.of(args[0]))
+    for (i in 1..WRITES) state.put(args[1], "app$i", InstallState.Record("sha", "$i"))
 }

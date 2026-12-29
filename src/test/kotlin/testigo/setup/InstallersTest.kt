@@ -64,20 +64,55 @@ class InstallersTest {
         val content = "contenido"
         val expected = tmp.resolve("ref").also { it.writeText(content) }.sha256()
         val shell = FakeSetupShell(curl = { command -> Path.of(command[command.indexOf("-o") + 1]).writeText(content); 0 })
-        val fetcher = CurlFetcher(shell)
+        val fetcher = CurlFetcher(shell, pause = {})
 
         fetcher.fetch(Download("https://example.com/a.zip", expected, "1 KB"), tmp.resolve("ok/a.zip"))
         assertEquals(content, tmp.resolve("ok/a.zip").readText())
         val curl = shell.interactive.first().first
-        assertEquals(listOf("curl", "-fL", "--progress-bar", "--proto", "=https", "--tlsv1.2", "-o"), curl.take(7))
+        assertEquals(listOf("curl", "-fL", "--progress-bar", "--proto", "=https", "--tlsv1.2"), curl.take(6))
+        assertTrue(listOf("--connect-timeout", "--speed-time").all { it in curl }, "una red que no responde no la deja esperando: $curl")
 
         val error = assertThrows<TestigoException> { fetcher.fetch(Download("https://example.com/b.zip", "0".repeat(64), "1 KB"), tmp.resolve("mal/b.zip")) }
         assertTrue("no coincide" in error.message.orEmpty())
         assertEquals(emptyList<Path>(), tmp.resolve("mal").listDirectoryEntries(), "ni el archivo ni el .part quedan")
 
-        val offline = CurlFetcher(FakeSetupShell(curl = { 6 }))
-        val proxy = assertThrows<TestigoException> { offline.fetch(Download("https://example.com/c.zip", expected, "1 KB"), tmp.resolve("c.zip")) }
-        assertTrue("HTTPS_PROXY" in proxy.message.orEmpty())
+    }
+
+    @Test
+    fun `una descarga cortada se reintenta, y si no se puede dice por que`() {
+        val expected = tmp.resolve("ref").also { it.writeText("contenido") }.sha256()
+        val download = Download("https://example.com/c.zip", expected, "1 KB")
+        /** Baja con un curl que termina con [codes], uno por intento: cuántos hubo y el error. */
+        fun fetch(vararg codes: Int): Pair<Int, String?> {
+            var calls = 0
+            val shell = FakeSetupShell(curl = { command -> Path.of(command[command.indexOf("-o") + 1]).writeText("contenido"); codes[calls++] })
+            val error = runCatching { CurlFetcher(shell, pause = {}).fetch(download, tmp.resolve("d/c.zip")) }.exceptionOrNull()
+            return shell.interactive.size to error?.message
+        }
+
+        assertEquals(3 to null, fetch(18, 56, 0))
+        val (tries, offline) = fetch(6, 6, 6)
+        assertEquals(3, tries)
+        assertTrue("HTTPS_PROXY" in offline.orEmpty(), offline)
+        mapOf(23 to "espacio", 60 to "CURL_CA_BUNDLE").forEach { (code, reason) ->
+            val (once, message) = fetch(code)
+            assertEquals(1, once, "con el código $code no sirve reintentar")
+            assertTrue(reason in message.orEmpty(), message)
+        }
+        assertTrue("dejó de responder" in fetch(28, 28, 28).second.orEmpty())
+    }
+
+    @Test
+    fun `sin espacio en el disco lo dice antes de descargar`() {
+        val shell = FakeSetupShell(curl = { error("no debía descargar") })
+        val fetcher = CurlFetcher(shell, freeMegabytes = { 300 }, pause = {})
+
+        val error = assertThrows<TestigoException> { fetcher.fetch(Download("https://example.com/a.zip", "0", "315 MB", disk = 800), tmp.resolve("m/a.zip")) }
+
+        assertTrue("300 MB" in error.message.orEmpty() && "800 MB" in error.message.orEmpty(), error.message)
+        // Un sistema de archivos que no sabe cuánto queda dice 0: no impide descargar.
+        val unknown = CurlFetcher(FakeSetupShell(curl = { 23 }), freeMegabytes = { 0 }, pause = {})
+        assertTrue("código 23" in assertThrows<TestigoException> { unknown.fetch(Download("https://example.com/a.zip", "0", "315 MB", disk = 800), tmp.resolve("m/a.zip")) }.message.orEmpty())
     }
 
     @Test
@@ -165,6 +200,14 @@ class InstallersTest {
     }
 
     @Test
+    fun `la versión por defecto y la 2_11_0 tienen su SHA-256 y su tamaño fijados`() {
+        assertEquals("8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500", MaestroRelease.pinnedSha256(MaestroRelease.DEFAULT_VERSION))
+        assertEquals("350 MB", MaestroRelease.size(MaestroRelease.DEFAULT_VERSION))
+        assertEquals("5384593cb4e7a106489e75a821d157dd43f4e438df6bc308b72e82c685e1283a", MaestroRelease.pinnedSha256("2.11.0"), "la usan las suites que ya la fijan")
+        assertEquals("315 MB", MaestroRelease.size("2.11.0"))
+    }
+
+    @Test
     fun `otra versión usa el checksums del release, y sin él no instala`() {
         val checksums = "29b675e10cc12080e445e9bfb2e2b4e4dfb9c0f2e30d5884120d258b5e1cd991  maestro.zip\n"
         assertEquals("29b675e10cc12080e445e9bfb2e2b4e4dfb9c0f2e30d5884120d258b5e1cd991", MaestroRelease.sha256From(checksums))
@@ -203,6 +246,47 @@ class InstallersTest {
             AndroidSdkInstaller(FakeFetcher(emptyMap()), FakeSetupShell(sdkmanagerCode = 1)).install(root, listOf("platform-tools"), null, jdk)
         }
         assertTrue("licencia" in declined.message.orEmpty(), "con el sdkmanager que ya estaba, no descarga nada")
+    }
+
+    @Test
+    fun `con el sdkmanager que ya no muestra la licencia, sin un sí no instala nada, y con él no manda datos de uso`() {
+        val root = tmp.resolve("sdk")
+        androidCliWrapper(root.resolve("cmdline-tools/latest/bin"))
+        val shell = FakeSetupShell()
+        val installer = AndroidSdkInstaller(FakeFetcher(emptyMap()), shell, emptyMap())
+        val packages = listOf("platform-tools", "build-tools;36.0.0")
+
+        val error = assertThrows<TestigoException> { installer.install(root, packages, null, tmp.resolve("jdk"), acceptLicense = { false }) }
+        assertTrue(SDK_LICENSE in error.message.orEmpty() && "testigo setup" in error.message.orEmpty(), error.message)
+        assertTrue(shell.interactive.isEmpty(), "sin el sí no ejecuta nada")
+
+        installer.install(root, packages, null, tmp.resolve("jdk"), acceptLicense = { true })
+        assertEquals(
+            listOf(root.resolve("cmdline-tools/latest/bin/android").toString(), "--no-metrics", "--sdk=$root", "sdk", "install", "platform-tools", "build-tools/36.0.0"),
+            shell.interactive.single().first,
+        )
+    }
+
+    @Test
+    fun `sdkmanager recibe el proxy de la terminal, que solo lee en mayusculas`() {
+        val root = tmp.resolve("sdk")
+        root.resolve("cmdline-tools/latest/bin").createDirectories().resolve("sdkmanager").writeText("#!/bin/sh\n")
+        fun env(terminal: Map<String, String>): Map<String, String> {
+            val shell = FakeSetupShell()
+            AndroidSdkInstaller(FakeFetcher(emptyMap()), shell, terminal).install(root, listOf("platform-tools"), null, tmp.resolve("jdk"))
+            return shell.interactive.single().second - "JAVA_HOME"
+        }
+
+        assertEquals(emptyMap<String, String>(), env(emptyMap()))
+        assertEquals(mapOf("HTTPS_PROXY" to "http://p:1", "HTTP_PROXY" to "http://p:2"), env(mapOf("https_proxy" to "http://p:1", "http_proxy" to "http://p:2")))
+        assertEquals(emptyMap<String, String>(), env(mapOf("https_proxy" to "http://p:1", "HTTPS_PROXY" to "http://p:9")), "la que ya está en mayúsculas manda")
+    }
+
+    @Test
+    fun `solo dice el tamano de la version de Maestro que conoce`() {
+        assertEquals("315 MB", MaestroRelease.size("2.11.0"))
+        assertEquals("350 MB", MaestroRelease.size("2.14.0"))
+        assertNull(MaestroRelease.size("2.13.0"))
     }
 
     @Test

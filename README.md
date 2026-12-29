@@ -6,7 +6,7 @@
 
 Los unit tests pasan, pero la app falla en el dispositivo: un request mal armado, un response del backend que no se validó, un crash en un módulo compartido. `testigo` prueba la app como la usa una persona, contra el backend de QA, y deja la prueba de lo que pasó.
 
-- **Evidencia completa por flow:** video, requests y responses (desde [Chucker](https://github.com/ChuckerTeam/chucker)), logcat, crashes y el reporte paso a paso de Maestro, también cuando el flow falla.
+- **Evidencia completa por flow:** video, requests y responses (desde [Chucker](https://github.com/ChuckerTeam/chucker) o con el proxy de `testigo`, sin librerías en la app), logcat, crashes y el reporte paso a paso de Maestro, también cuando el flow falla.
 - **Sin tocar la app:** los tests viven fuera del repo de la app y prueban el binario tal como se entrega, con Views o Compose. Sirve para cualquier app: lo propio de cada una está en su `testigo.yaml` y sus flows, no en el runner.
 - **Replicable en el backend:** por defecto guarda los requests exactos, con tokens y bodies. Para compartir la evidencia, `--redact` enmascara tokens, claves y datos personales, y vuelve a revisar lo escrito.
 - **Local-only:** Maestro corre sin analytics ni servicios en la nube, y una corrida se bloquea si un flow usa comandos de IA, `http` hacia afuera o credenciales escritas.
@@ -19,7 +19,7 @@ Los unit tests pasan, pero la app falla en el dispositivo: un request mal armado
               │                                 │
               └────────────► testigo run ◄──────────┘
                                │  instala si cambió, un maestro test por flow,
-                               │  graba la pantalla, logcat y la base de Chucker
+                               │  graba la pantalla, logcat y la red
                                ▼
                  dispositivo o emulador (adb, local)
                                │
@@ -31,7 +31,7 @@ Los unit tests pasan, pero la app falla en el dispositivo: un request mal armado
 
 - **Sistema:** macOS (Apple Silicon o Intel) o Linux. En Windows está sin probar y `testigo setup` solo revisa.
 - **Dispositivo:** un teléfono Android con depuración USB o un emulador.
-- **La app:** un APK o AAB de cualquier build type o flavor (`debug`, `qa`, `staging`, `release`…), de preferencia *debuggable*. Con [Chucker](https://github.com/ChuckerTeam/chucker), si quieres capturar la red. Detalle en [Requisitos de la app](#requisitos-de-la-app).
+- **La app:** un APK o AAB de cualquier build type o flavor (`debug`, `qa`, `staging`, `release`…), de preferencia *debuggable*. Para capturar la red, con [Chucker](https://github.com/ChuckerTeam/chucker) o con [el proxy de `testigo`](docs/USO.md#red-sin-chucker). Detalle en [Requisitos de la app](#requisitos-de-la-app).
 - **Herramientas:** Java 17 o más, Maestro y el Android SDK. Si faltan, `testigo setup` las instala. Para compilar el CLI basta Java 17 o más.
 
 ### Requisitos de la app
@@ -41,7 +41,8 @@ Los unit tests pasan, pero la app falla en el dispositivo: un request mal armado
 | Para | Qué necesita el build |
 | --- | --- |
 | Instalarlo y correr los flows | Un APK firmado, o un AAB: `testigo` lo convierte y lo firma con `app.signing` o con tu debug key. |
-| Capturar la red | La librería de Chucker (no `library-no-op`) en el `OkHttpClient` de la app, y que el build sea *debuggable*, para leer su base con `run-as`. Sin *debuggable*, solo en un emulador sin Play Store y con `adb root`. |
+| Capturar la red con Chucker | La librería de Chucker (no `library-no-op`) en el `OkHttpClient` de la app, y que el build sea *debuggable*, para leer su base con `run-as`. Sin *debuggable*, solo en un emulador sin Play Store y con `adb root`. |
+| Capturar la red sin Chucker | `network.capture: proxy`. En un emulador sin Play Store, con `adb root`, nada: sirve cualquier build. En un teléfono, un `network_security_config` en el build de debug ([detalle](docs/USO.md#red-sin-chucker)). |
 | Que el video y las capturas no salgan en negro | Pantallas sin `FLAG_SECURE`: Android las oculta en cualquier grabación. El flow igual corre. |
 | Seleccionar por `id` en Compose | `Modifier.semantics { testTagsAsResourceId = true }` en la raíz, para que Maestro vea los `testTag` como ids. |
 | Correr en un emulador | Que la app no se cierre al detectar un emulador, root o la depuración. |
@@ -142,18 +143,18 @@ Cada valor sale, en este orden, del flag, del perfil, de `testigo.yaml` o del va
 | `--exclude-tags` | lista separada por comas, repetible | ninguno | Quita los flows con alguno de esos tags. |
 | `--record` / `--no-record` | — | según el perfil | Graba un video por flow, también si falla. |
 | `--video-bitrate` | 4 a 8 (Mbps) | `video.bitrate_mbps`; si no, 4 | Calidad del video. |
-| `--network` | `chucker`, `none` | según el perfil y `network.capture` | Captura los requests y responses desde Chucker. |
+| `--network` | `chucker`, `proxy`, `none` | según el perfil y `network.capture` | De dónde salen los requests y responses: de Chucker, o del proxy de `testigo`, sin librería en la app. |
 | `--network-format` | `txt`, `har`, `ambos` | `network.format`; si no, `txt` | `network.txt` legible, `network.har` para Chrome DevTools, o los dos. |
-| `--logs` / `--no-logs` | — | según el perfil | Guarda el logcat de la app y detecta crashes. |
-| `--device` | serial de adb | el único conectado | El dispositivo. Obligatorio si hay más de uno. |
+| `--logs` / `--no-logs` | — | según el perfil | Guarda el logcat de la app y detecta crashes y ANR. |
+| `--device` | serial de adb | `ANDROID_SERIAL`; si no, el único conectado | El dispositivo. Obligatorio si hay más de uno y no está la variable. |
 | `--env` | `CLAVE=VALOR`, repetible | — | Una variable para los flows (`${CLAVE}`). Gana sobre `.env.testigo`. |
 | `--env-file` | ruta | `.env.testigo`, si existe | El archivo de variables, como los usuarios de prueba. |
 | `--out` | carpeta | `evidence.dir`; si no, `evidence/` | Dónde se guarda la evidencia. |
 | `--redact` / `--no-redact` | — | `redact.enabled`; si no, apagado | Enmascara tokens, claves y datos personales, y vuelve a revisar lo escrito. |
-| `--keep-raw` | — | `evidence.keep_raw`; si no, apagado | Conserva los datos sin procesar en `raw/`. Solo para depurar. |
+| `--keep-raw` / `--no-keep-raw` | — | `evidence.keep_raw`; si no, apagado | Conserva los datos sin procesar en `raw/`. Solo para depurar. |
 | `--repeat` | 1 a 20 | 1 | Corre los flows esas veces, en rondas, y dice cuáles son estables y cuáles fallan solo a veces. |
 | `--flow-timeout` | 30 a 3600 (s) | `defaults.flow_timeout_s`; si no, 600 | Tiempo máximo de cada flow: pasado, corta Maestro y el flow falla. |
-| `--dry-run` | — | apagado | Muestra el plan sin tocar el dispositivo ni ejecutar nada. |
+| `--dry-run` | — | apagado | Muestra el plan sin tocar el dispositivo ni ejecutar nada, y dice si algo impide la corrida. |
 | `--ci` | — | apagado | No pregunta nada y genera `junit.xml`. |
 | `--save` | — | apagado | Guarda en `testigo.yaml` lo que pasaste con `--app`, `--profile`, `--flows` (uno), `--video-bitrate`, `--network-format`, `--redact` u `--out`, sin tocar sus comentarios. |
 
@@ -194,12 +195,13 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/    fecha, ticket del branch y commit
     ├── network-steps.txt  las llamadas agrupadas por el paso del flow que las disparó
     ├── logcat.txt     los logs de la app
     ├── timeout.png    solo si se agotó el tiempo: la pantalla de ese momento
-    └── crash.txt      solo si la app se cerró
+    ├── crash.txt      solo si la app se cerró
+    └── anr.txt        solo si la app dejó de responder (ANR)
 ```
 
 Con `--repeat 3`, cada flow tiene una carpeta por ronda (`login/1/`, `login/2/`, `login/3/`), y `summary.md` dice cuántas veces pasó cada uno.
 
-El runner le crea a `evidence/` su propio `.gitignore`, para que nunca termine en un commit.
+`evidence/` y la carpeta de cada corrida traen su propio `.gitignore`, para que nunca terminen en un commit.
 
 ## Versión de Maestro
 
@@ -223,8 +225,8 @@ cd ~/proyectos/MiApp-e2e && claude --add-dir ~/proyectos/MiApp
 
 - **Solo Android.** Las apps de iOS no están soportadas.
 - **OTP, 2FA y captcha.** Maestro usa la app como una persona: no lee por su cuenta un SMS ni un correo, y un captcha existe justamente para frenar la automatización. Además, la política local-only bloquea `http` hacia afuera, así que un flow no puede pedirle el código a un servicio externo. Antes de escribir los flows, coordina con el equipo del backend usuarios de prueba de QA sin esos pasos o con códigos fijos.
-- **La red sale de Chucker.** Solo se captura lo que pasa por el `OkHttpClient` que tiene el `ChuckerInterceptor`; lo normal es agregarlo una vez al cliente compartido de la app. Leer su base requiere un build *debuggable* ([Requisitos de la app](#requisitos-de-la-app)).
-- **Un dispositivo por corrida.** Con más de uno conectado, se elige con `--device`.
+- **La red.** Con Chucker solo se captura lo que pasa por el `OkHttpClient` que tiene el `ChuckerInterceptor`, y leer su base requiere un build *debuggable*. Con `--network proxy` no hace falta ninguna librería, pero no se lee una app con certificate pinning ni lo que ignora el proxy del sistema, como Flutter por defecto ([qué no se puede leer](docs/USO.md#red-sin-chucker)).
+- **Un dispositivo por corrida.** Con más de uno conectado, se elige con `--device` o con `ANDROID_SERIAL`.
 - **Windows** está sin probar.
 
 ## Documentación
@@ -276,6 +278,6 @@ sh scripts/test-install.sh build/distributions   # prueba install.sh con ese bui
 TESTIGO_ARCHIVE=build/distributions/testigo-0.6.0-dev.tar.gz sh install.sh   # lo instala como uno publicado
 ```
 
-En cada push y pull request, la [CI](https://github.com/Hacybeyker/testigo/blob/master/.github/workflows/ci.yml) compila, corre los tests, revisa los scripts con ShellCheck y prueba `install.sh` y el arranque de `testigo` en Linux (x64 y arm64) y macOS (Apple Silicon e Intel).
+En cada push y pull request, la [CI](https://github.com/Hacybeyker/testigo/blob/master/.github/workflows/ci.yml) compila, corre los tests, revisa los scripts con ShellCheck y prueba `install.sh` y el arranque de `testigo` en Linux (x64, arm64 y Alpine) y macOS (Apple Silicon e Intel).
 
 La versión de `testigo` está solo en `version` de `build.gradle.kts`: `testigo --version` y el nombre de los archivos salen de ahí. Entre un release y el siguiente lleva `-dev` (por ejemplo `0.5.0-dev`), y se quita al publicar. Cómo está organizado el código y las versiones de cada dependencia: [guía de uso › Desarrollo](docs/USO.md#desarrollo).

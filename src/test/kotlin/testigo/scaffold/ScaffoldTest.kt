@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import testigo.config.NetworkMode
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readBytes
@@ -21,7 +22,7 @@ class ScaffoldTest {
     private val answers = SuiteAnswers(
         artifact = "../MiApp/app/build/outputs/apk/debug/app-debug.apk",
         packageName = "com.miempresa.app",
-        chucker = true,
+        network = NetworkMode.CHUCKER,
         maestroVersion = "2.11.0",
     )
 
@@ -47,7 +48,7 @@ class ScaffoldTest {
 
     @Test
     fun `sin app ni package deja todo pendiente y sin Chucker`() {
-        Scaffold.write(tmp, answers.copy(artifact = null, packageName = null, chucker = false))
+        Scaffold.write(tmp, answers.copy(artifact = null, packageName = null, network = NetworkMode.NONE))
 
         val config = tmp.resolve("testigo.yaml").readText()
         assertTrue(Regex("(?m)^  artifact: +# pendiente").containsMatchIn(config), config)

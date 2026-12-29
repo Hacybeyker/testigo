@@ -30,7 +30,7 @@ class CurlTest {
         body: String? = """{"user":"qa"}""",
         encoded: Boolean = false,
         code: Int? = 500,
-    ) = ChuckerTransaction(
+    ) = NetworkTransaction(
         id = 1, requestDate = 6_000, responseDate = 6_100, tookMs = 100, protocol = "h2", method = method, url = url,
         host = "api.qa.example.com", path = "/login", requestHeaders = headers, requestHeadersSize = null, requestContentType = contentType,
         requestBody = body, requestBodyEncoded = encoded, requestPayloadSize = null, responseCode = code, responseMessage = null, error = null,
@@ -38,7 +38,7 @@ class CurlTest {
         responsePayloadSize = null, responseHasImage = false, graphQlOperationName = null,
     )
 
-    private fun text(vararg calls: ChuckerTransaction, redactor: Redactor = Redactor.NONE): String {
+    private fun text(vararg calls: NetworkTransaction, redactor: Redactor = Redactor.NONE): String {
         val redacted = calls.map { it.redacted(redactor) }
         return NetworkText.render(redacted, NetworkSummary.of(redacted, emptyList(), 3_000), redactor, ZoneOffset.UTC)
     }
@@ -107,7 +107,7 @@ class CurlTest {
     @Test
     @DisabledOnOs(OS.WINDOWS)
     fun `manda lo mismo que la app - el metodo, el tipo del body y sin los headers que calcula curl`() {
-        fun args(call: ChuckerTransaction) = arguments("/bin/sh", Curl.of(call)!!.command)
+        fun args(call: NetworkTransaction) = arguments("/bin/sh", Curl.of(call)!!.command)
         val url = "https://api.qa.example.com/login"
 
         assertEquals(listOf(url), args(call("GET", contentType = null, body = null)))
@@ -146,13 +146,13 @@ class CurlTest {
 
     @Test
     fun `si el body no se puede repetir, lo dice y no lo inventa`() {
-        fun missing(call: ChuckerTransaction) = Curl.of(call)!!.also { assertFalse(" -d " in it.command || "--data" in it.command, it.command) }.missing
+        fun missing(call: NetworkTransaction) = Curl.of(call)!!.also { assertFalse(" -d " in it.command || "--data" in it.command, it.command) }.missing
 
-        assertEquals("es binario y Chucker no lo guarda", missing(call(encoded = true, body = null)))
-        assertEquals("Chucker lo guardó cortado", missing(call(body = "{\"a\":\"\n\n--- Content truncated ---")))
+        assertEquals("no se guardó como texto", missing(call(encoded = true, body = null)))
+        assertEquals("Chucker guardó 5 de 90 bytes", missing(call(body = "{\"a\":").copy(requestGap = "Chucker guardó 5 de 90 bytes")))
         assertEquals("es muy largo para pegarlo", missing(call(body = "a".repeat(100_001))))
         assertEquals("tiene caracteres que la terminal cambia", missing(call(contentType = "multipart/form-data; boundary=x", body = "--x\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--x--")))
-        assertTrue("Para repetirla con curl (falta el body: es binario y Chucker no lo guarda)" in text(call(encoded = true, body = null)))
+        assertTrue("Para repetirla con curl (falta el body: no se guardó como texto)" in text(call(encoded = true, body = null)))
         assertNull(Curl.of(call()).let { it!!.missing })
     }
 

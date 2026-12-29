@@ -27,6 +27,7 @@ class ShellEnvTest {
         assertEquals(home.resolve(".bashrc"), detect("/bin/bash", os = "Linux").profile)
         assertEquals(ShellProfile(ShellKind.FISH, null, home.resolve(".config/fish/conf.d/testigo.fish")), detect("/usr/local/bin/fish"))
         assertEquals(home.resolve(".profile"), detect("/bin/ksh").profile)
+        listOf("/bin/tcsh", "/usr/bin/nu", "/usr/bin/pwsh").forEach { assertEquals(ShellProfile(ShellKind.SH, null, state.resolve("env.sh")), detect(it)) }
 
         // En macOS, si el usuario ya usa ~/.profile, crear ~/.bash_profile haría que bash lo deje de leer.
         home.resolve(".profile").writeText("export X=1\n")
@@ -67,6 +68,32 @@ class ShellEnvTest {
         assertTrue("set -gx JAVA_HOME \"${'$'}HOME/.testigo/jdk/current\"" in fish, fish)
         assertTrue("contains -- \"${'$'}HOME/.maestro/bin\" ${'$'}PATH; or set -gx PATH \"${'$'}HOME/.maestro/bin\" ${'$'}PATH    # maestro" in fish, fish)
         assertEquals(setOf("JAVA_HOME", "MAESTRO_CLI_NO_ANALYTICS", "PATH:maestro", "PATH:testigo"), ShellEnv.managed(fish))
+    }
+
+    @Test
+    fun `el entorno carga el autocompletado solo en una terminal interactiva, y no falla en un sh`() {
+        val completions = home.resolve(".testigo/cli/current/completions").also { it.toFile().mkdirs() }
+        completions.resolve("testigo.bash").writeText("echo cargado bash\n")
+        completions.resolve("testigo.zsh").writeText("echo cargado zsh\n")
+        val envSh = home.resolve("env.sh")
+        envSh.writeText(ShellEnv.render(ShellKind.ZSH, emptyList(), home, null, completions))
+
+        fun load(vararg command: String): String {
+            val process = ProcessBuilder(*command).redirectErrorStream(true).also { it.environment()["HOME"] = home.toString() }.start()
+            process.outputStream.close()
+            return process.inputStream.bufferedReader().readText().trim()
+        }
+        assertTrue("cargado bash" in load("bash", "--norc", "-i", "-c", "set -u; . '$envSh'"))
+        assertEquals("", load("bash", "-c", "set -u; . '$envSh'"), "un script no lo necesita")
+        assertEquals("", load("sh", "-c", ". '$envSh'"))
+        if (Path.of("/bin/zsh").toFile().canExecute()) {
+            // Sin compinit, zsh no tiene autocompletado: cargarlo desde aquí haría más lenta cada terminal.
+            assertTrue("cargado" !in load("/bin/zsh", "-f", "-i", "-c", ". '$envSh'"))
+            assertTrue("cargado zsh" in load("/bin/zsh", "-f", "-i", "-c", "compdef () { :; }; . '$envSh'"))
+        }
+
+        assertFalse("completions" in ShellEnv.render(ShellKind.FISH, emptyList(), home, null, completions))
+        assertFalse("completions" in ShellEnv.render(ShellKind.SH, emptyList(), home, null), "sin la carpeta, no la nombra")
     }
 
     @Test

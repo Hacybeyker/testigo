@@ -29,6 +29,18 @@ class InstallFailuresTest {
     }
 
     @Test
+    fun `reconoce la falta de espacio aunque Android no de el codigo`() {
+        // Los dos son de Android 15 con el disco lleno.
+        val real = listOf(
+            "android.os.ParcelableException: java.io.IOException: Requested internal only, but not enough space",
+            "adb: failed to install app.apk: Error: failed to write; Failed to free 311418583 on storage device at /data",
+        )
+        for (reason in real) {
+            assertTrue("No queda espacio" in InstallFailures.explain(reason, ArtifactFormat.APK, "com.empresa.app", "NJ4"), reason)
+        }
+    }
+
+    @Test
     fun `mira el detalle antes que el codigo, y si la app es un AAB`() {
         val v1 = explain("INSTALL_PARSE_FAILED_NO_CERTIFICATES", detail = "No signature found in package of version 2 or newer for package com.empresa.app")
         assertTrue("solo con el esquema v1" in v1, v1)

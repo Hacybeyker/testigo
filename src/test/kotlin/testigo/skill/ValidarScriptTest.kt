@@ -34,19 +34,24 @@ class ValidarScriptTest {
     }
 
     /** El código de salida y la salida de `validar.py <flow>`. */
-    private fun validar(vararg flows: String, withTestigo: Boolean = true): Pair<Int, String> {
+    private fun validar(vararg flows: String, withTestigo: Boolean = true, withMaestro: Boolean = true, plan: String = ""): Pair<Int, String> {
         val python = Python.find()
         assumeTrue(python != null, "no hay python3 en esta máquina")
         val bin = tmp.resolve("bin").createDirectories()
-        bin.resolve("testigo").also { it.writeText("#!/bin/sh\necho 'Política local-only: OK'\n") }.toFile().setExecutable(true)
-        bin.resolve("maestro").also { it.writeText("#!/bin/sh\nexit 0\n") }.toFile().setExecutable(true)
+        bin.resolve("testigo").also { it.writeText("#!/bin/sh\ncat <<'FIN'\nPolítica local-only: OK\n$plan\nFIN\n") }.toFile().setExecutable(true)
+        if (withMaestro) bin.resolve("maestro").also { it.writeText("#!/bin/sh\nexit 0\n") }.toFile().setExecutable(true)
         val output = tmp.resolve("salida.txt")
         val builder = ProcessBuilder(listOf(python!!, "-I", script.toString()) + flows)
             .directory(tmp.toFile())
             .redirectErrorStream(true)
             .redirectOutput(output.toFile())
         // Quien desarrolla puede tener testigo instalado: para el caso sin él, solo las herramientas del sistema.
-        builder.environment()["PATH"] = if (withTestigo) "$bin:" + System.getenv("PATH") else "/usr/bin:/bin"
+        builder.environment()["PATH"] = when {
+            !withTestigo -> "/usr/bin:/bin"
+            !withMaestro -> "$bin:/usr/bin:/bin"
+            else -> "$bin:" + System.getenv("PATH")
+        }
+        if (!withMaestro) builder.environment().apply { remove("MAESTRO_DIR"); put("HOME", tmp.toString()) }
         val process = builder.start()
         assertTrue(process.waitFor(60, TimeUnit.SECONDS), "validar.py no terminó")
         return process.exitValue() to output.readText()
@@ -178,5 +183,34 @@ class ValidarScriptTest {
 
         assertEquals(0, code, out)
         assertFalse("captura FALLA" in out, out)
+    }
+
+    @Test
+    fun `sin maestro lo dice una vez y termina con 2, sin culpar al flow`() {
+        val (code, out) = validar(flow("a.yaml", "- launchApp\n"), flow("b.yaml", "- launchApp\n"), withMaestro = false)
+
+        assertEquals(2, code, out)
+        assertEquals(1, Regex("No encuentro maestro").findAll(out).count(), out)
+        assertTrue("sintaxis FALLA" !in out && "Traceback" !in out, out)
+    }
+
+    @Test
+    fun `muestra los avisos del plan que son del flow y de sus subflows`() {
+        flow("sub.yaml", "- back\n")
+        val plan = """
+            |Avisos
+            |  ! La app todavía no existe: build/app.apk
+            |  ! No hay versión de Maestro fijada (maestro.version en testigo.yaml).
+            |  ! flows/a.yaml:3 usa ${'$'}{USER}, que no tiene valor
+            |  ! flows/sub.yaml:2 es un subflow y su onFlowStart puede no cambiar nada
+        """.trimMargin()
+        val (code, out) = validar(flow("a.yaml", "- runFlow: sub.yaml\n"), plan = plan)
+
+        assertEquals(0, code, out)
+        val shown = out.lines().filter { "aviso:" in it }.map { it.trim() }
+        assertEquals(
+            listOf("aviso: flows/a.yaml:3 usa ${'$'}{USER}, que no tiene valor", "aviso: flows/sub.yaml:2 es un subflow y su onFlowStart puede no cambiar nada"),
+            shown,
+        )
     }
 }

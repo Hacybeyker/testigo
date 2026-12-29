@@ -6,9 +6,12 @@ import testigo.BuildInfo
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -93,6 +96,55 @@ class RunCommandTest {
 
         assertEquals(2, result.statusCode, result.output)
         assertTrue(result.stderr.contains("La app no existe"), result.stderr)
+    }
+
+    @Test
+    fun `--dry-run termina diciendo que impide la corrida, sin cambiar el codigo de salida`() {
+        val config = suite()
+
+        val missing = cli().test("run --dry-run --config $config --tags no-existe")
+        assertEquals(0, missing.statusCode, missing.output)
+        val reasons = missing.stdout.substringAfter("Así no correría\n").lines()
+        assertTrue(reasons[0].startsWith("  ✖ La app no existe: ") && "build/app-qa-debug.apk" in reasons[0], missing.stdout)
+        assertEquals("  ✖ No hay flows que ejecutar: revisa --flows, --tags y --exclude-tags.", reasons[1])
+
+        tmp.resolve("build").createDirectories().resolve("app-qa-debug.apk").writeText("x")
+        val ready = cli().test("run --dry-run --config $config")
+        assertFalse(ready.stdout.contains("Así no correría"), ready.stdout)
+    }
+
+    @Test
+    fun `si no se puede escribir la evidencia lo dice antes de tocar el dispositivo`() {
+        val config = suite()
+        tmp.resolve("build").createDirectories().resolve("app-qa-debug.apk").writeText("x")
+        val file = tmp.resolve("ocupado").also { it.writeText("un archivo") }
+
+        val result = cli().test("run --config $config --out $file/evidencia")
+        assertEquals(2, result.statusCode, result.output)
+        assertTrue(result.stderr.contains("no es una carpeta") && result.stderr.contains("--out o evidence.dir"), result.stderr)
+        assertFalse(result.stdout.contains("Preflight"), result.stdout)
+        assertTrue(cli().test("run --dry-run --config $config --out $file/evidencia").stdout.contains("Así no correría"))
+
+        val locked = tmp.resolve("cerrada").createDirectories()
+        Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("r-xr-xr-x"))
+        // Quien corre como root puede escribir igual.
+        assumeFalse(Files.isWritable(locked))
+        val denied = cli().test("run --config $config --out $locked/evidencia")
+        assertEquals(2, denied.statusCode, denied.output)
+        assertTrue(denied.stderr.contains("No tienes permiso para escribir en"), denied.stderr)
+    }
+
+    @Test
+    fun `list avisa de un --tags vacio y de un tag que nadie tiene, y sin suite dice como seguir`() {
+        val config = suite()
+        fun list(vararg args: String) = TestigoCommand().subcommands(ListCommand()).test(listOf("list", *args))
+
+        val empty = list("--config", "$config", "--tags", "")
+        assertEquals(0, empty.statusCode, empty.output)
+        assertTrue(empty.stderr.contains("--tags está vacío: no filtra"), empty.output)
+        val typo = list("--config", "$config", "--tags", "smok")
+        assertEquals(0, typo.statusCode, typo.output)
+        assertTrue(typo.stderr.contains("Ningún flow tiene el tag smok. Tags de la suite: perfil 1 · smoke 1."), typo.output)
     }
 
     @Test
@@ -188,7 +240,7 @@ class RunCommandTest {
         override fun answered(label: String, value: String) = Unit
     }
 
-    private fun interactive(asker: Asker, args: String) =
+    private fun interactive(asker: Asker?, args: String) =
         TestigoCommand().subcommands(RunCommand { asker }).test(args, inputInteractive = true, outputInteractive = true)
 
     @Test
@@ -202,6 +254,18 @@ class RunCommandTest {
         assertEquals(0, result.statusCode, result.output)
         assertFalse(asker.asked.any { it.startsWith("¿Guardo") }, asker.asked.toString())
         assertEquals(before, config.readText())
+    }
+
+    @Test
+    fun `si la terminal no puede mostrar las listas, corre con testigo yaml y dice que flags usar`() {
+        val config = suite()
+
+        val result = interactive(asker = null, "run --dry-run --config $config")
+
+        assertEquals(0, result.statusCode, result.output)
+        assertTrue(result.stderr.contains("! Esta terminal no deja mostrar las listas"), result.stderr)
+        assertTrue(result.stderr.contains("--profile, --flows y --app"), result.stderr)
+        assertTrue(result.stdout.contains("Comando equivalente"), result.stdout)
     }
 
     @Test

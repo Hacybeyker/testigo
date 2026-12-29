@@ -47,6 +47,16 @@ class SelfContainedReportTest {
         assertTrue(html.indexOf("<script>") < html.indexOf("</body>"), "el script va antes de </body>")
     }
 
+    /** Las de `HtmlTestSuiteReporter` en Maestro 2.11.0: la tabla de `properties` y el recuadro de los flows que fallaron. */
+    @Test
+    fun `trae los estilos de la tabla de propiedades y del recuadro de fallos`() {
+        val html = SelfContainedReport.rewrite(maestroReport)
+
+        listOf("table", "table-sm", "table-bordered", "table-responsive", "border-danger").forEach {
+            assertTrue(Regex("""\.$it[ {,]""").containsMatchIn(html), it)
+        }
+    }
+
     @Test
     fun `aplicarlo dos veces no cambia nada`() {
         val once = SelfContainedReport.rewrite(maestroReport)

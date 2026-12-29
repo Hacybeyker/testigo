@@ -1,13 +1,12 @@
 package testigo.cli
 
-import com.github.ajalt.mordant.input.KeyboardEvent
-import com.github.ajalt.mordant.input.interactiveMultiSelectList
-import com.github.ajalt.mordant.input.interactiveSelectList
-import com.github.ajalt.mordant.rendering.TextStyles
+import com.github.ajalt.mordant.animation.Animation
+import com.github.ajalt.mordant.animation.animation
+import com.github.ajalt.mordant.input.RawModeScope
+import com.github.ajalt.mordant.input.enterRawMode
+import com.github.ajalt.mordant.input.enterRawModeOrNull
 import com.github.ajalt.mordant.terminal.Terminal
 import com.github.ajalt.mordant.terminal.prompt
-import com.github.ajalt.mordant.widgets.SelectList
-import com.github.ajalt.mordant.widgets.Text
 import testigo.artifact.BuildFinder
 import testigo.config.ConfigEdit
 import testigo.config.ConfigPaths
@@ -19,7 +18,6 @@ import testigo.config.RunOptions
 import testigo.maestro.FlowDiscovery
 import testigo.maestro.FlowFile
 import testigo.maestro.FlowHeaderReader
-import testigo.util.displayFrom
 import testigo.util.resolvePath
 import testigo.util.resolveTyped
 import java.nio.file.Files
@@ -46,58 +44,52 @@ interface Asker {
 }
 
 /**
- * Listas de selección de Mordant, una línea por opción y las teclas en español. En las de selección múltiple,
- * Espacio marca o desmarca (Mordant usa `x` por defecto). Ctrl+C cancela; Esc solo limpia la búsqueda.
- * Las teclas van bajo el título, en el color normal del texto: las de Mordant van en blanco y no se ven con fondo claro.
+ * Las preguntas en una terminal real. Las listas llevan una línea por opción, las teclas bajo el título y en español.
+ * Ctrl+C cancela; Esc solo limpia la búsqueda.
  */
 class MordantAsker(private val terminal: Terminal) : Asker {
 
-    override fun one(title: String, choices: List<Choice>, cursor: Int): Int? {
-        val filterable = choices.size > FILTER_FROM
-        val picked = terminal.interactiveSelectList {
-            title(heading(title, keys(multi = false, filterable)))
-            choices.forEach { addEntry(it.title) }
-            startingCursorIndex(cursor)
-            filterable(filterable)
-            showInstructions(false)
-        } ?: return null
-        return choices.indexOfFirst { it.title == picked }.takeIf { it >= 0 }
+    override fun one(title: String, choices: List<Choice>, cursor: Int): Int? =
+        select(title, SelectionState(choices, multi = false, cursor = cursor))?.single()
+
+    override fun many(title: String, choices: List<Choice>): List<Int>? = select(title, SelectionState(choices, multi = true))
+
+    private fun select(title: String, start: SelectionState): List<Int>? {
+        val animation = terminal.animation<SelectionState> { SelectionView.render(title, it, terminal) }
+        return try {
+            terminal.enterRawMode().use { pick(it, animation, start) }
+        } finally {
+            animation.clear()
+        }
     }
 
-    override fun many(title: String, choices: List<Choice>): List<Int>? {
-        val filterable = choices.size > FILTER_FROM
-        val picked = terminal.interactiveMultiSelectList {
-            title(heading(title, keys(multi = true, filterable)))
-            // Sin descripción: con "" Mordant deja una línea en blanco bajo cada opción.
-            choices.forEach { addEntry(SelectList.Entry(it.title, selected = it.selected)) }
-            filterable(filterable)
-            keyToggle(KeyboardEvent(" "))
-            showInstructions(false)
-        } ?: return null
-        return picked.mapNotNull { title -> choices.indexOfFirst { it.title == title }.takeIf { it >= 0 } }
+    private fun pick(input: RawModeScope, animation: Animation<SelectionState>, start: SelectionState): List<Int>? {
+        var state = start
+        while (true) {
+            animation.update(state)
+            when (val step = state.press(input.readKey())) {
+                is SelectionStep.Continue -> state = step.state
+                is SelectionStep.Done -> return step.picked
+                SelectionStep.Cancelled -> return null
+            }
+        }
     }
 
     override fun text(title: String): String? = terminal.prompt(title)?.trim()?.takeIf { it.isNotEmpty() }
 
     override fun answered(label: String, value: String) = terminal.println("✔ ${label.padEnd(LABEL_WIDTH)}$value")
 
-    internal companion object {
-        const val FILTER_FROM = 7
-        const val LABEL_WIDTH = 12
+    companion object {
+        private const val LABEL_WIDTH = 12
 
-        /** Las teclas de una lista, como se muestran bajo el título. */
-        fun keys(multi: Boolean, filterable: Boolean): List<Pair<String, String>> = buildList {
-            if (multi) add("espacio" to "marca o desmarca")
-            add("↑ ↓" to "mueve")
-            add("enter" to if (multi) "confirma" else "elige")
-            if (filterable) add("/" to "busca (esc sale)")
-            add("ctrl+c" to "cancela")
+        /** null si [terminal] no es interactiva o no deja leer tecla por tecla, como en un contenedor de solo lectura. */
+        fun open(terminal: Terminal): Asker? {
+            val info = terminal.terminalInfo
+            if (!info.inputInteractive || !info.outputInteractive) return null
+            val raw = terminal.enterRawModeOrNull() ?: return null
+            raw.close()
+            return MordantAsker(terminal)
         }
-
-        /** El título en negrita y, debajo, las teclas en negrita con su descripción en el color normal del texto. */
-        fun heading(title: String, keys: List<Pair<String, String>>) = Text(
-            TextStyles.bold(title) + "\n" + keys.joinToString(" · ") { (key, description) -> "${TextStyles.bold(key)} $description" },
-        )
     }
 }
 
@@ -117,8 +109,8 @@ class InteractiveRun(
 
     private enum class Capture(val label: String, val detail: String) {
         VIDEO("Video", "graba la pantalla de cada flow"),
-        NETWORK("Red", "requests y responses del backend, desde Chucker"),
-        LOGS("Logs", "logcat de la app y crashes"),
+        NETWORK("Red", "requests y responses del backend"),
+        LOGS("Logs", "logcat de la app, crashes y ANR"),
     }
 
     fun ask(options: RunOptions, project: LoadedProject): RunOptions? = try {
@@ -128,13 +120,14 @@ class InteractiveRun(
         options.copy(
             record = Capture.VIDEO in captured,
             network = if (networkAvailable(project)) {
-                if (Capture.NETWORK in captured) NetworkMode.CHUCKER else NetworkMode.NONE
+                if (Capture.NETWORK in captured) mode(options, project) else NetworkMode.NONE
             } else {
                 options.network
             },
             logs = Capture.LOGS in captured,
             flows = flows,
             app = app ?: options.app,
+            chosen = true,
         )
     } catch (_: Cancelled) {
         null
@@ -171,13 +164,17 @@ class InteractiveRun(
     private fun profileOf(answers: RunOptions, project: LoadedProject): Profile? {
         val record = answers.record ?: return null
         val logs = answers.logs ?: return null
-        val network = answers.network == NetworkMode.CHUCKER
+        val network = answers.network != null && answers.network != NetworkMode.NONE
         return Profile.entries.firstOrNull { profile ->
             profile.record == record && profile.logs == logs && (!networkAvailable(project) || profile.captureNetwork == network)
         }
     }
 
-    /** `network.capture: none` en `testigo.yaml`: la app no trae Chucker, así que la red no se ofrece. */
+    /** De dónde sale la red si se elige: lo que diga `--network`, `testigo.yaml` o, sin nada, Chucker. */
+    private fun mode(options: RunOptions, project: LoadedProject): NetworkMode =
+        listOf(options.network, project.config.network.capture).firstOrNull { it != null && it != NetworkMode.NONE } ?: NetworkMode.CHUCKER
+
+    /** `network.capture: none` en `testigo.yaml`: la red no se ofrece. */
     private fun networkAvailable(project: LoadedProject) = project.config.network.capture != NetworkMode.NONE
 
     /** Parte de lo que piden los flags y, si no, el perfil de `testigo.yaml` (o `dev`). */
@@ -185,13 +182,14 @@ class InteractiveRun(
         val profile = project.config.defaults.profile ?: Profile.DEFAULT
         val offered = Capture.entries.filter { it != Capture.NETWORK || networkAvailable(project) }
         val width = offered.maxOf { it.label.length } + 3
+        val source = if (mode(options, project) == NetworkMode.PROXY) ", con el proxy de testigo" else ", desde Chucker"
         val choices = offered.map { capture ->
             val selected = when (capture) {
                 Capture.VIDEO -> options.record ?: profile.record
-                Capture.NETWORK -> options.network?.let { it == NetworkMode.CHUCKER } ?: profile.captureNetwork
+                Capture.NETWORK -> options.network?.let { it != NetworkMode.NONE } ?: profile.captureNetwork
                 Capture.LOGS -> options.logs ?: profile.logs
             }
-            Choice(capture.label.padEnd(width) + capture.detail, selected)
+            Choice(capture.label.padEnd(width) + capture.detail + if (capture == Capture.NETWORK) source else "", selected)
         }
         val picked = asker.many("Qué capturar en cada flow", choices) ?: throw Cancelled()
         val captured = picked.map { offered[it] }.toSet()
@@ -219,7 +217,7 @@ class InteractiveRun(
         }
         val picked = asker.many("Flows a ejecutar · los .yaml de $folder (flows en testigo.yaml)", choices) ?: throw Cancelled()
         if (picked.isEmpty()) throw Cancelled()
-        asker.answered("Flows", "${picked.size} de ${flows.size}: " + picked.sorted().joinToString(", ") { names[it] })
+        asker.answered("Flows", "${picked.size} de ${flows.size}: " + picked.sorted().joinToString(", ", limit = MAX_NAMES, truncated = "…") { names[it] })
         return if (picked.size == flows.size) emptyList() else picked.sorted().map { flows[it].path }
     }
 
@@ -235,22 +233,22 @@ class InteractiveRun(
         if (candidates.isEmpty()) {
             val why = project.config.app.artifact?.let { "no existe $it" } ?: "no hay app.artifact en testigo.yaml"
             val typed = asker.text("Ruta del APK o AAB ($why)") ?: throw Cancelled()
-            return cwd.resolveTyped(typed).also { asker.answered("App", it.displayFrom(cwd)) }
+            return cwd.resolveTyped(typed).also { asker.answered("App", ConfigPaths.relative(cwd, it)) }
         }
         if (candidates.size == 1) {
             val only = candidates.single()
-            return if (only == configured) null else only.also { asker.answered("App", it.displayFrom(cwd)) }
+            return if (only == configured) null else only.also { asker.answered("App", ConfigPaths.relative(cwd, it)) }
         }
 
-        val names = candidates.map { path -> outputs?.takeIf { path.startsWith(it) }?.relativize(path)?.toString() ?: path.displayFrom(cwd) }
+        val names = candidates.map { path -> outputs?.takeIf { path.startsWith(it) }?.relativize(path)?.toString() ?: ConfigPaths.relative(cwd, path) }
         val width = names.maxOf { it.length } + 3
         val choices = candidates.mapIndexed { index, path ->
             val tag = if (path == configured) " · la de testigo.yaml" else ""
             Choice(names[index].padEnd(width) + describe(path) + tag)
         }
-        val title = "App (APK o AAB)" + (outputs?.let { " · builds de ${it.displayFrom(cwd)}" } ?: "")
+        val title = "App (APK o AAB)" + (outputs?.let { " · builds de ${ConfigPaths.relative(cwd, it)}" } ?: "")
         val index = asker.one(title, choices, cursor = 0) ?: throw Cancelled()
-        return candidates[index].also { asker.answered("App", it.displayFrom(cwd)) }
+        return candidates[index].also { asker.answered("App", ConfigPaths.relative(cwd, it)) }
     }
 
     /** El `build/outputs` del módulo de la app, subiendo desde su ruta. */
@@ -273,6 +271,7 @@ class InteractiveRun(
 
     private companion object {
         const val MAX_DEPTH = 5
+        const val MAX_NAMES = 5
         const val MAX_BUILDS = 15
     }
 }

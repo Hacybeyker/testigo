@@ -2,9 +2,12 @@ package testigo.cli
 
 import testigo.ExitCode
 import testigo.android.AndroidSdk
+import testigo.setup.SDK_LICENSE
+import testigo.setup.androidCliWrapper
 import testigo.setup.CommandLineTools
 import testigo.setup.FakeFetcher
 import testigo.setup.FakeSetupShell
+import testigo.process.CommandResult
 import testigo.setup.Machine
 import testigo.setup.zipWith
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -69,15 +72,15 @@ class SetupFlowTest {
             inspect = {
                 Machine.inspect(
                     env = env + extra, osName = "Mac OS X", arch = "aarch64", home = home, javaVersion = "21.0.12.1", javaHomeProperty = jdk,
-                    appHome = tmp.resolve("testigo-0.1.0"), maestroVersion = { "2.11.0" },
+                    appHome = tmp.resolve("testigo-0.1.0"), maestroVersion = { "2.14.0" }, tools = { _, _ -> CommandResult(0, "", "") },
                     wantedError = wantedError,
                 )
             },
             asker = asker,
             out = { output += it },
-            fetcher = FakeFetcher(mapOf("cli-2.11.0/maestro.zip" to maestro, download.fileName to tools)),
+            fetcher = FakeFetcher(mapOf("cli-2.14.0/maestro.zip" to maestro, download.fileName to tools)),
             shell = shell,
-            maestroVersion = { "2.11.0" },
+            maestroVersion = { "2.14.0" },
         )
     }
 
@@ -88,7 +91,7 @@ class SetupFlowTest {
         assertEquals(ExitCode.ENVIRONMENT, code)
         val text = output.joinToString("\n")
         assertTrue("Pendiente:" in text, text)
-        assertTrue("  · Maestro: 2.11.0 · descarga 315 MB de github.com a ~/.maestro" in text, text)
+        assertTrue("  · Maestro: 2.14.0 · descarga 350 MB de github.com a ~/.maestro" in text, text)
         assertFalse(home.resolve(".maestro").exists() || home.resolve(".zshrc").exists() || home.resolve(".testigo/env.sh").exists())
     }
 
@@ -125,6 +128,38 @@ class SetupFlowTest {
         assertTrue("Abre una terminal nueva (o ejecuta: source ~/.zshrc)" in text, text)
         assertTrue("Siguiente: en la carpeta de tu suite, testigo init" in text)
         assertTrue(shell.interactive.any { (command, _) -> command.first().endsWith("sdkmanager") })
+    }
+
+    @Test
+    fun `si sdkmanager ya no muestra la licencia, la pregunta testigo, y con --yes no la da por aceptada`() {
+        val sdk = home.resolve("Library/Android/sdk")
+        androidCliWrapper(sdk.resolve("cmdline-tools/latest/bin"))
+
+        val alone = FakeSetupShell()
+        assertEquals(ExitCode.ENVIRONMENT, flow(asker = null, shell = alone).run(SetupMode.YES))
+        assertTrue(alone.interactive.isEmpty(), "con --yes no instala el SDK")
+        assertTrue("Ejecuta testigo setup en una terminal" in output.joinToString("\n"), output.joinToString("\n"))
+        assertTrue(home.resolve(".maestro/bin/maestro").exists(), "lo demás sí se hace")
+
+        output.clear()
+        val asker = FakeAsker(many = listOf(0), confirm = 0)
+        val shell = FakeSetupShell()
+        flow(asker, shell).run(SetupMode.INTERACTIVE)
+        assertEquals("¿Aceptas la licencia del Android SDK?", asker.asked.last())
+        assertTrue(SDK_LICENSE in output.joinToString("\n"), "muestra dónde leerla antes de preguntar")
+        assertEquals("android", shell.interactive.single().first.first().substringAfterLast('/'))
+        assertTrue(sdk.resolve("platform-tools/adb").exists())
+    }
+
+    @Test
+    fun `en una terminal que no lee el perfil deja las variables y dice que hacer con ellas`() {
+        flow(asker = null, extra = mapOf("SHELL" to "/bin/tcsh")).run(SetupMode.YES)
+
+        val text = output.joinToString("\n")
+        assertTrue(home.resolve(".testigo/env.sh").exists())
+        assertFalse(home.resolve(".profile").exists())
+        assertTrue("Tu terminal (tcsh) no carga ~/.testigo/env.sh: copia sus variables" in text, text)
+        assertFalse("Abre una terminal nueva" in text, text)
     }
 
     @Test

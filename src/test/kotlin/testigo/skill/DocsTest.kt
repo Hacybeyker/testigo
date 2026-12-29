@@ -12,8 +12,14 @@ import testigo.maestro.StepTimeline
 import testigo.network.ClockOffset
 import testigo.network.NetworkCall
 import testigo.network.StepNetwork
+import testigo.policy.FlowLinter
+import testigo.policy.YamlDocuments
+import testigo.setup.MaestroRelease
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import kotlin.io.path.createDirectories
+import kotlin.io.path.extension
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -56,5 +62,62 @@ class DocsTest {
 
             assertEquals(setOf(BuildInfo.VERSION), versions, "$doc: el archivo que deja ./gradlew build es testigo-${BuildInfo.VERSION}.tar.gz")
         }
+    }
+
+    @Test
+    fun `los ejemplos que se copian fijan la version de Maestro por defecto`() {
+        val pinned = Regex("""(?:MAESTRO_VERSION=|^\s*(?:maestro: \{ )?version: ")(\d+\.\d+\.\d+)""", RegexOption.MULTILINE)
+        for (doc in listOf("docs/USO.md", "docs/GUIA.md", "examples/demo-suite/testigo.yaml")) {
+            val versions = pinned.findAll(Path.of(doc).readText()).map { it.groupValues[1] }.toSet()
+
+            assertEquals(setOf(MaestroRelease.DEFAULT_VERSION), versions, doc)
+        }
+    }
+
+    /** Quien lee la documentación, o la IA que lee la skill, copia estos bloques tal cual. */
+    @Test
+    fun `cada YAML de la documentacion y de la skill se puede leer, y los flows tienen la forma de Maestro`() {
+        val docs = listOf(Path.of("README.md")) + listOf("docs", "skills").flatMap { folder ->
+            Files.walk(Path.of(folder)).use { files -> files.filter { it.extension == "md" && "modules" !in it.toString() }.sorted().toList() }
+        }
+        val blocks = docs.flatMap { doc -> yamlBlocks(doc.readText()).map { (line, text) -> "$doc:$line" to text } }
+        assertTrue(blocks.size > 20, "encontré solo ${blocks.size} bloques")
+
+        val wrong = blocks.flatMap { (place, text) ->
+            // Un trozo de un flow, sin su configuración, se revisa como si la tuviera.
+            val flow = if (text.lines().first { it.isNotBlank() && !it.startsWith("#") }.startsWith("- ")) "appId: a\n---\n$text" else text
+            val file = tmp.resolve("bloque.yaml").also { it.writeText(flow) }
+            val result = FlowLinter().lint(listOf(file))
+            val isFlow = flow.lines().any(YamlDocuments::isSeparator)
+            result.violations.filter { "YAML inválido" in it.message }.map { "$place: ${it.message}" } +
+                if (isFlow) result.problems.map { "$place: ${it.message}" } else emptyList()
+        }
+        assertEquals(emptyList<String>(), wrong)
+    }
+
+    /** Los bloques ```yaml de [text], con su línea y sin la sangría de la lista donde estén. */
+    private fun yamlBlocks(text: String): List<Pair<Int, String>> {
+        val lines = text.lines()
+        return lines.indices.filter { lines[it].trim() == "```yaml" }.map { start ->
+            val body = lines.drop(start + 1).takeWhile { it.trim() != "```" }
+            start + 2 to body.joinToString("\n").trimIndent()
+        }
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `la receta que mide los ids encuentra los modulos aunque el include ocupe varias lineas`() {
+        val text = Path.of("skills/testigo-flows/references/sin-ids.md").readText()
+        val recipe = text.substringAfter("```sh\n").substringBefore("```")
+        tmp.resolve("settings.gradle.kts").writeText("include(\":app\")\ninclude(\n    \":core:ui\",\n    \":feature\", // la principal\n)\n")
+        tmp.resolve("core/ui/src").createDirectories().resolve("a.xml").writeText("<View android:id=\"@+id/a\"/>")
+
+        val output = tmp.resolve("salida.txt")
+        val process = ProcessBuilder("sh", "-c", recipe).directory(tmp.toFile()).redirectErrorStream(true).redirectOutput(output.toFile()).start()
+        assertTrue(process.waitFor(30, TimeUnit.SECONDS))
+
+        val modules = output.readText().lines().filter { it.isNotBlank() }.map { it.replace(Regex(" +"), " ") }
+        assertEquals(listOf("/app", "/core/ui", "/feature"), modules.map { it.substringBefore(" ") })
+        assertTrue("ids= 1" in modules[1] || "ids=1" in modules[1], modules[1])
     }
 }

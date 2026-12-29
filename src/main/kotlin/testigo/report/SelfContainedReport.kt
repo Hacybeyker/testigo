@@ -30,6 +30,9 @@ object SelfContainedReport {
         h1{font-size:2rem;margin:0 0 16px}h3{font-size:1.75rem;margin:0}h5{font-size:1.25rem;margin:0}h6{font-size:1rem;margin:0}
         .card{background:#fff;border:1px solid rgba(0,0,0,.175);border-radius:6px;overflow:hidden}
         .card-body{padding:16px}.card-header{padding:8px 16px;background:rgba(0,0,0,.03);border-bottom:1px solid rgba(0,0,0,.175)}
+        .border-danger{border-color:#dc3545}
+        .table{width:100%;margin-bottom:16px;border-collapse:collapse}.table th,.table td{padding:8px;text-align:left;border-bottom:1px solid #dee2e6}
+        .table-sm th,.table-sm td{padding:4px}.table-bordered th,.table-bordered td{border:1px solid #dee2e6}.table-responsive{overflow-x:auto}
         .card-group{display:flex;flex-wrap:wrap;gap:12px}.card-group>.card{flex:1 1 0;min-width:160px}
         .card-title{margin-bottom:8px}.card-text{margin:0}
         .text-center{text-align:center}.text-white{color:#fff}.text-dark{color:#212529!important}.text-danger{color:#dc3545}

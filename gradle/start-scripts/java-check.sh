@@ -1,7 +1,7 @@
 # testigo: el runner, Maestro y bundletool necesitan Java 17 o más. Se busca antes de arrancar la JVM, porque con un
 # Java más viejo la JVM ni siquiera carga el runner. Orden: JAVA_HOME, el java del PATH, el que instala `testigo setup`
-# (~/.testigo/jdk), el que registra macOS (java_home), el de Android Studio (jbr) y los de /usr/lib/jvm. Si no hay
-# ninguno, `testigo setup` ofrece descargar Eclipse Temurin 21 en ~/.testigo/jdk: sin root y con su SHA-256 verificado.
+# (~/.testigo/jdk), el que registra macOS (java_home), el de Android Studio (jbr), los de Homebrew, SDKMAN e IntelliJ, y los
+# de /usr/lib/jvm. Si no hay ninguno, `testigo setup` ofrece descargar Eclipse Temurin 21 en ~/.testigo/jdk: sin root y con su SHA-256 verificado.
 TESTIGO_APP_HOME=$APP_HOME
 export TESTIGO_APP_HOME
 # Instalado por install.sh con otra TESTIGO_HOME: esa variable solo valió durante la instalación. Sin recordarla, el JDK y
@@ -78,6 +78,14 @@ testigo_may_install () {
     done
 }
 
+# Si ya dijo que sí a todo con --yes: no hace falta una terminal para preguntar.
+testigo_said_yes () {
+    for testigo_arg do
+        [ "$testigo_arg" = --yes ] && return 0
+    done
+    return 1
+}
+
 # Cómo escribir este mismo testigo en un mensaje: `testigo` si es el que encuentra la terminal (también por un enlace, como
 # ~/.local/bin/testigo); si no, la ruta que deja install.sh (cli/current), que no cambia con cada versión, o la de esta copia.
 testigo_command () {
@@ -99,7 +107,36 @@ testigo_command () {
     fi
 }
 
-# Solo con `testigo setup` en una terminal: descarga Temurin 21 en ~/.testigo/jdk/current, si el usuario dice que sí.
+# Descarga $testigo_url en $1, con dos reintentos. Los tiempos máximos evitan esperar para siempre a una red que no responde.
+testigo_fetch () {
+    testigo_bar=-sS
+    if [ -t 2 ] ; then testigo_bar=--progress-bar ; fi
+    for testigo_left in 2 1 0 ; do
+        curl -fL "$testigo_bar" --proto '=https' --tlsv1.2 --connect-timeout 15 --speed-limit 1000 --speed-time 30 \
+            -o "$1" "$testigo_url" && return 0
+        testigo_code=$?
+        case $testigo_code in
+            23)
+                echo "No pude guardar el JDK en $testigo_show/jdk: revisa si queda espacio en el disco y si puedes escribir ahí." >&2
+                return 1 ;;
+            60 | 77)
+                echo "No pude descargar el JDK: no reconozco el certificado del servidor, y suele ser por el proxy de una empresa. Pide el certificado a tu equipo de TI y apunta CURL_CA_BUNDLE a ese archivo." >&2
+                return 1 ;;
+        esac
+        if [ "$testigo_left" -gt 0 ] ; then
+            echo "La descarga se cortó: reintento en 2 segundos (quedan $testigo_left)." >&2
+            sleep 2
+        fi
+    done
+    if [ "$testigo_code" = 28 ] ; then
+        echo "No pude descargar el JDK: la red dejó de responder. Revisa la conexión o el proxy (curl usa HTTPS_PROXY) y vuelve a intentarlo." >&2
+    else
+        echo "No pude descargar el JDK. Revisa la conexión o el proxy (curl usa HTTPS_PROXY) y vuelve a intentarlo." >&2
+    fi
+    return 1
+}
+
+# Solo con `testigo setup`: descarga Temurin 21 en ~/.testigo/jdk/current, si el usuario dice que sí o ya lo dijo con --yes.
 testigo_offer_jdk () {
     if [ -f /etc/alpine-release ] ; then
         echo "Alpine usa musl y el JDK que puedo descargar no funciona aquí. Instálalo con: apk add openjdk17" >&2
@@ -110,29 +147,32 @@ testigo_offer_jdk () {
         testigo_machine=arm64    # una terminal con Rosetta en un Mac con Apple Silicon
     fi
     case "$( uname -s )/$testigo_machine" in
-        Darwin/arm64)              testigo_pkg=aarch64_mac   testigo_sha=3623232f33a9c3baadf304480b2535f9a3cba8a58d42ecbb438ba267315d9998 ;;
-        Darwin/x86_64)             testigo_pkg=x64_mac       testigo_sha=44db0f08196daf19a47f90d13388b0c943b67663cb537f998fe29e836fa842ce ;;
-        Linux/aarch64|Linux/arm64) testigo_pkg=aarch64_linux testigo_sha=23e37e026f12f3e706f18938ff611db3032d075b09d0879a25d06718c773e223 ;;
-        Linux/x86_64|Linux/amd64)  testigo_pkg=x64_linux     testigo_sha=ce79869e1307ed8ee1e2baa86a412b1eb5b75d10a01006d788a6f968bcfaee94 ;;
+        Darwin/arm64)              testigo_pkg=aarch64_mac   testigo_sha=48067f2b7c958ed104a9d8a5749be7d25220b0a356b4d2d1bcfaab3e16ad0b14 ;;
+        Darwin/x86_64)             testigo_pkg=x64_mac       testigo_sha=1b5eff1741bb83d32e2e19aade71452bb42e40f047c01d3e178d438304c9a26d ;;
+        Linux/aarch64|Linux/arm64) testigo_pkg=aarch64_linux testigo_sha=8c72816a6b308842d5ed1f13e5826b69c567da4784f7238d7e800efa71fe54b1 ;;
+        Linux/x86_64|Linux/amd64)  testigo_pkg=x64_linux     testigo_sha=bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e ;;
         *)
             echo "No tengo un JDK para descargar en $( uname -s ) $testigo_machine: instala Java 17 o más a mano." >&2
             return 1 ;;
     esac
-    testigo_jdk=jdk-21.0.12.1+1
-    testigo_url=https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.12.1%2B1/OpenJDK21U-jdk_${testigo_pkg}_hotspot_21.0.12.1_1.tar.gz
+    testigo_jdk=jdk-21.0.13.1+2
+    testigo_url=https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_${testigo_pkg}_hotspot_21.0.13.1_2.tar.gz
 
     echo
     echo "testigo necesita Java 17 o más y no encontré ninguno en esta máquina."
-    echo "Puedo descargar Java 21 (Eclipse Temurin 21.0.12.1, unos 200 MB) y dejarlo en $testigo_show/jdk:"
+    if testigo_said_yes "$@" ; then testigo_plan="Descargo" ; else testigo_plan="Puedo descargar" ; fi
+    echo "$testigo_plan Java 21 (Eclipse Temurin 21.0.13.1, unos 200 MB) en $testigo_show/jdk:"
     echo "  · desde $testigo_url"
     echo "  · verificando su SHA-256 antes de usarlo"
     echo "  · sin root ni sudo; no cambia nada fuera de $testigo_show"
-    printf '¿Descargarlo ahora? [s/N] '
-    read -r testigo_answer || testigo_answer=
-    case $testigo_answer in
-        s|S|si|Si|SI|sí|Sí|SÍ|y|Y|yes|Yes) ;;
-        *) echo "No descargué nada." ; return 1 ;;
-    esac
+    if ! testigo_said_yes "$@" ; then
+        printf '¿Descargarlo ahora? [s/N] '
+        read -r testigo_answer || testigo_answer=
+        case $testigo_answer in
+            s|S|si|Si|SI|sí|Sí|SÍ|y|Y|yes|Yes) ;;
+            *) echo "No descargué nada." ; return 1 ;;
+        esac
+    fi
     if ! command -v curl >/dev/null 2>&1 ; then
         echo "Falta curl para descargar el JDK: instala Java 17 o más a mano." >&2
         return 1
@@ -140,11 +180,16 @@ testigo_offer_jdk () {
     mkdir -p "$testigo_state/jdk" || return 1
     # Lo que dejó una descarga que murió sin poder limpiar, de hace más de un día.
     find "$testigo_state/jdk/." ! -name . -prune -name '.download-*' -mtime +0 -exec rm -rf {} +
+    # El .tar.gz y lo que trae dentro, a la vez.
+    testigo_free=$( df -Pk "$testigo_state/jdk" 2>/dev/null | awk 'NR == 2 { print $4 }' )
+    if [ "${testigo_free:-0}" -gt 0 ] 2>/dev/null && [ "$testigo_free" -lt 600000 ] ; then
+        echo "Quedan $(( testigo_free / 1000 )) MB en el disco de $testigo_show/jdk y hacen falta unos 600 MB: libera espacio y vuelve a intentarlo." >&2
+        return 1
+    fi
     testigo_tmp=$( mktemp -d "$testigo_state/jdk/.download-XXXXXX" ) || return 1
     trap 'rm -rf "$testigo_tmp" ; echo ; echo "Cancelado: borré la descarga a medias." ; exit 130' HUP INT TERM
-    if ! curl -fL --progress-bar --proto '=https' --tlsv1.2 -o "$testigo_tmp/jdk.tar.gz" "$testigo_url" ; then
+    if ! testigo_fetch "$testigo_tmp/jdk.tar.gz" ; then
         rm -rf "$testigo_tmp" ; trap - HUP INT TERM
-        echo "No pude descargar el JDK. Revisa la conexión o el proxy (curl usa HTTPS_PROXY) y vuelve a intentarlo." >&2
         return 1
     fi
     if command -v shasum >/dev/null 2>&1 ; then
@@ -206,6 +251,11 @@ if "$testigo_need" ; then
         "$HOME/android-studio/jbr" \
         /usr/local/android-studio/jbr \
         /snap/android-studio/current/jbr \
+        "$HOME/.local/share/JetBrains/Toolbox/apps/android-studio/jbr" \
+        /opt/homebrew/opt/openjdk*/libexec/openjdk.jdk/Contents/Home \
+        /usr/local/opt/openjdk*/libexec/openjdk.jdk/Contents/Home \
+        "$HOME/.sdkman/candidates/java/current" \
+        "$HOME/.jdks"/* \
         /usr/lib/jvm/*
     do
         if testigo_usable "$testigo_dir" ; then
@@ -213,7 +263,9 @@ if "$testigo_need" ; then
             break
         fi
     done
-    if [ -z "$testigo_found" ] && testigo_may_install "$@" && [ -t 0 ] && [ -t 1 ] && testigo_offer_jdk ; then
+    if [ -z "$testigo_found" ] && testigo_may_install "$@" && { testigo_said_yes "$@" || { [ -t 0 ] && [ -t 1 ] ; } ; } &&
+        testigo_offer_jdk "$@"
+    then
         testigo_found=$testigo_state/jdk/current
     fi
     if [ -n "$testigo_found" ] ; then
@@ -237,7 +289,7 @@ if "$testigo_need" ; then
         if [ -f /etc/alpine-release ] ; then
             echo "Alpine usa musl y el Java que descarga testigo setup no funciona aquí. Instálalo con: apk add openjdk17" >&2
         else
-            echo "Ejecuta \`$( testigo_command ) setup\` en una terminal: descarga Java 21 en $testigo_show/jdk, sin root." >&2
+            echo "Ejecuta \`$( testigo_command ) setup\` en una terminal, o con --yes en un script: descarga Java 21 en $testigo_show/jdk, sin root." >&2
         fi
         echo "O apunta JAVA_HOME a un JDK 17 o más nuevo, por ejemplo el que trae Android Studio (jbr)." >&2
         echo >&2
@@ -245,6 +297,17 @@ if "$testigo_need" ; then
     fi
 fi
 
+# En Linux, la JVM lee rutas y argumentos con el locale, y -Dfile.encoding no lo cambia. Sin uno (cron, contenedores, un LANG
+# que no está instalado) es ASCII: con un acento en la ruta no encuentra la suite, o ni arranca. LC_ALL llega también a Maestro.
+if ! "$darwin" && command -v locale >/dev/null 2>&1 && [ "$( locale charmap 2>/dev/null )" = ANSI_X3.4-1968 ] ; then
+    LC_ALL=C.UTF-8
+    export LC_ALL
+fi
+
 # testigo: la salida va siempre en UTF-8. Sin locale (contenedores, SSH, CI), Java escribiría "?" en vez de acentos y ✔.
 TESTIGO_OPTS="-Dfile.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8 -Dsun.stderr.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 $TESTIGO_OPTS"
+# Un usuario sin nombre en el sistema (docker run -u 12345): user.home sería «?», y Java crearía esa carpeta en la actual.
+if [ -n "$HOME" ] && ! id -un >/dev/null 2>&1 ; then
+    TESTIGO_OPTS="\"-Duser.home=$HOME\" $TESTIGO_OPTS"
+fi
 

@@ -78,6 +78,7 @@ class DeviceGuardTest {
     }
 
     private var clock = 0L
+    private val waits = mutableListOf<String>()
 
     private fun guard(device: FakeDevice, readyTimeout: Duration = 3.minutes, sdk: Int? = null) = AdbDeviceGuard(
         adb = Adb(Path.of("adb"), device),
@@ -85,6 +86,7 @@ class DeviceGuardTest {
         packageName = "com.empresa.app",
         sdk = sdk,
         readyTimeout = readyTimeout,
+        onWait = { waits += it },
         sleep = { clock += it.inWholeMilliseconds },
         now = { clock },
     )
@@ -97,6 +99,7 @@ class DeviceGuardTest {
         assertFalse(check.restarted)
         assertTrue(check.notes.isEmpty(), check.notes.toString())
         assertEquals(0L, clock, "no espera si ya está listo")
+        assertEquals(emptyList<String>(), waits)
     }
 
     @Test
@@ -107,6 +110,7 @@ class DeviceGuardTest {
 
         assertNull(check.problem)
         assertEquals(6_000L, clock, "tres sondeos de 2 s antes de que sys.boot_completed diga 1")
+        assertEquals(listOf("Android todavía está arrancando"), waits, "avisa una vez, no en cada sondeo")
     }
 
     @Test
@@ -121,12 +125,28 @@ class DeviceGuardTest {
     }
 
     @Test
+    fun `si adb no contesta, manda a revisar la conexion y no a esperar que arranque`() {
+        val problem = guard(FakeDevice().apply { bootReadable = false }, readyTimeout = 30.seconds).beforeFlow().problem!!
+
+        assertTrue("adb no responde" in problem && "adb kill-server" in problem && "termine de arrancar" !in problem, problem)
+    }
+
+    @Test
     fun `una app que no esta instalada lo dice`() {
         val device = FakeDevice().apply { installed = false }
 
         val problem = guard(device, readyTimeout = 30.seconds).beforeFlow().problem!!
 
         assertTrue("¿se desinstaló?" in problem, problem)
+    }
+
+    @Test
+    fun `busca la app en el usuario que esta en pantalla`() {
+        val device = FakeDevice()
+
+        AdbDeviceGuard(Adb(Path.of("adb"), device), "emulator-5554", "com.empresa.app", user = 10, sleep = {}, now = { clock }).beforeFlow()
+
+        assertTrue("pm path --user 10 com.empresa.app" in device.shells, device.shells.toString())
     }
 
     @Test
@@ -137,6 +157,7 @@ class DeviceGuardTest {
 
         assertNull(check.problem)
         assertTrue(clock >= 15_000L, "insiste 15 s antes de aceptar que no hay Activity: $clock")
+        assertTrue(check.notes.single().contains("no encuentra qué pantalla"), "y no lo calla: ${check.notes}")
     }
 
     @Test
@@ -176,6 +197,17 @@ class DeviceGuardTest {
         assertTrue(check.notes.any { "bloqueo de pantalla" in it }, check.notes.toString())
         assertTrue("input keyevent KEYCODE_WAKEUP" in device.shells)
         assertTrue("wm dismiss-keyguard" in device.shells)
+    }
+
+    @Test
+    fun `despues del flow dice si la pantalla quedo apagada`() {
+        val device = FakeDevice()
+        val guard = guard(device)
+
+        assertFalse(guard.screenOff())
+        device.asleep = true
+        assertTrue(guard.screenOff())
+        assertTrue(device.shells.none { it.startsWith("input ") }, "solo mira: no la enciende")
     }
 
     @Test

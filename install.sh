@@ -17,7 +17,10 @@ set -eu
 
 TESTIGO_REPO="Hacybeyker/testigo"
 TESTIGO_RELEASES="https://github.com/$TESTIGO_REPO/releases"
+TESTIGO_SCRIPT="https://raw.githubusercontent.com/$TESTIGO_REPO/HEAD/install.sh"
 VERSION_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+# Sin esto, curl espera para siempre a una red que deja de responder. Una descarga lenta no se corta.
+CURL_LIMITS="--connect-timeout 15 --speed-limit 1000 --speed-time 30"
 
 # Lo que se va resolviendo. Variables globales con prefijo: POSIX sh no tiene `local`.
 work=""
@@ -132,11 +135,20 @@ is_ours() {
     { [ -f "$1/bin/testigo" ] && [ -d "$1/lib" ]; } || [ -f "$1/lib/testigo-$(basename "$1").jar" ]
 }
 
+# $1 es un .jar entero: termina con el cierre de un zip. Uno cortado a la mitad no lo tiene.
+whole_jar() {
+    [ -f "$1" ] || return 1
+    case "$(tail -c 22 "$1" | od -An -tx1 | tr -d ' \n')" in 504b0506*) return 0 ;; *) return 1 ;; esac
+}
+
 # $1 está completa y arranca. Con código 2 también está bien: solo le falta Java, que lo descarga testigo setup.
 works() {
-    # --version no carga todos los jars: se mira que estén los que nombra su arranque.
+    # --version no carga todos los jars: se mira que estén los que nombra su arranque, y bundletool.
     for works_jar in $(sed -n 's/^CLASSPATH=//p' "$1/bin/testigo" 2>/dev/null | tr ':' ' '); do
-        [ -s "$1/lib/${works_jar##*/}" ] || return 1
+        whole_jar "$1/lib/${works_jar##*/}" || return 1
+    done
+    for works_jar in "$1"/tools/*.jar; do
+        whole_jar "$works_jar" || return 1
     done
     works_code=0
     "$1/bin/testigo" --version >/dev/null 2>&1 || works_code=$?
@@ -156,29 +168,52 @@ set_aside() {
 
 need_curl() { has curl || fail_env "falta curl. Instálalo con: $(install_hint curl)"; }
 
+# Por qué falló curl, según su código ($1), y qué hacer.
+curl_reason() {
+    case "$1" in
+        22) printf 'GitHub respondió con un error. Vuelve a intentar en unos minutos.' ;;
+        23)
+            printf 'No pude guardar el archivo: revisa si queda espacio en el disco y si puedes escribir en %s.' "$(tilde "$cli_dir")"
+            case "$(command -v curl)" in
+                /snap/*) printf ' El curl de snap no puede escribir en carpetas ocultas: usa el de tu sistema, con %s' "$(install_hint curl)" ;;
+            esac ;;
+        28) printf 'La red dejó de responder. Revisa la conexión o el proxy (HTTPS_PROXY).' ;;
+        60 | 77) printf 'No reconozco el certificado del servidor, y suele ser por el proxy de una empresa. Pide el certificado a tu equipo de TI y apunta CURL_CA_BUNDLE a ese archivo.' ;;
+        *) printf 'Revisa la conexión o el proxy (HTTPS_PROXY).' ;;
+    esac
+}
+
+# Un código de curl ($1) que va a ser el mismo por más que se reintente: sin espacio, o un certificado desconocido.
+curl_final() { case "$1" in 23 | 60 | 77) return 0 ;; *) return 1 ;; esac; }
+
 # Pregunta por $1 y escribe el código HTTP y la URL final: `200 https://…`. Con `head` en $2, sin bajar el contenido.
-# Sin respuesta, o si GitHub está ocupado, reintenta dos veces: un corte no es lo mismo que «no existe».
+# Sin respuesta, o si GitHub está ocupado, reintenta dos veces: un corte no es lo mismo que «no existe». Si no puede,
+# termina con el código de curl.
 probe() {
     for probe_left in 2 1 0; do
-        if probe_out=$(curl --proto '=https' --tlsv1.2 -sSL ${2:+-I} -o /dev/null -w '%{http_code} %{url_effective}' "$1"); then
+        probe_code=0
+        # shellcheck disable=SC2086 # CURL_LIMITS lleva varias opciones
+        probe_out=$(curl --proto '=https' --tlsv1.2 $CURL_LIMITS -sSL ${2:+-I} -o /dev/null -w '%{http_code} %{url_effective}' "$1") || probe_code=$?
+        if [ "$probe_code" = 0 ]; then
             case "$probe_out" in
-                429* | 5*) ;;
+                429* | 5*) probe_code=22 ;;
                 *) printf '%s' "$probe_out"; return 0 ;;
             esac
         fi
+        if curl_final "$probe_code"; then break; fi
         if [ "$probe_left" -gt 0 ]; then
             warn "GitHub no respondió: reintento en 2 segundos (quedan $probe_left)."
             sleep 2
         fi
     done
-    return 1
+    return "$probe_code"
 }
 
 # La última versión, desde la redirección de releases/latest: sin la API de GitHub ni su límite de consultas.
 latest_version() {
     need_curl
     latest_out=$(probe "$TESTIGO_RELEASES/latest" head) ||
-        fail "no pude consultar la última versión en $TESTIGO_RELEASES. Revisa la conexión o el proxy (HTTPS_PROXY)."
+        fail "no pude consultar la última versión en $TESTIGO_RELEASES. $(curl_reason $?)"
     case "$latest_out" in
         "200 "*/releases/tag/v*) printf '%s' "${latest_out##*/releases/tag/v}" ;;
         "200 "* | "404 "*) fail "no encontré un release publicado en $TESTIGO_RELEASES." ;;
@@ -187,22 +222,26 @@ latest_version() {
 }
 
 # Descarga $1 en $2, con hasta tres reintentos. Con terminal y sin un tercer argumento `quiet`, con barra de progreso.
-# No usa --retry: con él, el curl 8.14.1 de macOS sale con 0 aunque la descarga se corte (corregido en la 8.15.0).
+# Si no puede, termina con el código de curl. No usa --retry: con él, el curl 8.14.1 de macOS sale con 0 aunque la descarga
+# se corte (corregido en la 8.15.0).
 download() {
     if [ -t 2 ] && [ "${3:-}" != quiet ]; then download_progress="--progress-bar"; else download_progress="-sS"; fi
     for download_left in 3 2 1 0; do
-        if curl --proto '=https' --tlsv1.2 -fL "$download_progress" -o "$2" "$1"; then return 0; fi
+        download_code=0
+        # shellcheck disable=SC2086 # CURL_LIMITS lleva varias opciones
+        curl --proto '=https' --tlsv1.2 $CURL_LIMITS -fL "$download_progress" -o "$2" "$1" || download_code=$?
+        if [ "$download_code" = 0 ] || curl_final "$download_code"; then break; fi
         if [ "$download_left" -gt 0 ]; then
             warn "la descarga falló: reintento en 2 segundos (quedan $download_left)."
             sleep 2
         fi
     done
-    return 1
+    return "$download_code"
 }
 
 # true si existe $1 (un archivo pequeño del release): para saber qué formatos publicó esa versión.
 remote_exists() {
-    remote_out=$(probe "$1") || fail "no pude consultar $TESTIGO_RELEASES. Revisa la conexión o el proxy (HTTPS_PROXY)."
+    remote_out=$(probe "$1") || fail "no pude consultar $TESTIGO_RELEASES. $(curl_reason $?)"
     case "$remote_out" in
         "200 "*) return 0 ;;
         "404 "*) return 1 ;;
@@ -231,10 +270,38 @@ extract() {
 # --- Instalación -------------------------------------------------------------------------------------
 
 cleanup() {
+    clean_work
+    unlock
+}
+
+clean_work() {
     if [ -z "$work" ] || [ ! -d "$work" ]; then return 0; fi
     # Se cortó al cambiar una versión por la nueva: vuelve la que estaba.
     if [ -d "$work/old" ] && [ ! -e "$cli_dir/$version" ]; then mv "$work/old" "$cli_dir/$version" || return 0; fi
     rm -rf "$work"
+}
+
+# Un solo instalador a la vez cambia cli/: dos se cruzarían entre apartar una versión y poner la otra. No cubre la descarga, así
+# que dura un instante. Es un enlace con el pid de su dueño, que se crea en un solo paso; el de uno que murió se quita.
+lock() {
+    lock_tries=0
+    until ln -s "$$" "$cli_dir/.install.lock" 2>/dev/null; do
+        # Sin permisos no hay candado que valga: el paso siguiente dice el motivo.
+        [ -w "$cli_dir" ] || return 0
+        lock_tries=$((lock_tries + 1))
+        lock_pid=$(readlink "$cli_dir/.install.lock" 2>/dev/null) || lock_pid=
+        if [ -n "$lock_pid" ] && ! kill -0 "$lock_pid" 2>/dev/null || [ "$lock_tries" -gt 300 ]; then
+            if [ "$(readlink "$cli_dir/.install.lock" 2>/dev/null)" = "$lock_pid" ]; then rm -f "$cli_dir/.install.lock"; fi
+            [ "$lock_tries" -le 310 ] || return 0
+            continue
+        fi
+        if [ "$lock_tries" -eq 10 ]; then say "Otro install.sh está terminando en $(tilde "$cli_dir"): lo espero."; fi
+        sleep 0.2 2>/dev/null || sleep 1
+    done
+}
+
+unlock() {
+    if [ "$(readlink "$cli_dir/.install.lock" 2>/dev/null)" = "$$" ]; then rm -f "$cli_dir/.install.lock"; fi
 }
 
 # Elige el archivo de $1 (versión) y lo deja en $work, verificado. Imprime su ruta.
@@ -259,9 +326,9 @@ fetch_release() {
     fi
     say "Descargando ${fetch_name} de github.com/${TESTIGO_REPO}…" >&2
     download "$fetch_base/$fetch_name.sha256" "$work/$fetch_name.sha256" quiet >&2 ||
-        fail "no pude descargar $fetch_name.sha256. Revisa la conexión o el proxy (HTTPS_PROXY)."
+        fail "no pude descargar $fetch_name.sha256. $(curl_reason $?)"
     download "$fetch_base/$fetch_name" "$work/$fetch_name" >&2 ||
-        fail "no pude descargar $fetch_name. Revisa la conexión o el proxy (HTTPS_PROXY)."
+        fail "no pude descargar $fetch_name. $(curl_reason $?)"
     verify "$work/$fetch_name" "$work/$fetch_name.sha256"
     printf '%s' "$work/$fetch_name"
 }
@@ -288,8 +355,8 @@ version_from_archive() {
     printf '%s' "${archive_base#testigo-}"
 }
 
-# La carpeta física del archivo $1, siguiendo sus enlaces: POSIX no tiene readlink -f.
-real_dir() {
+# El archivo $1 de verdad, siguiendo sus enlaces: POSIX no tiene readlink -f.
+real_file() {
     real_f=$1
     real_n=0
     while [ -L "$real_f" ] && [ "$real_n" -lt 20 ]; do
@@ -300,7 +367,35 @@ real_dir() {
         esac
         real_n=$((real_n + 1))
     done
-    (cd -P "$(dirname "$real_f")" 2>/dev/null && pwd)
+    (cd -P "$(dirname "$real_f")" 2>/dev/null && printf '%s/%s' "$(pwd)" "$(basename "$real_f")")
+}
+
+# La carpeta física del archivo $1.
+real_dir() { real_out=$(real_file "$1") && dirname "$real_out"; }
+
+# El uid del dueño de $1.
+owner_of() {
+    # shellcheck disable=SC2012 # stat no tiene las mismas opciones en macOS y Linux
+    ls -dn "$1" | awk '{print $3}'
+}
+
+# Con sudo, HOME suele seguir siendo el de la persona: lo instalado quedaría de root, y ni testigo setup ni la próxima
+# actualización podrían escribir ahí. root en un contenedor, sin sudo, sí puede instalar, y también en una carpeta compartida.
+refuse_sudo() {
+    if [ "$(id -u 2>/dev/null)" != 0 ] || [ -z "${SUDO_UID:-}" ] || [ "$SUDO_UID" = 0 ]; then return 0; fi
+    if [ "$(owner_of "$HOME")" != "$SUDO_UID" ]; then return 0; fi
+    case "$cli_dir:$bin_dir/" in "${HOME%/}"/*|*:"${HOME%/}"/*) ;; *) return 0 ;; esac
+    fail_env "no uses sudo: testigo se instala en tu carpeta personal, y quedaría de root. Vuelve a ejecutar la misma línea sin sudo."
+}
+
+# Si lo que hay de $1 dentro de la carpeta personal es de otro usuario, cómo recuperarlo. Pasa si antes se instaló con sudo.
+owner_hint() {
+    owner_dir=$1
+    while [ ! -e "$owner_dir" ]; do owner_dir=$(dirname "$owner_dir"); done
+    case "$owner_dir" in "$HOME"/*) ;; *) return 0 ;; esac
+    if [ "$(owner_of "$owner_dir")" = "$(id -u)" ]; then return 0; fi
+    # shellcheck disable=SC2016 # el $(id -un) lo ejecuta la persona
+    printf ' Es de otro usuario, quizá por un sudo anterior. Recupérala con: sudo chown -R "$(id -un)" "%s"' "$owner_dir"
 }
 
 # El enlace en $1 apunta a algo dentro de $2.
@@ -360,12 +455,14 @@ check_cli_dir() {
 # Deja $version en cli/. Si algo falla, la que estaba sigue ahí.
 place_version() {
     # Todo lo temporal dentro de cli/: mismo disco que el destino y solo para este usuario.
-    work=$(mktemp -d "$cli_dir/.install.XXXXXX") || fail "no pude crear una carpeta temporal en $(tilde "$cli_dir")."
-    trap cleanup EXIT
-    trap 'cleanup; exit 129' HUP
-    trap 'cleanup; exit 130' INT
-    trap 'cleanup; exit 143' TERM
+    work=$(mktemp -d "$cli_dir/.install.XXXXXX") || fail "no pude crear una carpeta temporal en $(tilde "$cli_dir").$(owner_hint "$cli_dir")"
     printf '%s\n' "$$" >"$work/pid"
+    if [ -d "$cli_dir/$version" ]; then place_new=false; else place_new=true; fi
+    # Antes de descargar nada: en un disco noexec, `test -x` no siempre lo ve.
+    printf '#!/bin/sh\n' >"$work/exec"
+    chmod +x "$work/exec"
+    "$work/exec" 2>/dev/null ||
+        fail_env "el disco de $(tilde "$cli_dir") no deja ejecutar programas (noexec). Usa una carpeta de otro disco en TESTIGO_HOME."
 
     if [ -n "${TESTIGO_ARCHIVE:-}" ]; then
         verify "$TESTIGO_ARCHIVE" "$TESTIGO_ARCHIVE.sha256"
@@ -375,12 +472,28 @@ place_version() {
     fi
 
     mkdir "$work/x"
-    extract "$archive" "$work/x" || fail "no pude descomprimir $(basename "$archive")."
+    extract "$archive" "$work/x" 2>"$work/extract.log" ||
+        fail "no pude descomprimir $(basename "$archive"): revisa si queda espacio en el disco ($(head -n 1 "$work/extract.log"))."
     unpacked="$work/x/testigo-$version"
     [ -x "$unpacked/bin/testigo" ] || fail "$(basename "$archive") no trae testigo-$version/bin/testigo."
 
-    if [ -d "$cli_dir/$version" ]; then mv "$cli_dir/$version" "$work/old"; fi
-    mv "$unpacked" "$cli_dir/$version" || fail "no pude dejar testigo en $(tilde "$cli_dir/$version"). Lo que estaba sigue igual."
+    lock
+    # Otra instalación dejó esta versión mientras tanto: sirve la suya.
+    if [ "$place_new" = true ] && is_ours "$cli_dir/$version" && works "$cli_dir/$version"; then return 0; fi
+    place_ok=true
+    if [ -d "$cli_dir/$version" ]; then mv "$cli_dir/$version" "$work/old" 2>/dev/null || place_ok=false; fi
+    # Con la vieja todavía ahí, la nueva quedaría dentro de ella.
+    if [ "$place_ok" = false ] || ! mv "$unpacked" "$cli_dir/$version" 2>/dev/null; then
+        fail "no pude dejar testigo en $(tilde "$cli_dir/$version"). Lo que estaba sigue igual."
+    fi
+}
+
+# Un enlace en $2 a $1. ln -sf borra el que está y crea otro: con otra instalación a la vez puede fallar entre los dos pasos.
+relink() {
+    for _ in 1 2 3 4 5 6; do
+        if ln -sfn "$1" "$2" 2>/dev/null || [ "$(readlink "$2")" = "$1" ]; then return 0; fi
+    done
+    return 1
 }
 
 # Un kill -9 entre los dos mv de place_version deja la versión activa solo en su carpeta temporal: se devuelve.
@@ -401,6 +514,7 @@ remove_version() {
 
 install_testigo() {
     resolve_paths
+    refuse_sudo
     detect_sha
     if [ -n "${TESTIGO_ARCHIVE:-}" ]; then
         check_archive "$TESTIGO_ARCHIVE"
@@ -411,7 +525,15 @@ install_testigo() {
     version="${version#v}"
     valid_version "$version" || fail_env "versión inválida: $version (se espera algo como 0.2.0)."
 
-    mkdir -p "$cli_dir" || fail_env "no puedo crear $(tilde "$cli_dir")."
+    if ! mkdir -p "$cli_dir" 2>/dev/null; then
+        dir_hint=$(owner_hint "$cli_dir")
+        fail_env "no puedo crear $(tilde "$cli_dir").${dir_hint:- Usa otra carpeta en TESTIGO_HOME, y en TESTIGO_BIN_DIR para el enlace.}"
+    fi
+    trap cleanup EXIT
+    trap 'cleanup; exit 129' HUP
+    trap 'cleanup; exit 130' INT
+    trap 'cleanup; exit 143' TERM
+    lock
     recover
     check_cli_dir
     # Lo que dejó una instalación que murió sin poder limpiar (kill -9): de hace más de un día, por si hay otra en marcha.
@@ -420,22 +542,27 @@ install_testigo() {
 
     previous=""
     if [ -L "$cli_dir/current" ]; then previous=$(readlink "$cli_dir/current"); fi
+    unlock
 
     # Volver a la versión anterior, o repetir la línea de instalación, no necesita bajar nada.
     if [ -z "${TESTIGO_ARCHIVE:-}" ] && is_ours "$cli_dir/$version" && works "$cli_dir/$version"; then
         say "testigo $version ya está en esta máquina: no hace falta descargarlo."
+        lock
     else
         place_version
     fi
     # Enlace relativo: sigue funcionando si se mueve TESTIGO_HOME.
-    (cd "$cli_dir" && ln -sfn "$version" current)
+    relink "$version" "$cli_dir/current" || fail "no pude activar la $version en $(tilde "$cli_dir/current").$(owner_hint "$cli_dir")"
     say "✔ testigo $version en $(tilde "$cli_dir/$version")"
+    if [ -n "$previous" ] && [ "$previous" != "$version" ] && is_ours "$cli_dir/$previous"; then
+        say "  Antes usabas la $previous. Para volver: curl -fsSL $TESTIGO_SCRIPT | TESTIGO_VERSION=$previous bash"
+    fi
 
     # El enlace en el PATH: si ya hay un `testigo` que no es de este instalador, no se pisa.
     link_ok=true
     if ! mkdir -p "$bin_dir" 2>/dev/null || [ ! -w "$bin_dir" ]; then
         link_ok=false
-        warn "no puedo escribir en $(tilde "$bin_dir"): no creé el enlace. Usa TESTIGO_BIN_DIR con una carpeta tuya; este instalador no usa sudo."
+        warn "no puedo escribir en $(tilde "$bin_dir"): no creé el enlace. Usa TESTIGO_BIN_DIR con una carpeta tuya; este instalador no usa sudo.$(owner_hint "$bin_dir")"
     elif [ -e "$link" ] && ! link_points_into "$link" "$cli_dir"; then
         link_ok=false
         warn "ya existe $(tilde "$link") y no es de este instalador: no lo toqué."
@@ -444,7 +571,7 @@ install_testigo() {
         link_ok=false
         warn "$(tilde "$link") es un enlace roto que no es de este instalador (apunta a $(readlink "$link")): no lo toqué. Si no lo usas, bórralo y vuelve a instalar."
     else
-        ln -sfn "$link_target" "$link"
+        relink "$link_target" "$link" || fail "no pude crear $(tilde "$link")."
         say "✔ $(tilde "$link") → $(tilde "$link_target")"
     fi
 
@@ -458,6 +585,17 @@ install_testigo() {
     fi
 
     report "$cli_dir" "$bin_dir" "$link" "$link_ok"
+}
+
+# testigo setup ya configuró la terminal, y lo que puso sigue a la versión activa: cli/current en el PATH, o nada si ya
+# estaba el enlace. Uno de antes de la 0.3.0 puso la carpeta de esa versión.
+terminal_ready() {
+    for ready_file in "$1/env.sh" "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/testigo.fish"; do
+        grep -qs 'testigo setup' "$ready_file" || continue
+        ready_path=$(grep '# testigo$' "$ready_file" || true)
+        case "$ready_path" in "" | */cli/current/bin*) return 0 ;; esac
+    done
+    return 1
 }
 
 # Qué quedó y qué sigue.
@@ -495,8 +633,8 @@ report() {
         fi
     fi
 
-    # Una actualización con la terminal ya configurada por testigo setup (pone cli/current en el PATH): no hace falta otro.
-    if [ "$mine" = true ] && grep -qs '/cli/current/bin' "${report_cli%/*}/env.sh" "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/testigo.fish"; then
+    # Una actualización con la terminal ya configurada por testigo setup: no hace falta otro.
+    if [ "$mine" = true ] && terminal_ready "${report_cli%/*}"; then
         say ""
         say "Listo: tu terminal ya usa esta versión. No hace falta otro testigo setup;"
         say "  ejecútalo si quieres revisar Java, Maestro y el Android SDK de nuevo."
@@ -515,10 +653,37 @@ report() {
     say "  Revisa Java, Maestro, el Android SDK y el PATH, y te pregunta antes de cambiar algo."
 }
 
+# Lo que dejó testigo setup en $1 y en el perfil, con el comando exacto para quitarlo. Este instalador no lo toca.
+report_leftovers() {
+    say "No toqué Maestro, el Android SDK ni tus suites."
+    left_all=""
+    # Con TESTIGO_HOME, la carpeta puede tener un jdk o un env.sh de otra herramienta. El JDK de testigo se usa por jdk/current.
+    if [ -L "${1:?}/jdk/current" ]; then
+        left_all="$left_all
+    rm -rf \"${1:?}/jdk\""
+    fi
+    for left_file in "${1:?}/env.sh" "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/testigo.fish"; do
+        if grep -qs 'testigo setup' "$left_file"; then
+            left_all="$left_all
+    rm \"$left_file\""
+        fi
+    done
+    for left_file in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+        # Sin la marca del final, el comando borraría también lo que sigue. Por un enlace, sed -i lo cambiaría por un archivo.
+        if grep -qsx '# >>> testigo >>>' "$left_file" && grep -qsx '# <<< testigo <<<' "$left_file"; then
+            left_all="$left_all
+    sed -i.bak '/^# >>> testigo >>>\$/,/^# <<< testigo <<<\$/d' \"$(real_file "$left_file")\""
+        fi
+    done
+    if [ -n "$left_all" ]; then
+        say "Queda lo que puso testigo setup. Para quitarlo:$left_all"
+    fi
+}
+
 uninstall_testigo() {
     resolve_paths
     if link_points_into "$link" "$cli_dir"; then
-        rm -f "$link"
+        rm -f "$link" 2>/dev/null || fail "no pude quitar $(tilde "$link").$(owner_hint "$bin_dir")"
         say "✔ quité $(tilde "$link")"
     elif [ -e "$link" ] || [ -L "$link" ]; then
         warn "dejé $(tilde "$link"): no es de este instalador."
@@ -540,7 +705,7 @@ uninstall_testigo() {
     # Sin el enlace, la próxima vez no hay de dónde saber que la carpeta es otra.
     if [ "$stuck" = true ]; then
         if [ "$cli_dir" = "$HOME/.testigo/cli" ]; then again="vuelve a intentar"; else again="repite con TESTIGO_HOME=\"${cli_dir%/cli}\""; fi
-        fail "quedó una parte de testigo en $(tilde "$cli_dir"): revisa sus permisos y ${again}."
+        fail "quedó una parte de testigo en $(tilde "$cli_dir"): revisa sus permisos y ${again}.$(owner_hint "$cli_dir")"
     fi
     rmdir "$cli_dir" 2>/dev/null || true
     if [ "$removed" = false ]; then
@@ -551,12 +716,11 @@ uninstall_testigo() {
     else
         say "✔ quité $(tilde "$cli_dir")"
     fi
-    home_dir=$(tilde "${cli_dir%/cli}")
-    say "No toqué Java (${home_dir}/jdk), Maestro, el Android SDK ni tus suites. Si testigo setup configuró tu terminal, ${home_dir}/env.sh sigue ahí; puedes dejarlo o quitar su bloque del perfil."
+    report_leftovers "${cli_dir%/cli}"
 }
 
 main() {
-    : "${HOME:?falta HOME}"
+    [ -n "${HOME:-}" ] || fail_env "la variable HOME no está definida: apúntala a tu carpeta personal y vuelve a intentar."
     case "${1:-}" in
         "") detect_platform; install_testigo ;;
         --uninstall) uninstall_testigo ;;

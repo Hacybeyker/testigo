@@ -61,6 +61,7 @@ class MaestroCliTimeoutTest {
                 env = emptyMap(),
                 report = tmp.resolve("report.html"),
                 outputDir = tmp.resolve("out").createDirectories(),
+                sessionDir = tmp.resolve("session"),
                 console = tmp.resolve("console.txt"),
                 reinstallDriver = true,
                 timeout = 2.seconds,
@@ -90,7 +91,7 @@ class MaestroCliTimeoutTest {
             MaestroCli(script).test(
                 MaestroTest(
                     flow, "emulator-5554", emptyMap(), tmp.resolve("report.html"), tmp.resolve("out").createDirectories(),
-                    tmp.resolve("console.txt"), reinstallDriver = true, timeout = 60.seconds,
+                    tmp.resolve("session"), tmp.resolve("console.txt"), reinstallDriver = true, timeout = 60.seconds,
                 ),
             )
         }
@@ -130,7 +131,7 @@ class MaestroCliTimeoutTest {
         return MaestroCli(maestro, closeGrace = grace).test(
             MaestroTest(
                 flow, "emulator-5554", emptyMap(), tmp.resolve("report.html"), tmp.resolve("out").createDirectories(),
-                tmp.resolve("console.txt"), reinstallDriver = true, timeout = 1.seconds,
+                tmp.resolve("session"), tmp.resolve("console.txt"), reinstallDriver = true, timeout = 1.seconds,
             ),
         )
     }

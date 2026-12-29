@@ -24,6 +24,7 @@ import testigo.setup.MachineState
 import testigo.setup.MaestroInstaller
 import testigo.setup.MaestroRelease
 import testigo.setup.ProcessSetupShell
+import testigo.setup.SDK_LICENSE
 import testigo.setup.SetupAction
 import testigo.setup.SetupPlan
 import testigo.setup.SetupShell
@@ -46,7 +47,7 @@ class SetupCommand : CliktCommand(name = "setup") {
 
     private val check by option("--check", help = "Solo revisa: no instala ni cambia nada. Termina con código 2 si falta algo que testigo necesita.")
         .flag()
-    private val yes by option("--yes", help = "Hace todo lo pendiente sin preguntar. La licencia del Android SDK la pide igual sdkmanager.")
+    private val yes by option("--yes", help = "Hace todo lo pendiente sin preguntar, también en un script. La licencia del Android SDK la aceptas tú igual.")
         .flag()
     private val printEnv by option(
         "--print-env",
@@ -59,23 +60,25 @@ class SetupCommand : CliktCommand(name = "setup") {
         val wanted = wanted(cwd)
         val inspect = { Machine.inspect(wanted = wanted.getOrNull(), wantedError = wanted.exceptionOrNull()?.message) }
         if (printEnv) {
-            val state = inspect()
+            val state = Machine.inspectFiles()
             val kind = if (state.shell.kind == ShellKind.FISH) ShellKind.FISH else ShellKind.SH
             echo(ShellEnv.render(kind, SetupPlan.fullEntries(state), state.shellHome, loadedFrom = null).trimEnd())
             return
         }
         val info = terminal.terminalInfo
-        val interactive = info.inputInteractive && info.outputInteractive
+        val asker = if (check || yes) null else MordantAsker.open(terminal)
         val mode = when {
-            check -> SetupMode.CHECK
-            yes -> SetupMode.YES
-            interactive -> SetupMode.INTERACTIVE
+            yes && !check -> SetupMode.YES
+            asker != null -> SetupMode.INTERACTIVE
             else -> SetupMode.CHECK
+        }
+        if (asker == null && !check && !yes && info.inputInteractive && info.outputInteractive) {
+            echo("! Esta terminal no deja mostrar las listas: solo reviso, sin cambiar nada. Para hacerlo todo sin preguntas, usa --yes.", err = true)
         }
         val shell = ProcessSetupShell()
         val code = SetupFlow(
             inspect = inspect,
-            asker = if (mode == SetupMode.INTERACTIVE) MordantAsker(terminal) else null,
+            asker = asker,
             out = { echo(it) },
             fetcher = CurlFetcher(shell),
             shell = shell,
@@ -195,8 +198,12 @@ class SetupFlow(
     private fun summary(action: SetupAction, s: MachineState, withName: Boolean = true): String {
         val text = when (action) {
             is SetupAction.InstallMaestro -> {
-                val what = action.replaces?.let { "cambia $it por ${action.version}" } ?: action.version
-                "$what · descarga ${MaestroRelease.SIZE} de github.com a ${s.show(action.dir)}"
+                val what = when {
+                    action.repair -> "reinstala ${action.version}"
+                    action.replaces != null -> "cambia ${action.replaces} por ${action.version}"
+                    else -> action.version
+                }
+                "$what · descarga ${MaestroRelease.size(action.version)?.let { "$it " }.orEmpty()}de github.com a ${s.show(action.dir)}"
             }
             is SetupAction.InstallAndroidSdk -> {
                 val from = action.cmdlineTools?.let { ", con sdkmanager (${it.size} de dl.google.com)" } ?: ", con el sdkmanager del SDK"
@@ -237,7 +244,7 @@ class SetupFlow(
         when (action) {
             is SetupAction.InstallMaestro -> {
                 add("Maestro ${action.version}")
-                add("  · descarga ${MaestroRelease.zipUrl(action.version)} (${MaestroRelease.SIZE})")
+                add("  · descarga ${MaestroRelease.zipUrl(action.version)}" + MaestroRelease.size(action.version)?.let { " ($it)" }.orEmpty())
                 val hash = if (MaestroRelease.pinnedSha256(action.version) != null) "fijado en testigo" else "del checksums_sha256.txt del mismo release"
                 add("  · verifica su SHA-256 ($hash) y deja bin/ y lib/ en ${s.show(action.dir)}")
             }
@@ -247,8 +254,13 @@ class SetupFlow(
                     add("  · descarga ${it.url} (${it.size}) y verifica su SHA-256")
                     add("  · deja las command-line tools en ${s.show(action.root.resolve("cmdline-tools/latest"))}")
                 }
-                add("  · sdkmanager instala ${action.packages.joinToString(" y ")} en ${s.show(action.root)}, desde dl.google.com")
-                add("  · antes, sdkmanager te muestra la licencia del Android SDK: escribe y para aceptarla")
+                if (asksLicense(action)) {
+                    add("  · el Android CLI de tu SDK instala ${action.packages.joinToString(" y ")} en ${s.show(action.root)}, desde dl.google.com")
+                    add("  · antes te pregunto si aceptas la licencia del Android SDK: tu sdkmanager ya no la muestra")
+                } else {
+                    add("  · sdkmanager instala ${action.packages.joinToString(" y ")} en ${s.show(action.root)}, desde dl.google.com")
+                    add("  · antes, sdkmanager te muestra la licencia del Android SDK: escribe y para aceptarla")
+                }
             }
             is SetupAction.CreateDebugKeystore -> {
                 add("Debug key")
@@ -291,7 +303,7 @@ class SetupFlow(
                 }
                 is SetupAction.InstallAndroidSdk -> {
                     val sdkmanager = AndroidSdkInstaller(fetcher, shell) { out("  $it") }
-                    sdkmanager.install(action.root, action.packages, action.cmdlineTools, state.javaHome)
+                    sdkmanager.install(action.root, action.packages, action.cmdlineTools, state.javaHome, ::acceptsLicense)
                     out("  ✔ Android SDK en ${state.show(action.root)}")
                     null
                 }
@@ -321,10 +333,25 @@ class SetupFlow(
         }
     }
 
+    private fun asksLicense(action: SetupAction.InstallAndroidSdk): Boolean =
+        AndroidSdkInstaller.sdkmanager(action.root)?.let { AndroidSdkInstaller.androidCli(it) } != null
+
+    /** Con `--yes` no hay a quién preguntar: la licencia no se da por aceptada. */
+    private fun acceptsLicense(): Boolean {
+        val asker = asker ?: return false
+        out("  Licencia del Android SDK, de Google: $SDK_LICENSE")
+        return asker.one("¿Aceptas la licencia del Android SDK?", listOf(Choice("Sí, la acepto"), Choice("No, no instalar el SDK"))) == 0
+    }
+
     private fun configureTerminal(state: MachineState): String? {
         val entries = SetupPlan.envEntries(state)
         val result = TerminalConfigurator.apply(state, entries)
         out("  ✔ ${ShellEnv.display(result.envFile, state.shellHome)}")
+        if (!ShellEnv.readsProfile(state.shell.kind, state.env)) {
+            val env = ShellEnv.display(result.envFile, state.shellHome)
+            return "\nTu terminal (${state.env["SHELL"]?.substringAfterLast('/')}) no carga $env: copia sus variables al archivo de inicio " +
+                "que use, con su sintaxis. Sin ellas testigo también funciona, con su ruta completa."
+        }
         val profile = result.profile ?: return null.also { terminalConfigured = true }
         val shown = ShellEnv.display(profile, state.shellHome)
         result.profileError?.let { error ->
@@ -336,10 +363,6 @@ class SetupFlow(
             result.profileChanged && result.backup != null -> out("  ✔ $shown (copia de como estaba en ${ShellEnv.display(result.backup, state.shellHome)})")
             result.profileChanged -> out("  ✔ $shown")
             else -> out("  ✔ $shown ya lo cargaba")
-        }
-        if (!ShellEnv.readsProfile(state.shell.kind, state.env)) {
-            return "\nTu terminal (${state.env["SHELL"]?.substringAfterLast('/')}) no lee $shown: copia las variables de " +
-                "${ShellEnv.display(result.envFile, state.shellHome)} a su archivo de inicio, con su sintaxis. Sin ellas testigo también funciona, con su ruta completa."
         }
         terminalConfigured = true
         return null

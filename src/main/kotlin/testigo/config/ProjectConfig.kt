@@ -61,7 +61,7 @@ data class DefaultsConfig(
 
 @Serializable
 data class NetworkConfig(
-    /** Cómo capturar la red cuando el perfil la pide. `none` = la app no trae Chucker. */
+    /** Cómo capturar la red cuando el perfil la pide: desde Chucker, con el proxy de testigo o nada. */
     val capture: NetworkMode? = null,
     /** `txt` (por defecto), `har` o `ambos`. */
     val format: NetworkFormat? = null,
@@ -69,7 +69,21 @@ data class NetworkConfig(
     @SerialName("chucker_db") val chuckerDb: String = "auto",
     /** Dominios del backend que entran al resumen. */
     val hosts: List<String> = emptyList(),
-)
+) {
+    /** [hosts] como los escribiría cualquiera: una URL copiada, con puerto, con ruta o con `*.`, vale por su dominio. */
+    fun withDomains(): NetworkConfig = copy(hosts = hosts.map(::domain).filter { it.isNotEmpty() }.distinct())
+
+    private fun domain(text: String): String {
+        val authority = text.trim().substringAfter("://").substringBefore('/').substringBefore('?').substringAfterLast('@')
+        val host = if (authority.startsWith("[")) authority.substringAfter('[').substringBefore(']') else authority.replace(PORT, "")
+        return host.removePrefix("*").trim('.').lowercase()
+    }
+
+    private companion object {
+        /** `::1` no lleva puerto. */
+        val PORT = Regex("(?<=^[^:]{1,255}):\\d*$")
+    }
+}
 
 @Serializable
 data class VideoConfig(

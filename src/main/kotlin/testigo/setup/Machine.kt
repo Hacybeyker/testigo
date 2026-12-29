@@ -5,8 +5,14 @@ import testigo.artifact.DebugKeystore
 import testigo.doctor.Check
 import testigo.doctor.CheckStatus
 import testigo.maestro.MaestroCli
+import testigo.maestro.MaestroNotStarting
 import testigo.policy.MaestroEnvironment
+import testigo.process.CommandResult
+import testigo.process.CommandRunner
+import testigo.process.ProcessCommandRunner
+import testigo.process.problem
 import testigo.util.tilde
+import testigo.util.userHome
 import java.nio.file.Path
 import java.nio.file.Files
 import kotlin.io.path.isDirectory
@@ -29,7 +35,7 @@ private val SDK_PARTS = listOf("platform-tools", "build-tools", "cmdline-tools",
 /** Lo que `testigo setup` sabe de esta máquina. Se arma con [Machine.inspect]; las reglas están en [SetupPlan]. */
 data class MachineState(
     val windows: Boolean,
-    /** `user.home`: donde viven las herramientas (`~/.maestro`, `~/Library/Android/sdk`). */
+    /** Ver [userHome]: donde viven las herramientas (`~/.maestro`, `~/Library/Android/sdk`). */
     val home: Path,
     /** `$HOME`: donde la terminal busca sus archivos de inicio. Casi siempre es la misma carpeta. */
     val shellHome: Path,
@@ -66,6 +72,14 @@ data class MachineState(
     val pathBin: Path? = appHome?.resolve("bin"),
     /** Por qué no se sabe qué Maestro pide el `testigo.yaml` de esta carpeta: no se elige otro por su cuenta. */
     val wantedError: String? = null,
+    /** Por qué `maestro --version` no dio una versión. [maestroBroken]: no arranca, no es solo que tardó. */
+    val maestroProblem: String? = null,
+    val maestroBroken: Boolean = false,
+    /** Por qué adb o aapt2 no corren, aunque estén. */
+    val adbProblem: String? = null,
+    val aapt2Problem: String? = null,
+    /** Google publica adb y aapt2 para esta máquina: ver [AndroidSdk.publishedFor]. */
+    val sdkPublished: Boolean = true,
 ) {
     /** La variable del SDK que apunta a una carpeta que no existe, si se usa otra. */
     val sdkIgnored: Pair<String, String>?
@@ -85,7 +99,13 @@ data class MachineState(
 
     fun commandOnPath(name: String): Boolean = pathDirs.any { it.resolve(name).let { file -> file.isRegularFile() && file.isExecutable() } }
 
+    /** Al escribir `testigo` en esta terminal se ejecuta esta instalación, por su carpeta o por un enlace como el de `~/.local/bin`. */
+    val testigoOnPath: Boolean get() = Machine.firstTestigo(this)?.let { Machine.isThis(this, it) } == true
+
     fun show(path: Path): String = path.tilde(home)
+
+    /** El autocompletado que trae esta instalación, por la misma ruta que el PATH: así sigue a cada actualización. */
+    val completions: Path? get() = pathBin?.resolveSibling("completions")?.takeIf { it.isDirectory() }
 
     /** El bloque que carga el entorno, como se compara con [profileText]. */
     val profileBlock: String get() = ShellEnv.raw(ShellEnv.block(shell.envFile, shellHome))
@@ -94,21 +114,25 @@ data class MachineState(
 object Machine {
     /**
      * Revisa la máquina sin cambiar nada. [wanted] es la versión de Maestro del `testigo.yaml` de la carpeta actual, con su
-     * archivo; null si no hay. [maestroVersion] ejecuta `maestro --version`.
+     * archivo; null si no hay. [maestroVersion] ejecuta `maestro --version`; [tools], `adb version` y `aapt2 version`.
      */
     fun inspect(
         env: Map<String, String> = System.getenv(),
         osName: String = System.getProperty("os.name"),
         arch: String = System.getProperty("os.arch"),
-        home: Path = Path.of(System.getProperty("user.home")),
+        home: Path = userHome(env),
         javaVersion: String = System.getProperty("java.version"),
         javaHomeProperty: Path = Path.of(System.getProperty("java.home")),
         appHome: Path? = appHome(env),
         wanted: Pair<String, Path>? = null,
-        maestroVersion: (MaestroCli) -> String? = { it.version() },
+        maestroVersion: (MaestroCli) -> String? = { it.checkedVersion() },
         wantedError: String? = null,
+        tools: CommandRunner = ProcessCommandRunner(),
+        loginShell: () -> String? = { ShellEnv.loginShell() },
     ): MachineState {
         val windows = osName.startsWith("Windows", ignoreCase = true)
+        @Suppress("NAME_SHADOWING")
+        val env = if (windows || !env["SHELL"].isNullOrBlank()) env else loginShell()?.let { env + ("SHELL" to it) } ?: env
         val shellHome = env["HOME"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: home
         val state = state(env, home)
 
@@ -121,13 +145,10 @@ object Machine {
 
         val maestroDir = env["MAESTRO_DIR"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: home.resolve(".maestro")
         val maestro = runCatching { MaestroCli.locate(env, home, osName) }.getOrNull()
-        val installedMaestro = maestro?.let { runCatching { maestroVersion(it) }.getOrNull() }
+        val installedMaestro = maestro?.let { runCatching { maestroVersion(it) } }
 
         val sdkRoot = AndroidSdk.root(env, home, osName)
-        val exe = if (windows) ".exe" else ""
-        val adb = sdkRoot.resolve("platform-tools/adb$exe").takeIf { it.isRegularFile() }
-            ?: runCatching { AndroidSdk.locate(env, home, osName).adb }.getOrNull()
-        val aapt2 = AndroidSdk.latestAapt2(sdkRoot.resolve("build-tools"), exe)
+        val (adb, aapt2) = AndroidSdk.tools(sdkRoot, env, osName, arch)
 
         val shell = ShellEnv.detect(env, shellHome, state, osName)
         return MachineState(
@@ -141,13 +162,18 @@ object Machine {
             javaOrigin = origin,
             javaIgnored = env["TESTIGO_JAVA_IGNORED"]?.takeIf { it.isNotBlank() },
             maestro = maestro?.executable,
-            maestroVersion = installedMaestro,
+            maestroVersion = installedMaestro?.getOrNull(),
+            maestroProblem = installedMaestro?.exceptionOrNull()?.message,
+            maestroBroken = installedMaestro?.exceptionOrNull() is MaestroNotStarting,
             maestroDir = maestroDir,
             wantedMaestro = wanted?.first ?: MaestroRelease.DEFAULT_VERSION,
             wantedFrom = wanted?.second,
             sdkRoot = sdkRoot,
             adb = adb,
             aapt2 = aapt2,
+            adbProblem = adb?.let { tools.problem(it.toString(), "version") },
+            aapt2Problem = aapt2?.let { tools.problem(it.toString(), "version") },
+            sdkPublished = AndroidSdk.publishedFor(osName, arch),
             sdkmanager = AndroidSdkInstaller.sdkmanager(sdkRoot, windows),
             debugKeystore = DebugKeystore.locate(env, home.toString()),
             debugKeystoreTarget = home.resolve(".android/debug.keystore"),
@@ -161,6 +187,15 @@ object Machine {
             wantedError = wantedError,
         )
     }
+
+    /** Como [inspect], pero solo mira archivos y variables: no ejecuta Maestro ni las herramientas, que tardan. */
+    fun inspectFiles(
+        env: Map<String, String> = System.getenv(),
+        osName: String = System.getProperty("os.name"),
+        arch: String = System.getProperty("os.arch"),
+        home: Path = userHome(env),
+        appHome: Path? = appHome(env),
+    ): MachineState = inspect(env, osName, arch, home, appHome = appHome, maestroVersion = { null }, tools = { _, _ -> CommandResult(0, "", "") })
 
     /** `~/.testigo`, o `TESTIGO_HOME`: el JDK, el entorno de la terminal y las versiones que instala install.sh. */
     fun state(env: Map<String, String>, home: Path): Path =
@@ -213,13 +248,15 @@ object Machine {
      * El primer `testigo` del PATH de esta terminal, si no es esta instalación: el que se ejecuta al escribir `testigo`.
      * Un enlace a esta instalación, como `~/.local/bin/testigo`, cuenta como propio.
      */
-    fun foreignTestigo(s: MachineState): Path? {
-        val home = s.appHome ?: return null
+    fun foreignTestigo(s: MachineState): Path? = if (s.appHome == null) null else firstTestigo(s)?.takeIf { !isThis(s, it) }
+
+    internal fun firstTestigo(s: MachineState): Path? {
         val name = if (s.windows) "testigo.bat" else "testigo"
-        val first = s.pathDirs.map { it.resolve(name) }.firstOrNull { it.isRegularFile() && it.isExecutable() } ?: return null
-        val mine = runCatching { first.toRealPath() == home.resolve("bin").resolve(name).toRealPath() }.getOrDefault(false)
-        return first.takeIf { !mine }
+        return s.pathDirs.map { it.resolve(name) }.firstOrNull { it.isRegularFile() && it.isExecutable() }
     }
+
+    internal fun isThis(s: MachineState, testigo: Path): Boolean =
+        runCatching { testigo.toRealPath() == s.appHome?.resolve("bin")?.resolve(testigo.name)?.toRealPath() }.getOrDefault(false)
 
     /** Donde install.sh deja las versiones, dentro de la carpeta de estado, y el enlace a la activa. */
     const val INSTALLER_DIR = "cli"
@@ -241,7 +278,8 @@ sealed class SetupAction(val name: String) {
     /** Opcional: no viene marcada y `--yes` no la hace. */
     open val optional: Boolean get() = false
 
-    class InstallMaestro(val version: String, val dir: Path, val replaces: String?) : SetupAction("Maestro")
+    /** [repair]: es la versión que ya estaba, que no arranca. */
+    class InstallMaestro(val version: String, val dir: Path, val replaces: String?, val repair: Boolean = false) : SetupAction("Maestro")
 
     class InstallAndroidSdk(val root: Path, val packages: List<String>, val cmdlineTools: Download?) : SetupAction("Android SDK")
 
@@ -284,6 +322,10 @@ object SetupPlan {
         return when {
             s.wantedError != null -> null
             s.maestro == null -> SetupAction.InstallMaestro(s.wantedMaestro, dir, replaces = null)
+            s.maestroBroken && s.maestroManaged -> {
+                val version = if (s.wantedFrom != null) s.wantedMaestro else MaestroInstaller.installedVersion(dir) ?: s.wantedMaestro
+                SetupAction.InstallMaestro(version, dir, replaces = null, repair = true)
+            }
             // Sin testigo.yaml no se cambia una versión que ya funciona. Uno instalado con otra herramienta (Homebrew) no se toca.
             s.wantedFrom != null && s.maestroManaged && s.maestroVersion != null && s.maestroVersion != s.wantedMaestro ->
                 SetupAction.InstallMaestro(s.wantedMaestro, dir, replaces = s.maestroVersion)
@@ -296,7 +338,7 @@ object SetupPlan {
             if (s.adb == null) add(CommandLineTools.PLATFORM_TOOLS_PACKAGE)
             if (s.aapt2 == null) add(CommandLineTools.BUILD_TOOLS_PACKAGE)
         }
-        if (packages.isEmpty()) return null
+        if (packages.isEmpty() || !s.sdkPublished) return null
         return SetupAction.InstallAndroidSdk(s.sdkRoot, packages, s.cmdlineTools.takeIf { s.sdkmanager == null })
     }
 
@@ -326,7 +368,7 @@ object SetupPlan {
             entries += EnvEntry.PathDir(platformTools, ShellEnv.TAG_ADB, "adb en el PATH")
         }
         s.pathBin?.let { bin ->
-            if (!s.onPath(bin) || "PATH:${ShellEnv.TAG_TESTIGO}" in managed) entries += EnvEntry.PathDir(bin, ShellEnv.TAG_TESTIGO, "testigo en el PATH")
+            if ((!s.onPath(bin) && !s.testigoOnPath) || "PATH:${ShellEnv.TAG_TESTIGO}" in managed) entries += EnvEntry.PathDir(bin, ShellEnv.TAG_TESTIGO, "testigo en el PATH")
         }
         return entries
     }
@@ -351,12 +393,12 @@ object SetupPlan {
     fun missing(s: MachineState, entries: List<EnvEntry>): List<EnvEntry> = entries.filter { entry ->
         when (entry) {
             is EnvEntry.Variable -> s.env[entry.name] != entry.value || (entry.name == "JAVA_HOME" && s.javaOrigin == JavaOrigin.FOUND)
-            is EnvEntry.PathDir -> !s.onPath(entry.dir)
+            is EnvEntry.PathDir -> !s.onPath(entry.dir) && !(entry.tag == ShellEnv.TAG_TESTIGO && s.testigoOnPath)
         }
     }
 
     fun rendered(s: MachineState, entries: List<EnvEntry>): String =
-        ShellEnv.render(s.shell.kind, entries, s.shellHome, s.shell.profile)
+        ShellEnv.render(s.shell.kind, entries, s.shellHome, s.shell.profile, s.completions)
 
     /** El entorno generado ya es el que corresponde y el perfil lo carga. */
     fun terminalUpToDate(s: MachineState, entries: List<EnvEntry>): Boolean =
@@ -399,8 +441,16 @@ object SetupPlan {
     private fun maestro(s: MachineState): Check {
         val unknown = s.wantedError?.let { "no sé qué versión pide esta carpeta: $it" }
         val maestro = s.maestro ?: return Check("Maestro", CheckStatus.FAIL, "no está instalado", unknown?.let { "Corrígelo y vuelve a ejecutar testigo setup; $it" })
-        val installed = s.maestroVersion
-            ?: return Check("Maestro", CheckStatus.WARN, "versión desconocida · ${s.show(maestro)}", "Prueba `maestro --version`.")
+        if (s.maestroBroken) {
+            val fix = if (s.maestroManaged) "testigo setup lo reinstala." else "Reinstálalo con la herramienta con que lo instalaste."
+            return Check("Maestro", CheckStatus.FAIL, "${s.show(maestro)} no arranca: ${s.maestroProblem}", fix)
+        }
+        val installed = s.maestroVersion ?: return Check(
+            "Maestro",
+            CheckStatus.WARN,
+            "versión desconocida${s.maestroProblem?.let { " ($it)" }.orEmpty()} · ${s.show(maestro)}",
+            "Prueba `maestro --version`.",
+        )
         val from = s.wantedFrom?.let { "su ${it.fileName}" }
         return when {
             unknown != null -> Check("Maestro", CheckStatus.WARN, "$installed · ${s.show(maestro)}, pero $unknown")
@@ -423,16 +473,28 @@ object SetupPlan {
             "testigo usa este. Corrige o quita esa variable en el archivo donde la defines.",
         )
         s.sdkExists -> Check("Android SDK", CheckStatus.OK, s.show(s.sdkRoot))
+        !s.sdkPublished -> Check("Android SDK", CheckStatus.SKIP, "Google no lo publica para Linux en ARM: testigo usa el adb y el aapt2 del PATH")
         s.windows -> Check("Android SDK", CheckStatus.FAIL, "no lo encontré en ${s.show(s.sdkRoot)}", "Instálalo con Android Studio.")
         else -> Check("Android SDK", CheckStatus.FAIL, "no lo encontré en ${s.show(s.sdkRoot)}")
     }
 
-    private fun adb(s: MachineState): Check =
-        s.adb?.let { Check("adb", CheckStatus.OK, s.show(it)) } ?: Check("adb", CheckStatus.FAIL, "falta Android SDK Platform-Tools")
+    private fun adb(s: MachineState): Check = when {
+        s.adb == null -> Check("adb", CheckStatus.FAIL, "falta Android SDK Platform-Tools", armFix(s))
+        s.adbProblem != null -> Check("adb", CheckStatus.FAIL, "${s.show(s.adb)} no arranca: ${s.adbProblem}", armFix(s) ?: reinstallFix(s, s.adb.parent))
+        else -> Check("adb", CheckStatus.OK, s.show(s.adb))
+    }
 
-    private fun aapt2(s: MachineState): Check =
-        s.aapt2?.let { Check("aapt2", CheckStatus.OK, "build-tools ${it.parent.name} · ${s.show(it)}") }
-            ?: Check("aapt2", CheckStatus.FAIL, "falta Android SDK Build-Tools: hace falta para leer APKs e instalar AABs")
+    private fun aapt2(s: MachineState): Check = when {
+        s.aapt2 == null -> Check("aapt2", CheckStatus.FAIL, "falta Android SDK Build-Tools: hace falta para leer APKs e instalar AABs", armFix(s))
+        s.aapt2Problem != null -> Check("aapt2", CheckStatus.FAIL, "${s.show(s.aapt2)} no arranca: ${s.aapt2Problem}", armFix(s) ?: reinstallFix(s, s.aapt2.parent))
+        else -> Check("aapt2", CheckStatus.OK, AndroidSdk.buildToolsLabel(s.aapt2) + s.show(s.aapt2))
+    }
+
+    private fun armFix(s: MachineState): String? = AndroidSdk.ARM_LINUX_FIX.takeIf { !s.sdkPublished }
+
+    /** sdkmanager da por instalado lo que tiene carpeta: hay que quitarla para que lo vuelva a bajar. */
+    private fun reinstallFix(s: MachineState, dir: Path): String =
+        if (dir.startsWith(s.sdkRoot)) "Borra ${s.show(dir)} y vuelve a ejecutar testigo setup." else "Reinstálalo con la herramienta con que lo instalaste."
 
     private fun debugKey(s: MachineState): Check =
         s.debugKeystore?.let { Check("Debug key", CheckStatus.OK, s.show(it)) }
@@ -481,7 +543,7 @@ object SetupPlan {
         return Check("En el PATH", CheckStatus.WARN, "esta terminal ejecuta primero ${s.show(other)}", fix)
     }
 
-    private fun terminal(s: MachineState): Check {
+    fun terminal(s: MachineState): Check {
         val entries = plannedEntries(s)
         val missing = missing(s, entries)
         val profile = s.shell.profile ?: s.shell.envFile
@@ -490,7 +552,7 @@ object SetupPlan {
             missing.isNotEmpty() && terminalUpToDate(s, entries) && !ShellEnv.readsProfile(s.shell.kind, s.env) -> Check(
                 "Terminal",
                 CheckStatus.WARN,
-                "tu terminal (${s.env["SHELL"]?.substringAfterLast('/')}) no lee ${ShellEnv.display(profile, s.shellHome)}",
+                "tu terminal (${s.env["SHELL"]?.substringAfterLast('/')}) no carga ${ShellEnv.display(s.shell.envFile, s.shellHome)}",
                 "Copia las variables de ${ShellEnv.display(s.shell.envFile, s.shellHome)} a su archivo de inicio, con su sintaxis. " +
                     "Sin ellas testigo también funciona, con su ruta completa.",
             )

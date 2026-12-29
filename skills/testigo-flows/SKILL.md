@@ -20,7 +20,7 @@ Necesitas tres cosas. Si falta alguna, pregúntala antes de seguir:
 
 Luego:
 
-- Si `maestro.version` no es `2.11.0`, avisa: las referencias están verificadas en 2.11.0. Antes de usar un comando o campo que no esté en [references/maestro.md](references/maestro.md), confírmalo con `check-syntax`.
+- Si `maestro.version` no es `2.14.0` ni `2.11.0`, avisa: las referencias están verificadas en esas dos. Antes de usar un comando o campo que no esté en [references/maestro.md](references/maestro.md), confírmalo con `check-syntax`.
 - Lee `app-map.yaml` si existe; si no, la fase 1 lo crea. En proyectos grandes, lee solo el índice y los módulos del caso.
 - Si no puedes ejecutar comandos en la máquina del dev (sin `adb` o sin el dispositivo), dale los comandos **de a uno**, espera su salida y sigue. Nunca le pases varios pasos juntos.
 
@@ -58,7 +58,7 @@ Todo lo que lees queda en la conversación y se vuelve a enviar en cada paso. Le
 - **Referencias:** lee la que el paso necesita y, si es larga, solo su sección (`grep -n '^## '` y luego `sed -n`). No las cargues por si acaso.
 - **Pantalla:** `python3 -I ${CLAUDE_SKILL_DIR}/scripts/pantalla.py <package>` muestra solo los nodos útiles de la app, sin instalar el driver de Maestro. Solo ve lo que está en pantalla, y si el volcado falla lo dice, en vez de leer uno viejo.
 - **Validación sin dispositivo:** `python3 -I ${CLAUDE_SKILL_DIR}/scripts/validar.py <flow>` hace el primer nivel de la fase 4 y responde en pocas líneas.
-- **Corridas:** `testigo run --flows <flow> 2>&1 | sed -n '/^Flows$/,$p;/^Error/p;/^Usage/p'`: solo el resultado, sin el plan, pero con los errores. Si no sale nada, la corrida no empezó: revisa las opciones. Varios flows van con `--flows a --flows b`, no `--flows a b`.
+- **Corridas:** `testigo run --flows <flow> 2>&1 | sed -n '/^Flows$/,$p;/^Error/p;/^Uso/p'`: solo el resultado, sin el plan, pero con los errores. Si no sale nada, la corrida no empezó: revisa las opciones. Varios flows van con `--flows a --flows b`, no `--flows a b`.
 - **Errores:** las líneas que explican el fallo (`grep -m5 -E 'Failure|Exception|Error'`), nunca el stack trace entero.
 - **Dispositivo:** pide el dato puntual (`adb shell settings get global airplane_mode_on`). Nunca `dumpsys` ni `getprop` completos: gastan contexto y exponen datos del equipo y de su red.
 - **Moverte por la app al explorar:** toca el centro de los `bounds` que te dio `pantalla.py` (`adb shell input tap X Y`), nunca coordenadas a ojo. Para varios pasos, un flow temporal con `maestro-local.sh test`, desde la suite: antes lo revisa `testigo run --dry-run`.
@@ -87,7 +87,7 @@ Todo lo que lees queda en la conversación y se vuelve a enviar en cada paso. Le
 3. Empieza en un estado conocido: `launchApp` con `clearState: true`, o un deep link con `openLink`.
 4. Reutiliza: login, onboarding y caminos de navegación comunes van en subflows con parámetros por `env`.
 5. Si la app tiene varios idiomas y el elemento no tiene id, usa alternancia con el texto de cada `strings.xml` (`"Favoritos|Favorites"`).
-6. `name` en minúsculas, sin tildes ni espacios (`favoritos_agregar_desde_detalle`): testigo lo usa como nombre de la carpeta de evidencia y cambia por `_` lo que no sea letra, número, punto o guion.
+6. `name` en minúsculas, sin tildes ni espacios (`favoritos_agregar_desde_detalle`): testigo lo usa como nombre de la carpeta de evidencia: le quita las tildes y cambia por `_` lo que no sea letra, número, punto o guion.
 7. Una línea de comentario arriba de cada flow: qué prueba y por qué.
 8. Capturas como evidencia: `takeScreenshot: nombre` (o `antes/paso1`), nunca una ruta con `..` o absoluta. `testigo` las deja en la evidencia del flow (ver [references/maestro.md](references/maestro.md)).
 
@@ -95,10 +95,10 @@ Todo lo que lees queda en la conversación y se vuelve a enviar en cada paso. Le
 
 En este orden, sin saltar niveles. Los dos primeros no usan el dispositivo.
 
-1. **Forma, política y sintaxis:** desde la suite, `validar.py <flow>`. Corre `testigo run --dry-run` (código 2 = forma, 3 = política) y `maestro-local.sh check-syntax` del flow y de cada subflow que llama. `check-syntax` solo no basta: acepta un archivo sin `appId`. También avisa, para que lo revises antes de seguir, si un assert usa `leftOf`, `rightOf`, `above` o `below` sin `childOf`, si un `scrollUntilVisible` sube el `speed` sobre 40 o lo sigue un toque sin `centerElement: true` ni `waitForAnimationToEnd`, y falla si un `takeScreenshot` usa `..` o una ruta absoluta, que Maestro rechaza.
+1. **Forma, política y sintaxis:** desde la suite, `validar.py <flow>`. Corre `testigo run --dry-run` (código 2 = forma, 3 = política) y `maestro-local.sh check-syntax` del flow y de cada subflow que llama. `check-syntax` solo no basta: acepta un archivo sin `appId`. Muestra los avisos de testigo sobre esos archivos (una variable sin valor, un subflow que se puede saltar sus comandos). También avisa, para que lo revises antes de seguir, si un assert usa `leftOf`, `rightOf`, `above` o `below` sin `childOf`, si un `scrollUntilVisible` sube el `speed` sobre 40 o lo sigue un toque sin `centerElement: true` ni `waitForAnimationToEnd`, y falla si un `takeScreenshot` usa `..` o una ruta absoluta, que Maestro rechaza.
 2. **Selectores contra el mapa:** cada selector del flow existe en `app-map.yaml`. Si alguno está `confirmed: false`, confírmalo (fase 1) o avisa que lo confirmará la corrida real.
-3. **Corrida real:** `testigo run --flows <flow> 2>&1 | sed -n '/^Flows$/,$p;/^Error/p;/^Usage/p'`.
-4. **Estabilidad:** `testigo run --flows <flow> --repeat 3 2>&1 | sed -n '/^Resultado/,$p;/^Error/p;/^Usage/p'`. Listo solo si dice `estable` (3/3). `intermitente` también es un fallo: fase 5, con el motivo y el `report.html` de la corrida que falló. Para una tanda, una sola corrida con `--flows` repetido. Si testigo no conoce `--repeat` (la 0.1.0), corre el nivel 3 tres veces.
+3. **Corrida real:** `testigo run --flows <flow> 2>&1 | sed -n '/^Flows$/,$p;/^Error/p;/^Uso/p'`.
+4. **Estabilidad:** `testigo run --flows <flow> --repeat 3 2>&1 | sed -n '/^Resultado/,$p;/^Error/p;/^Uso/p'`. Listo solo si dice `estable` (3/3). `intermitente` también es un fallo: fase 5, con el motivo y el `report.html` de la corrida que falló. Para una tanda, una sola corrida con `--flows` repetido. Si testigo no conoce `--repeat` (la 0.1.0), corre el nivel 3 tres veces.
 
 ## Fase 5. Corregir cuando falla
 
@@ -109,8 +109,8 @@ En este orden, sin saltar niveles. Los dos primeros no usan el dispositivo.
    - **Espera corta o animación:** agrega la espera concreta (ver patrones).
    - **Estado inicial distinto:** arregla el inicio del flow (`clearState`, subflow de preparación).
    - **Dato de prueba que no sirve:** pregúntale al dev.
-   - **Bug de la app** (crash en `crash.txt`, 4xx o 5xx inesperado, pantalla incorrecta): no toques el flow; repórtalo.
-   - **Entorno** (el driver de Maestro no se instala, el dispositivo se desconecta, «Corrida interrumpida», «el dispositivo se reinició», «superó el tiempo máximo»): no es el flow. Ver «Problemas del dispositivo» en [references/testigo.md](references/testigo.md).
+   - **Bug de la app** (crash en `crash.txt`, ANR en `anr.txt`, 4xx o 5xx inesperado, pantalla incorrecta): no toques el flow; repórtalo.
+   - **Entorno** (el driver de Maestro no se instala, el dispositivo se desconecta, «Corrida interrumpida», «el dispositivo se reinició», «la pantalla estaba apagada», «adb perdió la conexión», «superó el tiempo máximo»): no es el flow. Ver «Problemas del dispositivo» en [references/testigo.md](references/testigo.md).
 4. Como máximo tres intentos por flow. Si no pasa, entrégalo marcado como pendiente, con la causa y lo que falta.
 
 ## Fase 6. Entregar
@@ -131,7 +131,7 @@ Al terminar, deja en la suite y resume en la respuesta:
 
 ## Referencias
 
-- [references/maestro.md](references/maestro.md): comandos, selectores y cómo compara Maestro, verificado en 2.11.0.
+- [references/maestro.md](references/maestro.md): comandos, selectores y cómo compara Maestro, verificado en 2.11.0 y 2.14.0.
 - [references/android.md](references/android.md): cómo leer un proyecto Android para sacar selectores: módulos, XML, Compose, navegación, strings y flavors.
 - [references/sin-ids.md](references/sin-ids.md): apps sin ids o con pocos: cómo detectarlo, cómo seleccionar por texto (también sobre vistas propias con nodos virtuales de accesibilidad) y cómo priorizar los huecos.
 - [references/testigo.md](references/testigo.md): forma, política, variables, descubrimiento de flows, códigos de salida y cómo leer la evidencia.

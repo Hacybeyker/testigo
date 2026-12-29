@@ -1,5 +1,6 @@
 package testigo.report
 
+import testigo.cli.RunResultRenderer
 import testigo.ExitCode
 import testigo.android.DeviceInfo
 import testigo.artifact.Artifact
@@ -12,6 +13,7 @@ import testigo.maestro.FlowStatus
 import testigo.maestro.RunResult
 import testigo.network.NetworkOutcome
 import testigo.network.NetworkSummary
+import testigo.redact.Leak
 import testigo.redact.RedactRules
 import testigo.redact.Redactor
 import testigo.util.Json
@@ -149,7 +151,7 @@ class RunReportTest {
         assertTrue("· 2 flows × 2 · 3 de 4 pasaron · 1 intermitente ·" in summary, summary)
         assertTrue("| registro | ✅ ✅ | 2/2 estable | 52.0 s | — |" in summary, summary)
         assertTrue("| login | ❌ ✅ | 1/2 intermitente | 52.0 s | — |" in summary, summary)
-        assertTrue("- **login #1**: [Failed] login (5s) (Element not found: Hola)" in summary, summary)
+        assertTrue("- **login (ronda 1)**: [Failed] login (5s) (Element not found: Hola)" in summary, summary)
 
         val metadata = RunReport.metadata(result, context(), tmp)
         assertEquals(2, metadata["repeat"])
@@ -163,12 +165,51 @@ class RunReportTest {
     }
 
     @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `USO md documenta los mismos campos que se escriben en metadata`() {
+        val base = result()
+        // Con todo lo que solo aparece a veces: rondas, una corrida cortada, alertas y leaks.
+        val full = base.copy(
+            flows = listOf(flow("login", FlowStatus.FAILED, network(serverError), reason = "x").copy(leaks = listOf(Leak(Path.of("logcat.txt"), 3, "jwt")))),
+            repeat = 2, aborted = "adb no contesta", notRun = 1,
+        )
+
+        val metadata = RunReport.metadata(full, context(), tmp)
+
+        assertEquals(MetadataDocs.top, metadata.keys)
+        listOf("git", "app", "device", "tools").forEach { assertEquals(MetadataDocs.of(it), (metadata[it] as Map<String, Any?>).keys, it) }
+        val flow = (metadata["flows"] as List<Map<String, Any?>>).single()
+        assertEquals(MetadataDocs.flow, flow.keys)
+        val network = flow["network"] as Map<String, Any?>
+        assertEquals(MetadataDocs.network, network.keys)
+        assertEquals(MetadataDocs.alert, (network["alerts"] as List<Map<String, Any?>>).single().keys)
+        assertEquals(MetadataDocs.leak, (flow["leaks"] as List<Map<String, Any?>>).single().keys)
+    }
+
+    @Test
     fun `sin repeat no hay campos de rondas en metadata`() {
         val metadata = RunReport.metadata(result(), context(), tmp)
         assertFalse("repeat" in metadata)
         @Suppress("UNCHECKED_CAST")
         val flows = metadata["flows"] as List<Map<String, Any?>>
         assertFalse("attempt" in flows.first())
+    }
+
+    @Test
+    fun `el summary y la consola muestran el name del flow, y metadata y junit siguen con el de la carpeta`() {
+        val base = result()
+        val result = base.copy(flows = listOf(flow("Iniciar_sesion", FlowStatus.FAILED, network(serverError), reason = "x").copy(title = "Iniciar sesión")))
+
+        val summary = RunReport.summary(result, context(), tmp)
+        assertTrue("| Iniciar sesión | ❌ |" in summary && "- **Iniciar sesión**: x" in summary && "### Alertas de red · Iniciar sesión" in summary, summary)
+        assertFalse("Iniciar_sesion" in summary, summary)
+        assertTrue("✗ Iniciar sesión  " in RunResultRenderer.render(result, tmp), RunResultRenderer.render(result, tmp))
+        val twice = result.copy(repeat = 2)
+        assertTrue("| Iniciar sesión | ❌ |" in RunReport.summary(twice, context(), tmp) && "✗ Iniciar sesión  " in RunResultRenderer.render(twice, tmp))
+
+        @Suppress("UNCHECKED_CAST")
+        assertEquals("Iniciar_sesion", (RunReport.metadata(result, context(), tmp)["flows"] as List<Map<String, Any?>>).single()["name"])
+        assertTrue("<testcase name=\"Iniciar_sesion\"" in RunReport.junit(result) && "<testcase name=\"Iniciar_sesion #1\"" in RunReport.junit(twice))
     }
 
     @Test
@@ -179,6 +220,9 @@ class RunReportTest {
         assertTrue(summary.contains("21091116AG · Android 13 (API 33) · perfil evidencia · 3 flows · 2 fallaron · 2 min 2 s"), summary)
         assertTrue(summary.contains("| actualizar_datos | ❌ | 52.0 s | 8 | PUT /profile → 500 |"), summary)
         assertTrue(summary.contains("| login | ❌ | 52.0 s | — | crash: IllegalStateException |"), summary)
+        val anr = result().copy(flows = listOf(flow("login", FlowStatus.FAILED).copy(anr = "Input dispatching timed out")))
+        assertTrue(RunReport.summary(anr, context(), tmp).contains("| login | ❌ | 52.0 s | — | ANR |"))
+        assertTrue(Json.write(RunReport.metadata(anr, context(), tmp)).contains("\"anr\": \"Input dispatching timed out\""))
         assertTrue(summary.contains("| registro | ✅ | 52.0 s | 11 | — |"), summary)
         assertTrue(
             summary.contains(
@@ -230,6 +274,23 @@ class RunReportTest {
 
         assertTrue("### Evidencia que falta\n- **Red** (en todos): run-as falló en com.empresa.app\n- **Video** (dos): no se pudo traer" in summary, summary)
         assertFalse("Evidencia que falta" in RunReport.summary(result(), context(), tmp))
+
+        // En una segunda ronda, sin que `#2` quede como un enlace a otro issue ni como código.
+        val rounds = run.copy(repeat = 2, flows = listOf(flow("entrar", FlowStatus.PASSED), flow("entrar", FlowStatus.PASSED).copy(attempt = 2, logsNote = "sin logcat")))
+        assertTrue("- **Logs** (entrar (ronda 2)): sin logcat" in RunReport.summary(rounds, context(), tmp))
+    }
+
+    @Test
+    fun `lo que falta y los datos posibles del flow que quedo a medias tambien se dicen`() {
+        val base = result(sanitized = true)
+        val cut = flow("pagar", FlowStatus.FAILED).copy(dir = base.dir.resolve("pagar"), possibleLeaks = listOf(Leak(Path.of("logcat.txt"), 4, "posible clave password")), videoNote = "sin video")
+        val run = base.copy(flows = listOf(flow("login", FlowStatus.PASSED)), aborted = "se cortó antes de terminar (Ctrl+C)", interrupted = cut, cancelled = true)
+
+        val summary = RunReport.summary(run, context(), tmp)
+
+        assertTrue("sin hallazgos seguros" in summary && "`pagar/logcat.txt:4`" in summary, summary)
+        assertTrue("- **Video** (pagar): sin video" in summary, summary)
+        assertTrue("! 1 dato posible sin enmascarar" in RunResultRenderer.render(run, tmp))
     }
 
     @Test
@@ -334,5 +395,63 @@ class RunReportTest {
 
         assertFalse(files.summary.readText().contains("eyJ"))
         assertFalse(files.metadata.readText().contains("eyJ"))
+    }
+
+    @Test
+    fun `lo que viene de la app no crea enlaces, menciones ni formato en GitHub`() {
+        val alert = serverError.copy(method = "GET", path = "/v1/users/@me/<id>/a|b")
+        val summary = RunReport.summary(
+            result().copy(
+                repeat = 2,
+                flows = listOf(
+                    flow("login", FlowStatus.FAILED, network(alert), reason = "Element not found: <details> de @octocat `x` #7").copy(attempt = 2),
+                    flow("*pago*", FlowStatus.PASSED, network(serverError)),
+                ),
+            ),
+            context(),
+            tmp,
+        )
+
+        assertTrue("- **login (ronda 2)**: ``Element not found: <details> de @octocat `x` #7``\n" in summary, summary)
+        assertTrue("| ronda 2: `GET /v1/users/@me/<id>/a\\|b → 500` |" in summary, summary)
+        assertTrue("| GET | `/v1/users/@me/<id>/a\\|b` | 500 |" in summary, summary)
+        assertTrue("### Alertas de red · login (ronda 2)\n" in summary, summary)
+        assertTrue("| `*pago*` |" in summary, summary)
+        // Lo que no molesta queda como estaba.
+        assertTrue("ronda 1: PUT /profile → 500" in summary, summary)
+        assertFalse(Regex("""#\d""").containsMatchIn(summary.replace("#7``", "")), summary)
+    }
+
+    @Test
+    fun `una variable igual a un estado o a una duracion no los borra del resumen`() {
+        val redactor = Redactor(RedactRules.DEFAULT, mapOf("COD" to "500", "MS" to "640", "TICKET" to "PROJ-123", "RUTA" to "profile"))
+
+        val summary = RunReport.write(result(sanitized = true), context(), tmp, redactor).summary.readText()
+
+        assertTrue("| PUT | /**** | 500 | 1 | 640 ms |" in summary || "| PUT | `/****` | 500 | 1 | 640 ms |" in summary, summary)
+        assertTrue("`****` · a1b2c3d" in summary, summary)
+        assertFalse("PROJ-123 ·" in summary, summary)
+    }
+
+    @Test
+    fun `los datos posibles van en metadata y en el resumen, sin cambiar el estado de la evidencia`() {
+        val possible = listOf(Leak(Path.of("logcat.txt"), 12, "posible clave password"), Leak(Path.of("network.txt"), 3, "base64 con email"))
+        val base = result(sanitized = true)
+        val result = base.copy(
+            flows = listOf(flow("login", FlowStatus.PASSED).copy(dir = base.dir.resolve("login"), possibleLeaks = possible, unscanned = listOf(Path.of("video.mp4")))),
+        )
+
+        val metadata = RunReport.metadata(result, context(), tmp)
+        val login = (metadata["flows"] as List<*>).single() as Map<*, *>
+        assertEquals(
+            listOf(mapOf("file" to "logcat.txt", "line" to 12, "rule" to "posible clave password"), mapOf("file" to "network.txt", "line" to 3, "rule" to "base64 con email")),
+            login["possible_leaks"],
+        )
+        assertEquals(emptyList<Any>(), login["leaks"])
+        assertEquals(ExitCode.OK.code, metadata["exit_code"])
+
+        val summary = RunReport.summary(result, context(), tmp)
+        assertTrue("Evidencia sanitizada (`--redact`), sin hallazgos seguros en el leak scan. Trae 1 imagen o video" in summary, summary)
+        assertTrue(" Trae 2 datos posibles, sin confirmar: míralos antes de compartirla (`login/logcat.txt:12`, `login/network.txt:3`)." in summary, summary)
     }
 }

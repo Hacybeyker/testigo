@@ -1,6 +1,7 @@
 package testigo.maestro
 
 import testigo.redact.EnvValues
+import testigo.video.VideoSession
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -13,9 +14,8 @@ import kotlin.io.path.readBytes
  */
 internal object LastStep {
     /** El nombre del archivo de Maestro, dentro de `--test-output-dir`. */
-    private const val LOG = "maestro.log"
+    const val LOG = "maestro.log"
     private const val MAX_LENGTH = 120
-    private const val WRAPPER_HOOK = "?token="
 
     /** Un valor más corto (`1`, `si`) no es un secreto y aparece en cualquier texto. */
     private const val MIN_VALUE = 3
@@ -25,11 +25,11 @@ internal object LastStep {
     private val COMMAND = Regex("""(?s)\.onCommand\w+: (.+) (RUNNING|COMPLETED|FAILED|SKIPPED|WARNED)(?=\n|$)""")
 
     /**
-     * Una frase para el motivo del fallo; null si el log no está o no se entiende. [flow] es el nombre del archivo del flow.
+     * Una frase para el motivo del fallo; null si el log no está o no se entiende.
      * [redact] va antes de recortar y de juntar las líneas: un token partido, o un valor de varias líneas en una sola, ya no se
      * reconoce.
      */
-    fun describe(output: Path, flow: String, env: Map<String, String> = emptyMap(), redact: (String) -> String = { it }): String? {
+    fun describe(output: Path, env: Map<String, String> = emptyMap(), redact: (String) -> String = { it }): String? {
         val logs = try {
             Files.walk(output).use { files -> files.filter { it.name == LOG }.toList() }.map { it.readBytes().toString(Charsets.UTF_8) }
         } catch (_: IOException) {
@@ -42,8 +42,8 @@ internal object LastStep {
         events.forEach { (step, state) ->
             if (state == "RUNNING") running.add(step) else running.lastIndexOf(step).takeIf { it >= 0 }?.let { running.removeAt(it) }
         }
-        // Al grabar video, el flow entero corre dentro del wrapper como un paso más, con los avisos al runner alrededor.
-        val step = running.lastOrNull { it != "Run $flow" && WRAPPER_HOOK !in it } ?: return null
+        // Al grabar video, los avisos al runner corren como un paso más.
+        val step = running.lastOrNull { "?${VideoSession.TOKEN_QUERY}" !in it } ?: return null
         return "se quedó en el paso «${short(oneLine(redact(withoutValues(step, env))))}»"
     }
 

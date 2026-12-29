@@ -75,14 +75,28 @@ class InitFlowTest {
 
     @Test
     fun `sin build ni package queda pendiente y lo dice`() {
-        val asker = FakeAsker(picks = mutableListOf(1), texts = mutableListOf(null, null))
+        val asker = FakeAsker(picks = mutableListOf(2), texts = mutableListOf(null, null))
 
         assertEquals(ExitCode.OK, flow(asker, chucker = null, builds = emptyList()).run(app = null, network = null))
 
         assertTrue(Regex("(?m)^  artifact: +# pendiente").containsMatchIn(suite.resolve("testigo.yaml").readText()))
-        assertTrue("  capture: none" in suite.resolve("testigo.yaml").readText(), "respondió que no trae Chucker")
+        assertTrue("  capture: none" in suite.resolve("testigo.yaml").readText(), "respondió que sin red")
         assertTrue(output.any { "Falta la app" in it })
         assertTrue(output.any { "appId com.example.app" in it })
+    }
+
+    @Test
+    fun `si el build no trae Chucker ofrece el proxy de testigo, y sin terminal no captura`() {
+        createApk()
+        val asker = FakeAsker(picks = mutableListOf(0, 0))
+
+        assertEquals(ExitCode.OK, flow(asker, chucker = false).run(app = null, network = null))
+        assertTrue("  capture: proxy" in suite.resolve("testigo.yaml").readText())
+        assertEquals("El build no trae Chucker. ¿Cómo capturo la red?", asker.asked.last())
+
+        java.nio.file.Files.delete(suite.resolve("testigo.yaml"))
+        assertEquals(ExitCode.OK, flow(asker = null, chucker = false).run(app = apk, network = null))
+        assertTrue("  capture: none" in suite.resolve("testigo.yaml").readText())
     }
 
     @Test

@@ -4,6 +4,7 @@ import testigo.TestigoException
 import testigo.android.Adb
 import testigo.android.AndroidSdk
 import testigo.android.BootWait
+import testigo.android.DeviceHealth
 import testigo.android.DeviceInfo
 import testigo.android.DeviceSelector
 import testigo.artifact.AabSigning
@@ -16,9 +17,11 @@ import testigo.artifact.InstallState
 import testigo.artifact.Installer
 import testigo.config.NetworkMode
 import testigo.config.RunPlan
+import testigo.maestro.SuiteWarnings
 import testigo.process.CommandRunner
 import testigo.util.displayFrom
 import testigo.util.resolvePath
+import testigo.util.userHome
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
@@ -35,8 +38,8 @@ data class PreflightResult(
 
 /** Carpeta del runner en la máquina del dev: estado de instalaciones y caché de APKs generados desde AAB. */
 object TestigoHome {
-    fun dir(env: Map<String, String> = System.getenv()): Path =
-        env["TESTIGO_HOME"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: Path.of(System.getProperty("user.home"), ".testigo")
+    fun dir(env: Map<String, String> = System.getenv(), home: Path = userHome(env)): Path =
+        env["TESTIGO_HOME"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: home.resolve(".testigo")
 }
 
 /**
@@ -65,7 +68,9 @@ class Preflight(
 
         val sdk = sdk()
         val adb = Adb(sdk.adb, runner)
-        val selected = DeviceSelector.select(adb.devices(), plan.device.value)
+        val selected = DeviceSelector.await(adb::devices, plan.device.value)
+        // Antes de tocar nada: instalar ya le cambia la app a otra corrida en marcha.
+        DeviceLock.take(home.resolve("run"), selected.serial)
         BootWait(adb, selected.serial).await { progress("Dispositivo    ${selected.serial} todavía está arrancando: espero a que Android esté listo…") }
         val device = adb.deviceInfo(selected.serial)
         progress("Dispositivo    ${device.label}")
@@ -91,9 +96,9 @@ class Preflight(
         )
         val outcome = installer.ensureInstalled(device, app)
         progress("Instalación    ${outcome.label}")
-        val uid = adb.installedPackage(device.serial, app.packageName)?.uid
+        val uid = adb.installedPackage(device.serial, app.packageName, device.user)?.uid
 
-        return PreflightResult(sdk.adb, device, app, uid, outcome, warnings(plan, app))
+        return PreflightResult(sdk.adb, device, app, uid, outcome, warnings(plan, app) + DeviceHealth.warnings(adb, device).map { "${it.name}: ${it.what}. ${it.fix}" })
     }
 
     private fun signing(plan: RunPlan): AabSigning? {
@@ -111,10 +116,6 @@ class Preflight(
         if (!app.debuggable && plan.network.value == NetworkMode.CHUCKER) {
             add("${app.packageName} no es debuggable: la base de Chucker solo se podrá leer si adbd corre como root (adb root en un emulador).")
         }
-        plan.flows
-            .filter { flow -> flow.header.appId.let { it != null && "\${" !in it && it != app.packageName } }
-            .forEach { flow ->
-                add("${flow.path.displayFrom(plan.cwd)} usa appId ${flow.header.appId}, distinto de la app instalada (${app.packageName}).")
-            }
+        addAll(SuiteWarnings.otherApp(plan.flows, app.packageName).map { it.text(plan.cwd) })
     }
 }

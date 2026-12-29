@@ -22,7 +22,7 @@ enum class ExitCode(val code: Int) {
 }
 
 /** Error esperado: se muestra al usuario sin stacktrace y el proceso termina con [exitCode]. */
-class TestigoException(
+open class TestigoException(
     message: String,
     val exitCode: ExitCode = ExitCode.ENVIRONMENT,
 ) : RuntimeException(message)

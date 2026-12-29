@@ -7,6 +7,7 @@ import testigo.maestro.FlowHeader
 import testigo.maestro.FlowResult
 import testigo.maestro.FlowStatus
 import testigo.maestro.RunResult
+import testigo.redact.EvidenceStatus
 import testigo.redact.Leak
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -148,5 +149,28 @@ class RunResultRendererTest {
         assertEquals(ExitCode.OK, result.exitCode)
         assertTrue(text.contains("Resumen:   evidence/20261016-170000/summary.md"), text)
         assertFalse(text.contains("leak scan") || text.contains("NO APTA"), text)
+    }
+
+    @Test
+    fun `un dato posible se lista para mirarlo y no cambia el estado ni el codigo de salida`() {
+        val possible = List(7) { Leak(Path.of("logcat.txt"), it + 1, "posible clave password") }
+        val single = RunResult(cwd.resolve("evidence/1"), listOf(flow().copy(possibleLeaks = possible)), 13.seconds, sanitized = true)
+
+        val text = RunResultRenderer.render(single, cwd)
+
+        assertEquals(ExitCode.OK, single.exitCode)
+        assertEquals(EvidenceStatus.OK, single.evidenceStatus)
+        assertTrue(text.contains("      ? leak scan: 7 datos posibles, sin confirmar\n        logcat.txt:1  posible clave password\n"), text)
+        assertTrue(text.contains("        … y 2 más"), text)
+        assertTrue(text.contains("! 7 datos posibles sin enmascarar: míralos antes de compartir la evidencia."), text)
+        assertFalse(text.contains("NO APTA"), text)
+
+        val repeated = RunResultRenderer.render(
+            single.copy(repeat = 2, flows = listOf(flow().copy(possibleLeaks = possible.take(1)), flow().copy(attempt = 2))),
+            cwd,
+        )
+        assertTrue(repeated.contains("      #1  pasó"), repeated)
+        assertTrue(repeated.contains("? leak scan: 1 dato posible, sin confirmar"), repeated)
+        assertTrue(repeated.contains("! 1 dato posible sin enmascarar: míralo antes de compartir la evidencia."), repeated)
     }
 }

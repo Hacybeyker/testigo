@@ -100,6 +100,35 @@ class ConfigEditorTest {
     }
 
     @Test
+    fun `cada linea conserva su final, aunque el archivo mezcle los dos`() {
+        val mixed = "version: 1\r\napp:\n  artifact: a.apk\r\ndefaults:\n  profile: dev"
+
+        assertEquals(
+            "version: 1\r\napp:\n  artifact: b.apk\r\ndefaults:\n  profile: smoke",
+            ConfigEditor.apply(mixed, listOf(ConfigEdit.artifact("b.apk"), ConfigEdit.profile(Profile.SMOKE))),
+        )
+        // Lo nuevo va con el final que más se repite, también después de una última línea sin final.
+        val windows = "app:\r\n  artifact: a.apk\r\ndefaults:\r\n  flow_timeout_s: 60"
+        assertEquals(
+            "$windows\r\n  profile: smoke\r\n\r\nvideo:\r\n  bitrate_mbps: 6\r\n",
+            ConfigEditor.apply(windows, listOf(ConfigEdit.profile(Profile.SMOKE), ConfigEdit.videoBitrate(6))),
+        )
+        assertEquals("app:\n  package: x\n  artifact: b.apk\n", ConfigEditor.apply("app:\n  package: x\n", listOf(ConfigEdit.artifact("b.apk"))))
+    }
+
+    @Test
+    fun `conserva el comentario de un valor sin comillas con una coma y un apostrofo`() {
+        val line = "  artifact: ../Builds,'qa/app.apk   # la de QA"
+
+        assertEquals(
+            "app:\n${"  artifact: b.apk".padEnd(line.indexOf('#'))}# la de QA\n",
+            ConfigEditor.apply("app:\n$line\n", listOf(ConfigEdit.artifact("b.apk"))),
+        )
+        // Dentro de un mapa en una línea, la coma sí separa valores.
+        assertEquals("{ version: 'a # b', x: \"c # d\" }" to "# fija", ConfigEditor.splitComment(" { version: 'a # b', x: \"c # d\" }   # fija"))
+    }
+
+    @Test
     fun `comillas solo cuando hacen falta`() {
         assertEquals("../My App/app-debug.apk", YamlScalar.string("../My App/app-debug.apk"))
         assertEquals("\"C:\\\\apps\\\\app.apk\"", YamlScalar.string("C:\\apps\\app.apk"))
@@ -117,6 +146,7 @@ class ConfigEditorTest {
         assertEquals("./~/a.apk", ConfigPaths.relative(suite, suite.resolve("~/a.apk")), "una carpeta que se llama así")
         assertEquals("./~/a.apk", suite.resolve("~/a.apk").displayFrom(suite))
         assertEquals("/opt/builds/app.apk", ConfigPaths.relative(tmp.resolve("a/b/c/suite"), Path.of("/opt/builds/app.apk")))
+        assertEquals("/opt/builds/app.apk", ConfigPaths.relative(Path.of("/srv/qa"), Path.of("/opt/builds/app.apk")), "subir hasta la raíz no acorta nada")
     }
 
     @Test

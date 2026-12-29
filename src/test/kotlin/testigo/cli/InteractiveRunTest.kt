@@ -11,6 +11,7 @@ import testigo.config.RunOptions
 import testigo.config.RunPlanner
 import testigo.maestro.FlowHeader
 import testigo.maestro.FlowHeaderReader
+import testigo.util.userHome
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -98,7 +99,7 @@ class InteractiveRunTest {
                         listOf(
                             "Video   graba la pantalla de cada flow",
                             "Red     requests y responses del backend, desde Chucker",
-                            "Logs    logcat de la app y crashes",
+                            "Logs    logcat de la app, crashes y ANR",
                         ),
                         choices.map { it.title },
                     )
@@ -114,7 +115,7 @@ class InteractiveRunTest {
                 }
             },
             one = { title, choices, cursor ->
-                assertEquals("App (APK o AAB) · builds de ${tmp.resolve("app/build/outputs")}", title)
+                assertEquals("App (APK o AAB) · builds de ../app/build/outputs", title)
                 assertEquals(
                     listOf(
                         "apk/qa/app-qa.apk" + " ".repeat(17) + "APK · hace 3 h · 0 MB · la de testigo.yaml",
@@ -140,7 +141,7 @@ class InteractiveRunTest {
 
         val plan = RunPlanner(tmp.resolve("suite"), reader).plan(options, project)
         assertEquals(
-            "testigo run --profile evidencia --app ${tmp.resolve("app/build/outputs/bundle/qaDebug/app-qa-debug.aab")} " +
+            "testigo run --profile evidencia --app ../app/build/outputs/bundle/qaDebug/app-qa-debug.aab " +
                 "--flows flows/perfil/actualizar_datos.yaml --no-record",
             EquivalentCommand.build(plan),
         )
@@ -203,7 +204,7 @@ class InteractiveRunTest {
         assertEquals("Ruta del APK o AAB (no hay app.artifact en testigo.yaml)", typed.asked.last())
 
         // Como la deja el arrastre a la terminal o la escribe una persona: con ~, comillas o espacios escapados.
-        val home = Path.of(System.getProperty("user.home"))
+        val home = userHome()
         listOf("~/builds/mi app.apk", "'~/builds/mi app.apk'", "~/builds/mi\\ app.apk").forEach { path ->
             val picked = InteractiveRun(FakeAsker(text = path), reader, tmp.resolve("suite")).ask(RunOptions(), noApp)!!
             assertEquals(home.resolve("builds/mi app.apk"), picked.app, path)

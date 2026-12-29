@@ -1,6 +1,6 @@
 # Maestro: lo que necesitas para escribir flows
 
-Verificado contra el CLI de Maestro 2.11.0 (sus clases, no solo la documentación). Si la suite usa otra versión, confirma con `check-syntax` cualquier cosa que no esté aquí.
+Verificado contra el CLI de Maestro 2.11.0 y 2.14.0 (sus clases, no solo la documentación): aceptan los mismos comandos y campos. Si la suite usa otra versión, confirma con `check-syntax` cualquier cosa que no esté aquí.
 
 ## Forma de un archivo
 
@@ -9,8 +9,8 @@ Verificado contra el CLI de Maestro 2.11.0 (sus clases, no solo la documentació
 appId: com.empresa.app.qa
 name: feature_caso          # testigo lo usa como carpeta de evidencia: sin tildes ni espacios
 tags: [smoke, feature]
-env:                      # opcional: valores por defecto; nunca secretos
-  MODO: normal
+env:                      # opcional; nunca secretos. Gana a --env y a .env.testigo:
+  MODO: ${MODO || 'normal'}   # así es un valor por defecto; `MODO: normal` lo deja fijo
 onFlowComplete:           # opcional: limpieza que corre aunque el flow falle
   - setAirplaneMode: disabled
 ---
@@ -18,7 +18,8 @@ onFlowComplete:           # opcional: limpieza que corre aunque el flow falle
     clearState: true
 ```
 
-- Claves de configuración que acepta: `appId`, `name`, `tags`, `env`, `onFlowStart`, `onFlowComplete`, `properties`, `url`.
+- Claves de configuración que acepta: `appId`, `name`, `tags`, `env`, `onFlowStart`, `onFlowComplete`, `properties` y `androidWebViewHierarchy: devtools` (lee también el contenido de un WebView con las herramientas de Chrome: así aparece un elemento con `aria-hidden`, por el `id` de su HTML; el build tiene que permitir depurar el WebView). `url` es de un flow web: testigo lo bloquea.
+- **`onFlowStart` en un subflow:** Maestro ejecuta los demás comandos del subflow solo si alguno de esos cambió algo en el dispositivo. Con un `assertVisible`, un comando `optional` que no se cumple o un `runFlow` cuyo `when` es falso, se los salta y sigue en verde. En un subflow, pon todo debajo del `---`.
 - Todos los comandos aceptan `label` (texto que aparece en el reporte en lugar del comando) y `optional`.
 
 ## Cómo encuentra un elemento
@@ -38,7 +39,7 @@ onFlowComplete:           # opcional: limpieza que corre aunque el flow falle
 
 ## Campos de un selector
 
-`text`, `id`, `index`, `below`, `above`, `leftOf`, `rightOf`, `childOf`, `containsChild`, `containsDescendants` (lista), `enabled`, `selected`, `checked`, `focused`, `width`, `height`, `tolerance`, `traits`, `point`, `css` (WebView).
+`text`, `id`, `index`, `below`, `above`, `leftOf`, `rightOf`, `childOf`, `containsChild`, `containsDescendants` (lista), `enabled`, `selected`, `checked`, `focused`, `width`, `height`, `tolerance`, `traits`, `point`. `css` es solo de los flows web: en Android no encuentra nada, tampoco en un WebView, y con Maestro 2.11.0 el flow se queda ahí hasta agotar su tiempo.
 
 Opciones de los taps: `retryTapIfNoChange`, `waitUntilVisible`, `repeat`, `delay`, `waitToSettleTimeoutMs`, `optional`, `label`.
 
@@ -75,7 +76,7 @@ Opciones de los taps: `retryTapIfNoChange`, `waitUntilVisible`, `repeat`, `delay
 - copyTextFrom: { id: order_number }   # el valor queda en ${maestro.copiedText}
 - runFlow:
     file: ../subflows/login.yaml
-    env: { USUARIO: ${USUARIO_ADMIN} }
+    env: { USUARIO: "${USUARIO_ADMIN}" }   # dentro de { }, un ${…} va entre comillas
 - runFlow:
     when:
       visible: { text: "Califica la app" }
@@ -97,7 +98,7 @@ Opciones de los taps: `retryTapIfNoChange`, `waitUntilVisible`, `repeat`, `delay
 - takeScreenshot: paso-final
 ```
 
-- `takeScreenshot` guarda `<nombre>.png` dentro de la carpeta de la corrida. Acepta un nombre (`pantalla_final`) o una subcarpeta (`antes/paso1`), **no** `..` ni una ruta absoluta: Maestro falla con «resolves outside this run's takeScreenshot output folder» (verificado en 2.11.0). `testigo` siempre pasa `--test-output-dir`, así que las capturas quedan solas en la evidencia, en `<flow>/maestro/<flow>/takeScreenshot/`: no hay que copiarlas. Con `maestro-local.sh test` a mano, sin `--test-output-dir`, caen en `~/.maestro/tests/<fecha>/`. Maestro agrega solo una captura (`screenshots/`) cuando un paso falla.
+- `takeScreenshot` guarda `<nombre>.png` dentro de la carpeta de la corrida. Acepta un nombre (`pantalla_final`) o una subcarpeta (`antes/paso1`), **no** `..` ni una ruta absoluta: Maestro falla con «resolves outside this run's takeScreenshot output folder» (verificado en 2.11.0 y 2.14.0). `testigo` siempre pasa `--test-output-dir`, así que las capturas quedan solas en la evidencia, en `<flow>/maestro/<flow>/takeScreenshot/`: no hay que copiarlas. Con `maestro-local.sh test` a mano, sin `--test-output-dir`, caen en `~/.maestro/tests/<fecha>/`. Maestro agrega solo una captura (`screenshots/`) cuando un paso falla.
 - `copyTextFrom` copia el texto visible; si no hay, el hint; si no, el content description.
 - `when` acepta `visible`, `notVisible`, `true` (expresión JS) y `platform`.
 - Las rutas de `runFlow` y `runScript` son relativas al archivo que las llama, y deben ser literales: testigo bloquea las dinámicas.
@@ -105,7 +106,7 @@ Opciones de los taps: `retryTapIfNoChange`, `waitUntilVisible`, `repeat`, `delay
 ## JavaScript
 
 - `${...}` evalúa JavaScript en el flow: `${USUARIO}`, `${maestro.copiedText}`, `${output.total}`.
-- `evalScript` y `runScript` pueden guardar valores en `output`. Sin red: testigo bloquea `fetch`, `XMLHttpRequest`, `WebSocket`, `http` (salvo hacia `localhost`), `eval`, `Function`, `Java` y `Packages`.
+- `evalScript` y `runScript` pueden guardar valores en `output`. Sin red: testigo bloquea `fetch`, `XMLHttpRequest`, `WebSocket`, `http` (salvo hacia `localhost`, con la URL escrita al menos hasta la primera `/` después del host: `'http://localhost:8080/pedidos/' + id`), `eval`, `Function`, `Java` y `Packages`.
 
 ## Ver lo que ve Maestro
 

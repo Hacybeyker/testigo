@@ -21,8 +21,11 @@ version=${version%.tar.gz}
 zip=$dist/testigo-$version.zip
 [ -f "$zip" ] || fail "falta testigo-$version.zip en $dist"
 
-work=$(mktemp -d)
-trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
+base=$(mktemp -d)
+trap 'chmod -R u+w "$base"; rm -rf "$base"' EXIT
+# Con un acento y un espacio, como la carpeta de mucha gente.
+work="$base/carpeta de José"
+mkdir "$work"
 unset TESTIGO_VERSION TESTIGO_ARCHIVE XDG_CONFIG_HOME
 HOME=$work/home
 mkdir "$HOME"
@@ -58,6 +61,22 @@ ok "SHA256SUMS coincide ($version)"
 run ".tar.gz" env TESTIGO_ARCHIVE="$tarball" sh "$installer"
 installed ".tar.gz con sh ($(command -v sh))"
 
+# shellcheck disable=SC2016 # lo expande el bash de adentro.
+completed=$(bash -c '. "$1"; COMP_WORDS=(testigo setup --pr); COMP_CWORD=2; _testigo; echo "${COMPREPLY[*]}"' _ "$TESTIGO_HOME/cli/current/completions/testigo.bash")
+[ "$completed" = --print-env ] || fail "el autocompletado de «testigo setup --pr» dice «${completed}»"
+if grep -qx compinit "$TESTIGO_HOME/cli/current/completions/testigo.zsh"; then fail "el autocompletado de zsh llama a compinit: haría más lenta cada terminal"; fi
+ok "trae el autocompletado de bash y zsh"
+
+# Sin un locale UTF-8 (un cron, un contenedor), la JVM de Linux no vería esta suite. En Alpine no hace falta uno: siempre es UTF-8.
+if command -v locale >/dev/null 2>&1; then no_locale=C; else no_locale=''; fi
+suite="$work/Automatización"
+mkdir -p "$suite/flows"
+printf 'flows: flows\n' >"$suite/testigo.yaml"
+printf 'appId: com.example.app\n---\n- launchApp\n' >"$suite/flows/sesión.yaml"
+listed=$(cd "$suite" && LANG='' LC_ALL="$no_locale" "$TESTIGO_BIN_DIR/testigo" list 2>&1) || fail "sin locale, testigo list falló: ${listed}"
+case "$listed" in *sesión.yaml*) ;; *) fail "sin locale, testigo list no ve un flow con acento: ${listed}" ;; esac
+ok "sin locale, lee una suite con acentos en la ruta"
+
 run ".zip" env TESTIGO_ARCHIVE="$zip" bash "$installer"
 installed ".zip con bash $(bash -c 'echo "$BASH_VERSION"')"
 
@@ -68,11 +87,14 @@ installed "por un pipe, como curl … | bash"
 # Un curl que sirve los archivos de $FAKE_DIST y corta las primeras $FAKE_CUTS descargas del .tar.gz. Con --retry sale con
 # 0 aunque falle, como el curl 8.14.1 de macOS. Anota cada descarga en $FAKE_LOG y cada consulta en $FAKE_LOG.probe: las
 # primeras $FAKE_DOWN consultas se quedan sin red, y las demás responden $FAKE_CODE si está definido. Con $FAKE_SIGNAL,
-# manda esa señal al instalador ($FAKE_PID) a media descarga. El sleep falso evita esperar los reintentos.
+# manda esa señal al instalador ($FAKE_PID) a media descarga. Con $FAKE_EXIT, la consulta o la descarga ($FAKE_EXIT_IN) termina
+# con ese código. Sin un tiempo máximo, una red que no responde lo dejaría colgado: aquí es un error. El sleep falso evita
+# esperar los reintentos.
 mkdir "$work/fake"
 cat >"$work/fake/curl" <<'EOF'
 #!/bin/sh
 out='' retry=false probe=false
+case " $* " in *" --connect-timeout "*" --speed-time "*) ;; *) echo "curl sin tiempo máximo" >&2; exit 97 ;; esac
 while [ $# -gt 1 ]; do
     case "$1" in
         -o) out=$2; shift ;;
@@ -84,6 +106,7 @@ done
 file=$FAKE_DIST/${1##*/}
 if [ "$probe" = true ]; then
     echo "$1" >>"$FAKE_LOG.probe"
+    if [ "${FAKE_EXIT_IN:-}" = probe ]; then exit "$FAKE_EXIT"; fi
     if [ "$(wc -l <"$FAKE_LOG.probe")" -le "${FAKE_DOWN:-0}" ]; then
         printf '000 %s' "$1"
         echo 'curl: (6) Could not resolve host' >&2
@@ -99,6 +122,7 @@ fi
 case "$file" in
     *.tar.gz)
         echo "$file" >>"$FAKE_LOG"
+        if [ "${FAKE_EXIT_IN:-}" = download ]; then exit "$FAKE_EXIT"; fi
         if [ -n "${FAKE_SIGNAL:-}" ]; then
             kill -s "$FAKE_SIGNAL" "$(cat "$FAKE_PID")"
             exit 18
@@ -172,13 +196,17 @@ ok "--uninstall quita el enlace y cli/"
 
 # --- Con releases mínimos: un bin/testigo de dos líneas ----------------------------------------------------
 
+# Un jar mínimo: lo que lo distingue de uno cortado es su cierre, los últimos 22 bytes de un zip.
+jar() { printf 'jar PK\005\006\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' >"$1"; }
+
 mkdir "$work/releases"
 for fake_version in 1.0.0 1.1.0 1.2.0; do
     fake=$work/releases/testigo-$fake_version
-    mkdir -p "$fake/bin" "$fake/lib"
+    mkdir -p "$fake/bin" "$fake/lib" "$fake/tools"
     # Como el de verdad, no arranca sin su jar, y nombra otro que --version no carga.
-    echo jar >"$fake/lib/testigo-$fake_version.jar"
-    echo jar >"$fake/lib/otro.jar"
+    jar "$fake/lib/testigo-$fake_version.jar"
+    jar "$fake/lib/otro.jar"
+    jar "$fake/tools/bundletool-all-1.0.jar"
     cat >"$fake/bin/testigo" <<EOF
 #!/bin/sh
 CLASSPATH=\$APP_HOME/lib/testigo-$fake_version.jar:\$APP_HOME/lib/otro.jar
@@ -213,9 +241,11 @@ active() {
 }
 
 release TESTIGO_VERSION=1.0.0; expect "1.0.0" 0
-release TESTIGO_VERSION=1.1.0; expect "1.1.0" 0
+if grep -q "Para volver" "$work/log"; then fail "la primera instalación dice cómo volver a otra"; fi
+release TESTIGO_VERSION=1.1.0; expect "1.1.0" 0 "Antes usabas la 1.0.0. Para volver: curl .* | TESTIGO_VERSION=1.0.0 bash"
 active "actualizar" 1.1.0 "1.0.0 1.1.0 current "
 release TESTIGO_VERSION=1.1.0; expect "repetir" 0 "ya está en esta máquina"
+if grep -q "Para volver" "$work/log"; then fail "repetir la misma versión dice cómo volver"; fi
 [ "$(attempts)" = 0 ] || fail "repetir la instalación volvió a descargar"
 active "repetir" 1.1.0 "1.0.0 1.1.0 current "
 release TESTIGO_VERSION=1.0.0 FAKE_DOWN=99; expect "volver atrás sin red" 0
@@ -232,6 +262,15 @@ release; expect "sin bin/" 0 "testigo version 1.2.0"
 : >"$cli/1.2.0/lib/otro.jar"
 release; expect "un jar vacío que --version no carga" 0
 [ -s "$cli/1.2.0/lib/otro.jar" ] || fail "no reparó un jar vacío que --version no carga"
+# Cortado a la mitad: no está vacío, pero le falta el cierre.
+printf 'jar PK' >"$cli/1.2.0/lib/otro.jar"
+release; expect "un jar cortado" 0 "Descargando"
+printf 'jar PK' >"$cli/1.2.0/tools/bundletool-all-1.0.jar"
+release; expect "un bundletool cortado" 0 "Descargando"
+rm -rf "$cli/1.2.0/tools"
+release; expect "sin tools/" 0 "Descargando"
+[ -f "$cli/1.2.0/tools/bundletool-all-1.0.jar" ] || fail "no reparó una instalación sin tools/"
+release; expect "ya reparada" 0 "ya está en esta máquina"
 active "reparar" 1.2.0 "1.0.0 1.2.0 current "
 mkdir "$cli/.install.cortada"
 echo 999999 >"$cli/.install.cortada/pid"
@@ -288,6 +327,98 @@ expect "opción desconocida" 2 "opción desconocida"
 active "después de los errores" 1.2.0 "1.0.0 1.2.0 current "
 ok "cada error dice su motivo, con su código, y no cambia lo instalado"
 
+# Un corte se reintenta. Sin espacio o con un certificado que no se puede comprobar, reintentar no sirve: se dice el motivo.
+for curl_case in "23 1 queda espacio" "60 1 CURL_CA_BUNDLE" "28 4 dejó de responder" "7 4 HTTPS_PROXY"; do
+    curl_code=${curl_case%% *} curl_rest=${curl_case#* }
+    release TESTIGO_VERSION=1.1.0 FAKE_EXIT_IN=download FAKE_EXIT="$curl_code"; expect "descarga con curl $curl_code" 1 "${curl_rest#* }"
+    [ "$(attempts)" = "${curl_rest%% *}" ] || fail "con curl $curl_code esperaba ${curl_rest%% *} intentos y hubo $(attempts)"
+done
+release FAKE_EXIT_IN=probe FAKE_EXIT=60; expect "consulta con curl 60" 1 "CURL_CA_BUNDLE"
+[ "$(wc -l <"$work/curl.log.probe" | tr -d ' ')" = 1 ] || fail "reintentó una consulta con un certificado desconocido"
+active "después de las descargas que fallan" 1.2.0 "1.0.0 1.2.0 current "
+ok "si no puede descargar, dice por qué, y solo reintenta un corte"
+
+# El release llegó, pero no se puede descomprimir: el error es uno, no el de tar línea por línea.
+mkdir "$work/sin-espacio"
+printf '#!/bin/sh\necho "tar: lib/a.jar: No space left on device" >&2\necho "tar: lib/b.jar: No space left on device" >&2\nexit 1\n' >"$work/sin-espacio/tar"
+chmod +x "$work/sin-espacio/tar"
+code=0
+env PATH="$work/sin-espacio:$PATH" TESTIGO_ARCHIVE="$work/releases/testigo-1.1.0.tar.gz" sh "$installer" >"$work/log" 2>&1 || code=$?
+expect "sin espacio al descomprimir" 1 "revisa si queda espacio en el disco"
+[ "$(grep -c "No space left" "$work/log")" = 1 ] || { cat "$work/log" >&2; fail "muestra cada línea del error de tar"; }
+active "sin espacio al descomprimir" 1.2.0 "1.0.0 1.2.0 current "
+
+# Con sudo, HOME sigue siendo el de la persona y todo quedaría de root. Un contenedor que corre como root sí puede.
+mkdir "$work/root"
+# shellcheck disable=SC2016 # lo expande ese id
+printf '#!/bin/sh\ncase "$1" in -un) echo root ;; *) echo 0 ;; esac\n' >"$work/root/id"
+chmod +x "$work/root/id"
+if [ "$(id -u)" != 0 ]; then
+    for home_dir in TESTIGO_HOME="$HOME/.testigo" TESTIGO_BIN_DIR="$HOME/bin"; do
+        release "$home_dir" PATH="$work/root:$work/fake:$PATH" SUDO_UID="$(id -u)" TESTIGO_VERSION=1.0.0; expect "con sudo" 2 "no uses sudo"
+        [ ! -e "${home_dir#*=}" ] || fail "con sudo creó ${home_dir#*=}"
+    done
+    # En una carpeta compartida, fuera de la personal, sí puede.
+    release PATH="$work/root:$work/fake:$PATH" SUDO_UID="$(id -u)" TESTIGO_VERSION=1.2.0; expect "con sudo, en una carpeta compartida" 0
+    active "con sudo" 1.2.0 "1.0.0 1.2.0 current "
+fi
+release PATH="$work/root:$work/fake:$PATH" SUDO_UID= TESTIGO_VERSION=1.2.0; expect "como root, sin sudo" 0
+code=0
+env -u HOME sh "$installer" >"$work/log" 2>&1 || code=$?
+expect "sin HOME" 2 "HOME no está definida"
+ok "no se deja correr con sudo sobre la carpeta de la persona, y explica lo que falta"
+
+# Una carpeta en la que no puede escribir. root escribe en cualquiera.
+if [ "$(id -u)" != 0 ]; then
+    mkdir "$work/cerrada"
+    chmod 555 "$work/cerrada"
+    release TESTIGO_HOME="$work/cerrada/testigo"; expect "TESTIGO_HOME que no se puede crear" 2 "Usa otra carpeta en TESTIGO_HOME"
+    chmod 755 "$work/cerrada"
+fi
+
+# Varias a la vez, como dos trabajos de un CI en la misma máquina: todas terminan bien, con una sola versión y nada temporal.
+# En la segunda la versión ya está y un mv lento deja a todas entre apartarla y poner la suya.
+mkdir "$work/slow"
+# shellcheck disable=SC2016 # lo expande ese mv
+printf '#!/bin/sh\ncase "$1" in */testigo-*) sleep 1 ;; esac\nexec /bin/mv "$@"\n' >"$work/slow/mv"
+chmod +x "$work/slow/mv"
+for round in 1 2 3; do
+    round_path=$PATH
+    if [ "$round" = 2 ]; then round_path="$work/slow:$PATH"; else rm -rf "$cli" "$TESTIGO_BIN_DIR/testigo"; fi
+    pids=''
+    for n in 1 2 3 4 5 6; do
+        env PATH="$round_path" TESTIGO_ARCHIVE="$work/releases/testigo-1.2.0.tar.gz" sh "$installer" >"$work/log.$n" 2>&1 &
+        pids="$pids $!"
+    done
+    n=0
+    for pid in $pids; do
+        n=$((n + 1))
+        wait "$pid" || { cat "$work/log.$n" >&2; fail "seis instalaciones a la vez (vuelta $round): la $n falló"; }
+    done
+    active "seis a la vez" 1.2.0 "1.2.0 current "
+    [ ! -e "$cli/1.2.0/testigo-1.2.0" ] || fail "seis a la vez: una quedó dentro de otra"
+    [ "$("$TESTIGO_BIN_DIR/testigo" --version)" = "testigo version 1.2.0" ] || fail "seis a la vez: testigo no arranca"
+done
+release TESTIGO_VERSION=1.0.0; expect "de nuevo la 1.0.0" 0
+release; expect "de nuevo la 1.2.0" 0
+ok "varias instalaciones a la vez no se estorban"
+
+# El candado de una que murió se quita; el de una en marcha se espera.
+ln -s 999999 "$cli/.install.lock"
+release; expect "el candado de una que murió" 0
+active "el candado de una que murió" 1.2.0 "1.0.0 1.2.0 current "
+ln -s $$ "$cli/.install.lock"
+# Sin release: su sleep no espera.
+env TESTIGO_ARCHIVE="$work/releases/testigo-1.2.0.tar.gz" sh "$installer" >"$work/log" 2>&1 &
+waiting=$!
+sleep 4
+kill -0 "$waiting" 2>/dev/null || fail "no esperó a la instalación en marcha"
+grep -q "Otro install.sh está terminando" "$work/log" || fail "espera a otra sin decirlo"
+rm "$cli/.install.lock"
+wait "$waiting" || fail "falló después de esperar"
+active "después de esperar" 1.2.0 "1.0.0 1.2.0 current "
+ok "espera a la instalación en marcha, y no a una que murió"
+
 # Un mv que falla al poner la versión nueva: vuelve la que estaba.
 mkdir "$work/broken"
 cat >"$work/broken/mv" <<'EOF'
@@ -322,6 +453,7 @@ rm "$TESTIGO_BIN_DIR/testigo"
 echo ajeno >"$TESTIGO_BIN_DIR/testigo"
 release; expect "archivo ajeno en el enlace" 0 "no lo toqué"
 run "--uninstall con cosas ajenas" sh "$installer" --uninstall
+if grep -qE '^    rm ' "$work/log"; then cat "$work/log" >&2; fail "--uninstall dice que borres un jdk o un env.sh que no son de testigo"; fi
 [ "$(cat "$TESTIGO_BIN_DIR/testigo")" = ajeno ] || fail "tocó un archivo ajeno en el lugar del enlace"
 [ "$(entries)" = "1.1.0 mi-proyecto " ] || fail "--uninstall no dejó solo lo ajeno: $(entries)"
 if [ ! -d "$cli/1.1.0/src" ] || [ ! -d "$TESTIGO_HOME/jdk" ] || [ ! -f "$TESTIGO_HOME/env.sh" ]; then fail "--uninstall borró algo ajeno"; fi
@@ -334,6 +466,33 @@ run "--uninstall con un current ajeno" sh "$installer" --uninstall
 [ "$(readlink "$cli/current") $(entries)" = "3.1.0 3.1.0 current " ] || fail "tocó un current ajeno: $(entries)"
 rm -rf "$cli"
 ok "no toca archivos ni carpetas que no son suyos"
+
+# Al desinstalar, solo nombra lo que de verdad queda, con el comando para quitarlo.
+rm -rf "$TESTIGO_HOME"
+release; expect "instalar para desinstalar" 0
+run "--uninstall sin nada de setup" sh "$installer" --uninstall
+if grep -qE 'env\.sh|/jdk|sed -i' "$work/log"; then cat "$work/log" >&2; fail "--uninstall nombra lo que no hay"; fi
+release; expect "instalar para desinstalar" 0
+mkdir -p "$TESTIGO_HOME/jdk/21"
+ln -s 21 "$TESTIGO_HOME/jdk/current"
+echo '# Lo genera testigo setup' >"$TESTIGO_HOME/env.sh"
+mkdir "$work/dotfiles"
+printf 'alias ll="ls -l"\n\n# >>> testigo >>>\n. env.sh\n# <<< testigo <<<\nalias la="ls -a"\n' >"$work/dotfiles/zshrc"
+ln -s "$work/dotfiles/zshrc" "$HOME/.zshrc"
+# Un bloque sin su final no se quita con ese comando: se llevaría lo que sigue.
+printf '# >>> testigo >>>\nexport MIO=1\n' >"$HOME/.bashrc"
+run "--uninstall después de setup" env ZDOTDIR= sh "$installer" --uninstall
+grep -E '^    (rm|sed) ' "$work/log" >"$work/quitar.sh" || { cat "$work/log" >&2; fail "--uninstall no dice cómo quitar lo de setup"; }
+[ "$(wc -l <"$work/quitar.sh" | tr -d ' ')" = 3 ] || { cat "$work/log" >&2; fail "esperaba tres comandos: el JDK, env.sh y .zshrc"; }
+sh "$work/quitar.sh"
+if [ -e "$TESTIGO_HOME/jdk" ] || [ -e "$TESTIGO_HOME/env.sh" ]; then fail "los comandos de --uninstall no quitan todo"; fi
+[ -L "$HOME/.zshrc" ] || fail "el comando de --uninstall cambió el enlace de .zshrc por un archivo"
+[ "$(cat "$work/dotfiles/zshrc")" = 'alias ll="ls -l"
+
+alias la="ls -a"' ] || fail "el comando de --uninstall no quitó solo el bloque: $(cat "$work/dotfiles/zshrc")"
+grep -q 'MIO=1' "$HOME/.bashrc" || fail "tocó un perfil con el bloque a medias"
+rm "$HOME/.zshrc" "$HOME/.bashrc"
+ok "--uninstall dice solo lo que queda, y sus comandos lo quitan"
 
 # La misma carpeta escrita de otra forma: relativa y con / al final.
 cd "$work"
@@ -360,6 +519,8 @@ mkdir "$other/cli/.install.cortada"
 mv "$other/cli/1.2.0" "$other/cli/.install.cortada/old"
 release TESTIGO_HOME= TESTIGO_VERSION=1.2.0 FAKE_DOWN=99; expect "cortada, sin TESTIGO_HOME" 0 "sigo ahí"
 [ "$("$TESTIGO_BIN_DIR/testigo" --version)" = "testigo version 1.2.0" ] || fail "sin TESTIGO_HOME no recuperó la versión apartada"
+mkdir -p "$other/jdk/21"
+ln -s 21 "$other/jdk/current"
 run "--uninstall sin TESTIGO_HOME" env TESTIGO_HOME= sh "$installer" --uninstall
 grep -q "$other/jdk" "$work/log" || { cat "$work/log" >&2; fail "--uninstall habla de otra carpeta"; }
 if [ -L "$TESTIGO_BIN_DIR/testigo" ] || [ -e "$other/cli" ]; then fail "--uninstall sin TESTIGO_HOME dejó algo"; fi

@@ -5,6 +5,7 @@ import testigo.android.Adb
 import testigo.android.DeviceInfo
 import testigo.process.Cleanup
 import testigo.process.CommandResult
+import testigo.util.shellQuote
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
@@ -92,11 +93,12 @@ class Installer(
     private val progress: (String) -> Unit = {},
     /** Sin [signing], la debug key con la que bundletool firma (ver [DebugKeystore]). */
     private val debugKeystore: () -> Path? = { DebugKeystore.locate() },
+    private val cache: ApkCache = ApkCache(cacheDir.resolve("apks")),
 ) {
     fun ensureInstalled(device: DeviceInfo, app: ArtifactInfo): InstallOutcome {
         val serial = device.serial
         val packageName = app.packageName
-        val before = adb.installedPackage(serial, packageName)
+        val before = adb.installedPackage(serial, packageName, device.user)
         val record = state.get(serial, packageName)
         // De un mismo AAB salen APKs distintos si cambia la firma, el idioma o la pantalla del dispositivo.
         val split = if (app.artifact.format == ArtifactFormat.AAB) splits(device, app) else null
@@ -113,7 +115,7 @@ class Installer(
             if (!confirm(question)) {
                 throw TestigoException(
                     "La app instalada en $serial tiene otra firma. Desinstálala (borra sus datos) y vuelve a ejecutar:\n" +
-                        "  adb -s $serial uninstall $packageName",
+                        "  adb -s ${shellQuote(serial)} uninstall $packageName",
                 )
             }
             progress("desinstalando $packageName…")
@@ -123,12 +125,12 @@ class Installer(
             outcome = InstallOutcome.REINSTALLED
         }
         if (!succeeded(result)) {
-            val reason = InstallFailures.explain(result.reason, app.artifact.format, packageName, serial)
+            val reason = InstallFailures.explain(reason(result), app.artifact.format, packageName, serial)
             throw TestigoException("No se pudo instalar ${app.artifact.path.fileName} en $serial: $reason")
         }
 
-        val after = adb.installedPackage(serial, packageName)
-            ?: throw TestigoException("La instalación terminó, pero $packageName no aparece en $serial.")
+        val after = adb.installedPackage(serial, packageName, device.user)
+            ?: throw TestigoException("La instalación terminó, pero $packageName no aparece en ${device.label}.")
         state.put(serial, packageName, InstallState.Record(build, after.lastUpdateTime.orEmpty()))
         return outcome
     }
@@ -179,13 +181,13 @@ class Installer(
     /** El set de APKs de [splits]. Se genera una sola vez y queda en caché. */
     private fun apkSet(splits: Splits, app: ArtifactInfo): Path {
         val key = splits.key
-        val apks = cacheDir.resolve("apks").createDirectories().resolve("$key.apks")
-        if (isWhole(apks)) return apks
+        val apks = cache.dir.createDirectories().resolve("$key.apks")
+        if (isWhole(apks)) return apks.also(cache::used)
 
         progress("generando los APKs desde ${app.artifact.path.fileName} (solo la primera vez para este dispositivo)…")
-        deleteAbandoned(apks.parent, "*$PARTIAL")
+        deleteAbandoned(apks.parent, "*${ApkCache.PARTIAL}")
         // Uno por corrida: dos a la vez, en dos dispositivos iguales, piden el mismo set.
-        val tmp = apks.resolveSibling("$key.${ProcessHandle.current().pid()}$PARTIAL")
+        val tmp = apks.resolveSibling("$key.${ProcessHandle.current().pid()}${ApkCache.PARTIAL}")
         Cleanup.register(tmp) { tmp.deleteIfExists() }
         val passwordFile = signing?.writePasswordFile()
         // El archivo con la clave no debe quedar en /tmp si la corrida se corta.
@@ -221,11 +223,11 @@ class Installer(
             tmp.deleteIfExists()
             Cleanup.unregister(tmp)
         }
+        cache.trim()
         return apks
     }
 
     companion object {
-        private const val PARTIAL = ".tmp.apks"
         private const val SIGNATURE_MISMATCH = "INSTALL_FAILED_UPDATE_INCOMPATIBLE"
 
         internal val NO_SIGNING_KEY =
@@ -233,8 +235,16 @@ class Installer(
                 "~/.android/debug.keystore (Android Studio la crea al compilar por primera vez). Define app.signing o crea la debug key:\n" +
                 "  ${DebugKeystore.CREATE_COMMAND}"
 
-        /** adb antiguos devuelven 0 aunque fallen: también se revisa `Failure [`. */
-        private fun succeeded(result: CommandResult) = result.ok && "Failure [" !in result.output
+        /**
+         * adb antiguos devuelven 0 aunque fallen: también se mira lo último que dijo Android. No basta con que haya un
+         * `Failure [`: con un `.idsig` al lado del APK, adb prueba la instalación incremental y, si falla, sigue con la normal.
+         */
+        private fun succeeded(result: CommandResult) =
+            result.ok && result.output.lines().lastOrNull { it.trim() == "Success" || "Failure [" in it }?.contains("Failure [") != true
+
+        /** Por el mismo doble intento, el motivo es el de la línea con la que adb se rindió, no el del primero. */
+        private fun reason(result: CommandResult): String =
+            result.output.lines().lastOrNull { "adb: failed to install" in it && "Failure [" in it }?.trim() ?: result.reason
 
         private fun safeName(serial: String) = serial.replace(Regex("[^A-Za-z0-9._-]"), "_")
 

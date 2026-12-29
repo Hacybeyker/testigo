@@ -11,6 +11,7 @@ algo que se compone al hacer scroll, no aparece. Que no salga aquí no prueba qu
 Uso: python3 -I pantalla.py <package> [--sin-texto] [--serial ID]
   --sin-texto  cambia cada texto por su largo: para apps con datos sensibles en pantalla.
 """
+import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -32,6 +33,10 @@ while rest:
         sys.exit("--serial necesita el serial del dispositivo (adb devices).")
     else:
         sys.exit(f"No conozco {option}. Uso: pantalla.py <package> [--sin-texto] [--serial ID]")
+
+if not shutil.which("adb"):
+    print("No encuentro adb. Abre otra terminal, o agrega platform-tools del Android SDK al PATH: testigo setup lo hace.", file=sys.stderr)
+    sys.exit(2)
 
 remote = "/sdcard/testigo-pantalla.xml"
 

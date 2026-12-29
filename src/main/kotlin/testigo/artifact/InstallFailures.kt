@@ -1,5 +1,7 @@
 package testigo.artifact
 
+import testigo.util.shellQuote
+
 /**
  * Qué hacer con cada rechazo de Android al instalar. El sistema solo da un código (`INSTALL_FAILED_…`) y un detalle en inglés;
  * aquí van los que dependen del build o del dispositivo, no los errores internos del sistema.
@@ -22,17 +24,18 @@ internal object InstallFailures {
         USER_RESTRICTED in reason ->
             "El teléfono pidió confirmar la instalación y nadie tocó Instalar. En un Xiaomi, activa «Instalar vía USB» " +
                 "en las opciones de desarrollador; testigo doctor lo revisa."
-        "INSUFFICIENT_STORAGE" in reason ->
+        // Android 15 no siempre da el código: a veces solo el error interno.
+        "INSUFFICIENT_STORAGE" in reason || "not enough space" in reason || "Failed to free" in reason ->
             "No queda espacio en el dispositivo: borra apps o archivos. En un emulador, sube su almacenamiento interno."
         "NO_MATCHING_ABIS" in reason ->
-            "El build trae librerías nativas de otra arquitectura. Míralo con adb -s $serial shell getprop ro.product.cpu.abilist, " +
+            "El build trae librerías nativas de otra arquitectura. Míralo con adb -s ${shellQuote(serial)} shell getprop ro.product.cpu.abilist, " +
                 "y compila para una de esas (abiFilters o splits.abi) o usa otro dispositivo."
         "OLDER_SDK" in reason -> "El minSdk del build es mayor que el Android de este dispositivo: usa uno con un Android más nuevo."
         "DEPRECATED_SDK_VERSION" in reason ->
             "Este Android no instala apps con un targetSdk tan viejo: súbelo en el build o usa un dispositivo con un Android anterior."
         "VERSION_DOWNGRADE" in reason ->
             "Ya está instalada una versión más nueva y este build no permite bajar. Desinstálala (borra sus datos): " +
-                "adb -s $serial uninstall $packageName"
+                "adb -s ${shellQuote(serial)} uninstall $packageName"
         "MISSING_SPLIT" in reason && format == ArtifactFormat.AAB ->
             "A los APKs que salieron del AAB les falta una parte para este dispositivo: revisa los módulos y los splits del bundle."
         "MISSING_SPLIT" in reason ->

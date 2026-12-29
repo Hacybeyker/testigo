@@ -12,7 +12,8 @@ enum class ShellKind(val label: String) { ZSH("zsh"), BASH("bash"), FISH("fish")
 /**
  * Dónde queda el entorno de testigo para una terminal. Para zsh, bash y sh, en [envFile] (`~/.testigo/env.sh`) y una línea
  * que lo carga en [profile] (`~/.zshrc`). Para fish, [envFile] es `~/.config/fish/conf.d/testigo.fish`, que fish carga
- * solo: [profile] es null. Todo son archivos del usuario: no hace falta root.
+ * solo: [profile] es null. También es null si la terminal no lee `~/.profile` (tcsh). Todo son archivos del usuario: no hace
+ * falta root.
  */
 data class ShellProfile(val kind: ShellKind, val profile: Path?, val envFile: Path)
 
@@ -49,9 +50,17 @@ object ShellEnv {
                 val config = env["XDG_CONFIG_HOME"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: shellHome.resolve(".config")
                 ShellProfile(ShellKind.FISH, null, config.resolve("fish/conf.d/testigo.fish"))
             }
-            else -> ShellProfile(ShellKind.SH, shellHome.resolve(".profile"), envSh)
+            else -> ShellProfile(ShellKind.SH, shellHome.resolve(".profile").takeIf { readsProfile(ShellKind.SH, env) }, envSh)
         }
     }
+
+    /**
+     * La terminal de [user] según `/etc/passwd`, para cuando no hay `SHELL` (un contenedor, un `su`). null si no está ahí
+     * (macOS guarda sus usuarios en otro lado) o si no es una terminal, como `nologin`.
+     */
+    fun loginShell(user: String = System.getProperty("user.name"), passwd: Path = Path.of("/etc/passwd")): String? = runCatching {
+        Files.readAllLines(passwd, Charsets.ISO_8859_1).map { it.split(':') }.firstOrNull { it.size == 7 && it[0] == user }?.last()?.takeIf { it.endsWith("sh") }
+    }.getOrNull()
 
     /**
      * En macOS cada terminal nueva es un bash de login: lee `~/.bash_profile`, o si no existe `~/.bash_login`, o si no
@@ -64,8 +73,11 @@ object ShellEnv {
             ?: home.resolve(".bash_profile")
     }
 
-    /** El archivo de entorno para [kind], con [entries] en orden: las carpetas, de la última a la primera en el PATH. */
-    fun render(kind: ShellKind, entries: List<EnvEntry>, shellHome: Path, loadedFrom: Path?): String = buildString {
+    /**
+     * El archivo de entorno para [kind], con [entries] en orden: las carpetas, de la última a la primera en el PATH.
+     * [completions]: la carpeta con el autocompletado de testigo, que genera el build.
+     */
+    fun render(kind: ShellKind, entries: List<EnvEntry>, shellHome: Path, loadedFrom: Path?, completions: Path? = null): String = buildString {
         appendLine("# Entorno de testigo. Lo genera `testigo setup`: no lo edites a mano, vuelve a ejecutar testigo setup para cambiarlo.")
         appendLine("# Solo variables de tu usuario, sin root." + (loadedFrom?.let { " Lo carga ${it.tilde(shellHome)}." }.orEmpty()))
         val variables = entries.filterIsInstance<EnvEntry.Variable>()
@@ -89,6 +101,16 @@ object ShellEnv {
                 dirs.forEach { appendLine("testigo_path_add ${shQuote(it.dir.toString(), shellHome)}    # ${it.tag}") }
                 appendLine("unset -f testigo_path_add")
                 appendLine("export PATH")
+            }
+            if (completions != null) {
+                val bash = shQuote(completions.resolve("testigo.bash").toString(), shellHome)
+                val zsh = shQuote(completions.resolve("testigo.zsh").toString(), shellHome)
+                appendLine("# Autocompletado de testigo con Tab. En zsh, solo si tu perfil ya llamó a compinit.")
+                appendLine("case \$- in *i*)")
+                appendLine("    if [ -n \"\${BASH_VERSION:-}\" ] && [ -f $bash ]; then . $bash")
+                appendLine("    elif [ -n \"\${ZSH_VERSION:-}\" ] && command -v compdef >/dev/null && [ -f $zsh ]; then . $zsh")
+                appendLine("    fi ;;")
+                appendLine("esac")
             }
         }
     }

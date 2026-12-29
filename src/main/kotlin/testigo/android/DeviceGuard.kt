@@ -2,6 +2,7 @@ package testigo.android
 
 import testigo.TestigoException
 import testigo.process.CommandResult
+import testigo.util.shellQuote
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -27,6 +28,9 @@ interface DeviceGuard {
 
     /** Después del flow: true si el dispositivo se reinició, o dejó de responder, mientras corría. */
     fun restartedDuringFlow(): Boolean
+
+    /** La pantalla está apagada: después de un flow que falló, puede ser la causa. */
+    fun screenOff(): Boolean = false
 }
 
 /**
@@ -45,12 +49,16 @@ class AdbDeviceGuard(
     private val packageName: String,
     /** Versión de Android del dispositivo (API); null si no se sabe. */
     private val sdk: Int? = null,
+    /** El usuario de Android donde corren los flows (ver [DeviceInfo.user]). */
+    private val user: Int = MAIN_USER,
     private val readyTimeout: Duration = 3.minutes,
     private val pollInterval: Duration = 2.seconds,
     /** Cuánto se insiste en que Android resuelva una Activity de la app antes de aceptar que no tiene ninguna. */
     private val activityGrace: Duration = 15.seconds,
+    /** Se llama una vez por revisión, solo si hay que esperar, con el motivo: la espera puede durar [readyTimeout]. */
+    private val onWait: (String) -> Unit = {},
     private val sleep: (Duration) -> Unit = { Thread.sleep(it.inWholeMilliseconds) },
-    private val now: () -> Long = System::currentTimeMillis,
+    private val now: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : DeviceGuard {
     private var knownBoot: String? = null
 
@@ -59,6 +67,8 @@ class AdbDeviceGuard(
         var pathOkSince: Long? = null
         var waiting: String
         var boot: String?
+        var opens = true
+        var announced = false
         while (true) {
             boot = bootId()
             waiting = when {
@@ -67,20 +77,28 @@ class AdbDeviceGuard(
                 !hasPackage() -> "Android todavía no ve $packageName (¿se desinstaló?)"
                 else -> {
                     val since = pathOkSince ?: now().also { pathOkSince = it }
-                    if (resolvesActivity() || now() - since >= activityGrace.inWholeMilliseconds) break else "Android todavía no resuelve $packageName"
+                    opens = resolvesActivity()
+                    if (opens || now() - since >= activityGrace.inWholeMilliseconds) break else "Android todavía no resuelve $packageName"
                 }
             }
             if (now() - start >= readyTimeout.inWholeMilliseconds) {
                 return DeviceCheck(
                     problem = "$serial no estuvo listo en $readyTimeout: $waiting. No es un defecto de la app: " +
-                        "espera a que el dispositivo termine de arrancar, o reinícialo, y vuelve a correr.",
+                        if (boot == null) {
+                            "revisa el cable o la red, reinicia adb con `adb kill-server` y vuelve a correr."
+                        } else {
+                            "espera a que el dispositivo termine de arrancar, o reinícialo, y vuelve a correr."
+                        },
                 )
             }
+            if (!announced) onWait(waiting)
+            announced = true
             sleep(pollInterval)
         }
         val restarted = knownBoot != null && boot != knownBoot
         knownBoot = boot
         val notes = mutableListOf<String>()
+        if (!opens) notes += "Android no encuentra qué pantalla de $packageName abrir: si el flow falla en launchApp, es por eso"
         val problem = prepareScreen(notes)
         return DeviceCheck(problem, restarted, notes)
     }
@@ -100,6 +118,8 @@ class AdbDeviceGuard(
         knownBoot = null
         return true
     }
+
+    override fun screenOff(): Boolean = !awake()
 
     /** null si la pantalla quedó encendida y sin keyguard; si no, por qué no se puede seguir. */
     private fun prepareScreen(notes: MutableList<String>): String? {
@@ -126,7 +146,7 @@ class AdbDeviceGuard(
             return "$serial sigue con la pantalla bloqueada: no pude quitar el bloqueo de deslizar. Desbloquéalo a mano y vuelve a correr."
         }
         return "$serial tiene un bloqueo de pantalla con PIN, patrón o contraseña, y testigo no puede desbloquearlo. " +
-            "Desbloquéalo, o quítalo en el dispositivo de pruebas (adb -s $serial shell locksettings clear --old <PIN>) y vuelve a correr."
+            "Desbloquéalo, o quítalo en el dispositivo de pruebas (adb -s ${shellQuote(serial)} shell locksettings clear --old <PIN>) y vuelve a correr."
     }
 
     private fun shell(command: String): CommandResult? =
@@ -141,7 +161,7 @@ class AdbDeviceGuard(
 
     private fun bootCompleted(): Boolean = shell("getprop sys.boot_completed")?.stdout?.trim() == "1"
 
-    private fun hasPackage(): Boolean = shell("pm path $packageName")?.let { it.ok && "package:" in it.stdout } == true
+    private fun hasPackage(): Boolean = shell("pm path " + (if (user == MAIN_USER) "" else "--user $user ") + packageName)?.let { it.ok && "package:" in it.stdout } == true
 
     /** `resolve-activity` contesta `No activity found` con código 0 cuando no resuelve: se mira el contenido. */
     private fun resolvesActivity(): Boolean {
@@ -196,7 +216,7 @@ class BootWait(
     private val timeout: Duration = 3.minutes,
     private val pollInterval: Duration = 2.seconds,
     private val sleep: (Duration) -> Unit = { Thread.sleep(it.inWholeMilliseconds) },
-    private val now: () -> Long = System::currentTimeMillis,
+    private val now: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     /** [onWait] se llama una vez, solo si hay que esperar. */
     fun await(onWait: () -> Unit) {

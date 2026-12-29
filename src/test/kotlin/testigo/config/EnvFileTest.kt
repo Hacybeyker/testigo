@@ -75,6 +75,28 @@ class EnvFileTest {
     }
 
     @Test
+    fun `avisa de una comilla que no cierra, que queda en el valor`() {
+        val text = "USER=\"qa@example.com\"\nPASSWORD=\"abc\nTOKEN='x'y\nPIN='1''2'\n"
+
+        assertEquals("\"abc", EnvFile.parse(text, ".env.testigo")["PASSWORD"])
+        val warnings = EnvFile.warnings(text, ".env.testigo")
+        assertEquals(listOf("línea 2", "línea 3"), warnings.map { it.substringAfter(", ").substringBefore(":") }, warnings.toString())
+        assertTrue(warnings.first().contains("comillas"), warnings.first())
+        assertFalse(warnings.any { it.contains("abc") }, warnings.toString())
+    }
+
+    @Test
+    fun `avisa de una variable repetida y dice cual vale`() {
+        val text = "\uFEFFUSER=uno\nPASSWORD=x\nexport USER=dos\n"
+
+        assertEquals("dos", EnvFile.parse(text, ".env.testigo")["USER"])
+        assertEquals(
+            listOf(".env.testigo, línea 3: USER ya estaba en la línea 1. Vale la de la línea 3."),
+            EnvFile.warnings(text, ".env.testigo"),
+        )
+    }
+
+    @Test
     fun `un archivo guardado con BOM se lee igual`() {
         assertEquals(mapOf("USER" to "qa"), EnvFile.parse("\uFEFFUSER=qa\n", ".env.testigo"))
     }

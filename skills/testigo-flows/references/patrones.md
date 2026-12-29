@@ -33,7 +33,7 @@ Las listas perezosas solo tienen en la jerarquía los ítems visibles.
 
 En la evidencia de uso, `centerElement: true` y `waitForAnimationToEnd` resolvieron el caso cada uno por separado; juntos es lo seguro. `validar.py` avisa de un toque justo después de `scrollUntilVisible` sin ninguna de las dos.
 
-**`scrollUntilVisible` rápido.** El `speed` por defecto es 40. Con `speed: 100`, la app tomó el gesto como un toque y abrió el detalle de un ítem de la lista. No subas el `speed`; si la lista es larga, busca un deep link o un id propio del final de la lista. `validar.py` avisa de un `speed` sobre 40.
+**`scrollUntilVisible` rápido.** El `speed` por defecto es 40. Con `speed: 100`, la app tomó el gesto como un toque y abrió el detalle de un ítem de la lista. No subas el `speed`; si la lista es larga, busca un deep link o un id propio del final de la lista. `validar.py` avisa de un `speed` sobre 40. Con Maestro 2.14.0, un `speed` mayor que 100 hace fallar el paso; 2.11.0 lo aceptaba.
 
 **Deslizar con adb mientras exploras.** `adb shell input swipe x1 y1 x2 y2 40` (40 ms) se tomó como toque varias veces; con 150 ms funcionó. Usa al menos 150 ms (`input swipe 540 1800 540 600 150`) y comprueba con `pantalla.py` que no se abrió otra pantalla.
 
@@ -198,7 +198,7 @@ Para el caso de error, el mensaje del campo también se encuentra con `text:`, p
 
 ## Esperar a algo concreto
 
-Maestro no tiene espera fija: `wait`, `sleep` y `waitFor` no existen (`Invalid Command` en 2.11.0). Se espera a que aparezca algo que prueba que el momento llegó, no a que pase el tiempo:
+Maestro no tiene espera fija: `wait`, `sleep` y `waitFor` no existen (`Invalid Command` en 2.11.0 y 2.14.0). Se espera a que aparezca algo que prueba que el momento llegó, no a que pase el tiempo:
 
 ```yaml
 - tapOn: { id: enviar }

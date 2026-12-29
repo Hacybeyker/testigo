@@ -6,9 +6,11 @@ import testigo.ExitCode
 import testigo.android.Adb
 import testigo.android.AndroidSdk
 import testigo.android.AppFiles
+import testigo.android.DeviceHealth
 import testigo.android.DeviceInfo
 import testigo.android.DeviceSelector
 import testigo.android.InstalledPackage
+import testigo.artifact.ApkCache
 import testigo.artifact.Artifact
 import testigo.artifact.ArtifactFormat
 import testigo.artifact.ArtifactInfo
@@ -18,12 +20,18 @@ import testigo.artifact.DebugKeystore
 import testigo.artifact.NativeLibs
 import testigo.config.EnvFile
 import testigo.config.LoadedProject
+import testigo.artifact.UserCertificates
 import testigo.config.NetworkMode
+import testigo.maestro.MaestroNotStarting
+import testigo.network.proxy.ProxyDevice
+import testigo.network.proxy.ProxySession
+import testigo.preflight.TestigoHome
 import testigo.config.ProjectConfig
 import testigo.config.ProjectLocator
 import testigo.maestro.FlowDiscovery
 import testigo.maestro.FlowHeaderReader
 import testigo.maestro.MaestroCli
+import testigo.maestro.SuiteWarnings
 import testigo.network.ChuckerCapture
 import testigo.network.ChuckerDatabase
 import testigo.policy.FlowLinter
@@ -31,13 +39,18 @@ import testigo.policy.FlowVariable
 import testigo.policy.LintResult
 import testigo.process.BinaryOutput
 import testigo.process.Cleanup
+import testigo.process.CommandResult
 import testigo.process.CommandRunner
 import testigo.process.ProcessCommandRunner
+import testigo.process.problem
 import testigo.setup.InstallKind
 import testigo.setup.Machine
+import testigo.setup.SetupPlan
 import testigo.util.displayFrom
 import testigo.util.readTextOrFail
 import testigo.util.resolvePath
+import testigo.util.shellQuote
+import testigo.util.userHome
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.deleteIfExists
@@ -75,16 +88,17 @@ class Doctor(
     private val headerReader: FlowHeaderReader,
     private val cwd: Path,
     private val env: Map<String, String> = System.getenv(),
-    private val home: Path = Path.of(System.getProperty("user.home")),
+    private val home: Path = userHome(env),
     private val osName: String = System.getProperty("os.name"),
     private val runner: CommandRunner = ProcessCommandRunner(),
-    private val maestroVersion: (MaestroCli) -> String? = { it.version() },
+    private val maestroVersion: (MaestroCli) -> String? = { it.checkedVersion() },
     private val bundletoolJar: () -> Path = { Bundletool.locate() },
     /** Copia un archivo binario del dispositivo (`adb exec-out`). true si terminó bien. */
     private val copy: (List<String>, Path) -> Boolean = { command, target -> BinaryOutput.save(command, target) },
-    private val linter: (List<Path>) -> LintResult = { FlowLinter().lint(it) },
+    private val linter: (List<Path>, List<FlowVariable>) -> LintResult = { flows, variables -> FlowLinter().lint(flows, variables = variables) },
     /** La carpeta de esta instalación de testigo: ver [Machine.appHome]. */
     private val appHome: Path? = Machine.appHome(env),
+    private val arch: String = System.getProperty("os.arch"),
 ) {
     /** Lo que se va sabiendo y las secciones siguientes necesitan. */
     private var project: LoadedProject? = null
@@ -112,8 +126,15 @@ class Doctor(
 
     private fun tools(): DoctorSection = DoctorSection(
         "Herramientas",
-        listOf(testigo(), java()) + maestro() + listOf(adbCheck(), aapt2(), bundletoolCheck()),
+        listOf(testigo(), java()) + maestro() + listOf(adbCheck(), aapt2(), bundletoolCheck()) + listOfNotNull(terminal()),
     )
+
+    /** El entorno que dejó `testigo setup`. Si no lo configuró, la terminal es asunto de la persona: no se dice nada. */
+    private fun terminal(): Check? {
+        val state = Machine.inspectFiles(env, osName, arch, home, appHome)
+        if (state.envFileText == null) return null
+        return SetupPlan.terminal(state).let { if (it.status == CheckStatus.WARN && it.fix == null) it.copy(fix = "Ejecuta testigo setup: lo actualiza.") else it }
+    }
 
     /** La versión y cómo se instaló: con install.sh (y si es la activa), a mano o sin instalar. Solo informa. */
     private fun testigo(): Check {
@@ -174,15 +195,23 @@ class Doctor(
             val fix = if (pinned != null) "Instálalo con testigo setup desde esta carpeta: instala la $pinned, la de $configName." else "Instálalo con testigo setup."
             return listOf(Check("Maestro", CheckStatus.FAIL, "no está instalado", fix))
         }
-        val installed = try {
-            maestroVersion(maestro)
-        } catch (e: Exception) {
-            null
-        }
-        val found = if (installed == null) {
-            Check("Maestro", CheckStatus.WARN, "versión desconocida · ${tilde(maestro.executable)}", "Prueba `maestro --version`: si falla, revisa Java.")
-        } else {
-            Check("Maestro", CheckStatus.OK, "$installed · ${tilde(maestro.executable)}")
+        val version = runCatching { maestroVersion(maestro) }
+        val installed = version.getOrNull()
+        val problem = version.exceptionOrNull()
+        val found = when {
+            installed != null -> Check("Maestro", CheckStatus.OK, "$installed · ${tilde(maestro.executable)}")
+            problem is MaestroNotStarting -> Check(
+                "Maestro",
+                CheckStatus.FAIL,
+                "${tilde(maestro.executable)} no arranca: ${problem.message}",
+                "Si lo instaló testigo setup, vuelve a ejecutarlo: ofrece reinstalarlo. Si no, reinstálalo con la herramienta con que lo instalaste.",
+            )
+            else -> Check(
+                "Maestro",
+                CheckStatus.WARN,
+                "versión desconocida${problem?.let { " (${it.message})" }.orEmpty()} · ${tilde(maestro.executable)}",
+                "Prueba `maestro --version`: si falla, revisa Java.",
+            )
         }
         val project = project?.takeIf { it.file != null } ?: return listOf(found)
         val pinned = project.config.maestro.version
@@ -207,20 +236,26 @@ class Doctor(
 
     private fun adbCheck(): Check {
         val sdk = try {
-            AndroidSdk.locate(env, home, osName)
+            AndroidSdk.locate(env, home, osName, arch)
         } catch (e: TestigoException) {
-            return Check("adb", CheckStatus.FAIL, "no se encontró", "Instálalo con testigo setup (Android SDK Platform-Tools), o define ANDROID_HOME si el SDK está en otra carpeta.")
+            return Check(
+                "adb",
+                CheckStatus.FAIL,
+                "no se encontró",
+                armFix() ?: "Instálalo con testigo setup (Android SDK Platform-Tools), o define ANDROID_HOME si el SDK está en otra carpeta.",
+            )
         }
         this.sdk = sdk
-        val adb = Adb(sdk.adb, runner).also { this.adb = it }
-        val version = try {
-            runner.run(listOf(adb.path.toString(), "version"), 30.seconds)
-                .takeIf { it.ok }?.stdout
-                ?.let { Regex("(?m)^Version (\\S+)").find(it)?.groupValues?.get(1)?.substringBefore('-') }
+        val result = try {
+            runner.run(listOf(sdk.adb.toString(), "version"), 30.seconds)
         } catch (e: TestigoException) {
-            this.adb = null
-            return Check("adb", CheckStatus.FAIL, "${tilde(sdk.adb)} no arranca: ${e.message}", "Reinstala Android SDK Platform-Tools.")
+            CommandResult(-1, "", e.message.orEmpty())
         }
+        if (!result.ok) {
+            return Check("adb", CheckStatus.FAIL, "${tilde(sdk.adb)} no arranca: ${result.reason}", armFix() ?: "Reinstala Android SDK Platform-Tools.")
+        }
+        this.adb = Adb(sdk.adb, runner)
+        val version = Regex("(?m)^Version (\\S+)").find(result.stdout)?.groupValues?.get(1)?.substringBefore('-')
         return Check("adb", CheckStatus.OK, listOfNotNull(version, tilde(sdk.adb)).joinToString(" · "))
     }
 
@@ -230,10 +265,15 @@ class Doctor(
             "aapt2",
             CheckStatus.FAIL,
             "no hay Android SDK Build-Tools",
-            "Instálalo con testigo setup (Android SDK Build-Tools): hace falta para leer APKs e instalar AABs.",
+            armFix() ?: "Instálalo con testigo setup (Android SDK Build-Tools): hace falta para leer APKs e instalar AABs.",
         )
-        return Check("aapt2", CheckStatus.OK, "build-tools ${aapt2.parent.name} · ${tilde(aapt2)}")
+        runner.problem(aapt2.toString(), "version")?.let {
+            return Check("aapt2", CheckStatus.FAIL, "${tilde(aapt2)} no arranca: $it", armFix() ?: "Reinstala Android SDK Build-Tools.")
+        }
+        return Check("aapt2", CheckStatus.OK, AndroidSdk.buildToolsLabel(aapt2) + tilde(aapt2))
     }
+
+    private fun armFix(): String? = AndroidSdk.ARM_LINUX_FIX.takeIf { !AndroidSdk.publishedFor(osName, arch) }
 
     private fun bundletoolCheck(): Check {
         val jar = try {
@@ -254,14 +294,17 @@ class Doctor(
     private fun deviceSection(): DoctorSection {
         val adb = adb ?: return DoctorSection("Dispositivo", listOf(Check("Dispositivo", CheckStatus.SKIP, "sin revisar: falta adb")))
         val check = try {
-            val selected = DeviceSelector.select(adb.devices(), device)
+            val selected = DeviceSelector.await(adb::devices, device)
             val info = adb.deviceInfo(selected.serial).also { deviceInfo = it }
             Check("Conectado", CheckStatus.OK, info.label)
         } catch (e: TestigoException) {
-            Check("Conectado", CheckStatus.FAIL, e.message.orEmpty().lines().first(), deviceFix(e.message.orEmpty()))
+            Check("Conectado", CheckStatus.FAIL, e.message.orEmpty().lines().first().removeSuffix(":"), deviceFix(e.message.orEmpty()))
         }
-        return DoctorSection("Dispositivo", listOfNotNull(check, miui(adb)))
+        return DoctorSection("Dispositivo", listOfNotNull(check, miui(adb)) + health(adb))
     }
+
+    private fun health(adb: Adb): List<Check> =
+        deviceInfo?.let { DeviceHealth.warnings(adb, it) }.orEmpty().map { Check(it.name, CheckStatus.WARN, it.what, it.fix) }
 
     /**
      * Xiaomi (MIUI o HyperOS) pide confirmar en el teléfono cada instalación por USB, y Maestro instala su driver en cada
@@ -295,10 +338,9 @@ class Doctor(
         }
     }
 
-    private fun deviceFix(message: String): String? {
-        val extra = message.lines().drop(1).joinToString("; ") { it.trim() }.takeIf { it.isNotBlank() }
-        return extra?.let { "Conectados: $it" }
-    }
+    /** Lo que sigue a la primera línea del error: los dispositivos conectados o qué hacer con cada uno. */
+    private fun deviceFix(message: String): String? =
+        message.lines().drop(1).joinToString(" · ") { it.trim() }.takeIf { it.isNotBlank() }
 
     // --- Proyecto -------------------------------------------------------------------------------------------
 
@@ -324,37 +366,43 @@ class Doctor(
             )
         }
         val config = project.config
-        val chucker = config.network.capture != NetworkMode.NONE
+        val chucker = config.network.capture == null || config.network.capture == NetworkMode.CHUCKER
         val checks = mutableListOf<Check>()
-        checks += flows(project)
         val (buildCheck, app) = build(project)
+        checks += flows(project, app)
         checks += buildCheck
         val (envCheck, variables) = envFile(project)
         signing(project, app, variables)?.let { checks += it }
+        apkCache()?.let { checks += it }
         pages(app)?.let { checks += it }
         val packageName = app?.packageName ?: config.app.packageName.takeIf { it != "auto" }
         val installed = installed(packageName, app).also { checks += it.first }.second
         val files = runAs(packageName, installed, chucker).also { checks += it.first }.second
-        checks += chuckerDb(packageName, files, chucker, config.network.chuckerDb)
+        checks += if (config.network.capture == NetworkMode.PROXY) proxy(app, config.network.hosts) else chuckerDb(packageName, files, chucker, config.network.chuckerDb)
         envCheck?.let { checks += it }
         gitignore(project)?.let { checks += it }
         return DoctorSection("Proyecto · ${project.file.displayFrom(cwd)}", checks)
     }
 
-    private fun flows(project: LoadedProject): Check {
+    private fun flows(project: LoadedProject, app: ArtifactInfo?): List<Check> {
         val folder = project.config.flows ?: ProjectConfig.DEFAULT_FLOWS
         val root = project.dir.resolvePath(folder)
         if (!root.isDirectory() && !root.isRegularFile()) {
-            return Check("Flows", CheckStatus.FAIL, "no existe $folder", "Crea la carpeta o corrige flows en $configName.")
+            val hint = SuiteWarnings.missing(root, cwd).substringAfter(". ", "Crea la carpeta o corrige flows en $configName")
+            return listOf(Check("Flows", CheckStatus.FAIL, "no existe $folder", "$hint."))
         }
         val discovery = FlowDiscovery.discover(listOf(root), headerReader)
         val flows = discovery.flows
         if (flows.isEmpty()) {
-            return Check("Flows", CheckStatus.WARN, "no hay flows (.yaml) en $folder", "Agrega un flow o corrige flows en $configName.")
+            return listOf(Check("Flows", CheckStatus.WARN, "no hay flows (.yaml) en $folder", "Agrega un flow o corrige flows en $configName."))
         }
-        val lint = linter(flows.map { it.path })
+        val lint = linter(flows.map { it.path }, EnvFile.variables(project.dir.resolve(ENV_FILE)))
         val count = quantity(flows.size, "flow", "flows")
-        return when {
+        val warnings = app?.let { SuiteWarnings.otherApp(flows, it.packageName) }.orEmpty() + SuiteWarnings.of(listOf(root), flows, cwd) + lint.warnings
+        val shown = warnings.take(MAX_FLOW_WARNINGS).map { Check("Flows", CheckStatus.WARN, it.title(cwd), "${it.fix}.") }
+        val hidden = (warnings.size - shown.size).takeIf { it > 0 }
+            ?.let { Check("Flows", CheckStatus.WARN, "y ${quantity(it, "aviso más", "avisos más")}", "testigo list los muestra todos.") }
+        val policy = when {
             !lint.passed -> Check(
                 "Flows",
                 CheckStatus.FAIL,
@@ -364,8 +412,8 @@ class Doctor(
             lint.problems.isNotEmpty() -> Check(
                 "Flows",
                 CheckStatus.FAIL,
-                "$count en $folder · ${quantity(lint.problems.size, "archivo", "archivos")} que Maestro no acepta: falta appId o ---",
-                "testigo run --dry-run dice ${if (lint.problems.size == 1) "cuál" else "cuáles"} y qué agregar. Maestro lo exige también en los subflows.",
+                "$count en $folder · ${quantity(lint.problems.size, "archivo", "archivos")} que Maestro no acepta",
+                "testigo run --dry-run dice ${if (lint.problems.size == 1) "cuál" else "cuáles"}, la línea y cómo corregirlo.",
             )
             discovery.unreadable.isNotEmpty() -> Check(
                 "Flows",
@@ -375,6 +423,7 @@ class Doctor(
             )
             else -> Check("Flows", CheckStatus.OK, "$count en $folder · cumplen la política local-only")
         }
+        return listOf(policy) + shown + listOfNotNull(hidden)
     }
 
     private fun build(project: LoadedProject): Pair<Check, ArtifactInfo?> {
@@ -410,12 +459,12 @@ class Doctor(
                 "Corrige app.package o app.artifact.",
             ) to app
         }
-        if (!app.debuggable && project.config.network.capture != NetworkMode.NONE) {
+        if (!app.debuggable && (project.config.network.capture ?: NetworkMode.CHUCKER) == NetworkMode.CHUCKER) {
             return Check(
                 "Build",
                 CheckStatus.WARN,
                 "${app.label} · no es debuggable",
-                "Sin run-as, la red solo se lee con adb root (emulador sin Play Store). Para la red, usa un build debuggable, de cualquier build type.",
+                "Sin run-as, la base de Chucker solo se lee con adb root (emulador sin Play Store). Para la red, usa un build debuggable, de cualquier build type.",
             ) to app
         }
         val debuggable = if (app.debuggable) "debuggable" else "no debuggable"
@@ -447,6 +496,18 @@ class Doctor(
             "Crea la debug key con testigo setup (o a mano: ${DebugKeystore.CREATE_COMMAND}), o define app.signing en $configName.",
         )
         return Check("Firma", CheckStatus.OK, "debug key · ${tilde(debugKey)}")
+    }
+
+    /** Lo que ocupan los APKs generados desde AAB, si hay. Solo informa: testigo los borra solo. */
+    private fun apkCache(): Check? {
+        val cache = ApkCache(TestigoHome.dir(env, home).resolve("cache/apks"))
+        val files = cache.files().size.takeIf { it > 0 } ?: return null
+        fun megabytes(bytes: Long) = "${bytes / 1024 / 1024} MB"
+        return Check(
+            "Caché",
+            CheckStatus.OK,
+            "${quantity(files, "conversión", "conversiones")} de AAB a APKs · ${megabytes(cache.size())} de ${megabytes(cache.limit)} como máximo · ${tilde(cache.dir)}",
+        )
     }
 
     /**
@@ -505,7 +566,7 @@ class Doctor(
         if (packageName == null) return Check("Instalada", CheckStatus.SKIP, "sin revisar: no sé el package de la app") to null
         if (adb == null || device == null) return Check("Instalada", CheckStatus.SKIP, "sin revisar: no hay dispositivo") to null
         val installed = try {
-            adb.installedPackage(device.serial, packageName)
+            adb.installedPackage(device.serial, packageName, device.user)
         } catch (e: TestigoException) {
             return Check("Instalada", CheckStatus.WARN, "no pude consultar $packageName: ${e.message}") to null
         } ?: return Check(
@@ -557,6 +618,52 @@ class Doctor(
         }
         val status = if (chucker) CheckStatus.FAIL else CheckStatus.WARN
         return Check("run-as", status, "falla: $reason", fix + if (chucker) "" else " Solo hace falta para la red con Chucker.") to null
+    }
+
+    /** `network.capture: proxy`: si la app le va a creer al certificado de testigo en este dispositivo. */
+    private fun proxy(app: ArtifactInfo?, hosts: List<String>): Check {
+        val adb = adb
+        val serial = deviceInfo?.serial
+        if (adb == null || serial == null) return Check("Proxy", CheckStatus.SKIP, "sin revisar: no hay dispositivo")
+        val (root, emulator) = try {
+            ProxyDevice.of(adb, serial)
+        } catch (e: TestigoException) {
+            return Check("Proxy", CheckStatus.WARN, "no pude consultar el dispositivo: ${e.message}")
+        }
+        if (!emulator && hosts.isEmpty()) {
+            return Check(
+                "Proxy",
+                CheckStatus.WARN,
+                "falta network.hosts: en un teléfono solo se leen esos dominios",
+                "Escribe en $configName los dominios de tu backend, por ejemplo hosts: [api.qa.miempresa.com].",
+            )
+        }
+        if (root) return Check("Proxy", CheckStatus.OK, "adbd corre como root: lee HTTPS de cualquier build")
+        val rootHint = if (emulator) " O, en un emulador sin Play Store, ejecuta adb -s ${shellQuote(serial)} root." else ""
+        if (app != null && UserCertificates.accepted(app.artifact.path, app.debuggable) == false) {
+            return Check(
+                "Proxy",
+                CheckStatus.WARN,
+                "el build no acepta certificados instalados por el usuario: de HTTPS solo se ven los dominios",
+                "Agrega network_security_config al build de debug (docs/USO.md, «Red sin Chucker»).$rootHint",
+            )
+        }
+        val testigoHome = TestigoHome.dir(env, home)
+        return when (ProxySession.knownDevice(testigoHome, serial)) {
+            true -> Check("Proxy", CheckStatus.OK, "ya leyó HTTPS en este dispositivo")
+            false -> Check(
+                "Proxy",
+                CheckStatus.WARN,
+                "todavía no leyó HTTPS en este dispositivo: hace falta instalarle el certificado de testigo, una vez",
+                "adb -s ${shellQuote(serial)} push ${tilde(ProxySession.certificate(testigoHome))} /sdcard/Download/ y, en Ajustes, Instalar un certificado → Certificado CA (docs/USO.md, «Red sin Chucker»).$rootHint",
+            )
+            null -> Check(
+                "Proxy",
+                CheckStatus.WARN,
+                "el certificado de testigo se crea en la primera corrida con red",
+                "Después hay que instalarlo en el dispositivo, una vez: testigo run dice cómo.$rootHint",
+            )
+        }
     }
 
     private fun chuckerDb(packageName: String?, app: AppFiles?, chucker: Boolean, configured: String): Check {
@@ -688,6 +795,9 @@ class Doctor(
 
     private companion object {
         const val ENV_FILE = ".env.testigo"
+
+        /** Cuántos avisos de los flows se muestran: los demás, en `testigo list`. */
+        private const val MAX_FLOW_WARNINGS = 3
         const val JAVA_FIX = "Ejecuta testigo setup, o apunta JAVA_HOME a un JDK 17 o más nuevo (por ejemplo el jbr de Android Studio)."
         const val MIUI_FIX = "Actívalo en Opciones de desarrollador › «Instalar vía USB» (MIUI pide entrar con una cuenta Mi). " +
             "Si no, testigo run falla con INSTALL_FAILED_USER_RESTRICTED cuando no alcanzas a tocar Instalar."

@@ -1,6 +1,7 @@
 package testigo.android
 
 import testigo.TestigoException
+import testigo.util.userHome
 import java.nio.file.Path
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
@@ -25,20 +26,36 @@ data class AndroidSdk(val adb: Path, private val aapt2Path: Path?) {
          */
         fun locate(
             env: Map<String, String> = System.getenv(),
-            home: Path = Path.of(System.getProperty("user.home")),
+            home: Path = userHome(env),
             osName: String = System.getProperty("os.name"),
+            arch: String = System.getProperty("os.arch"),
         ): AndroidSdk {
-            val windows = osName.startsWith("Windows", ignoreCase = true)
-            val exe = if (windows) ".exe" else ""
-            val root = root(env, home, osName)
-
-            val adb = root.resolve("platform-tools/adb$exe").takeIf { it.isRegularFile() }
-                ?: fromPath("adb$exe", env)
-                ?: throw TestigoException(
+            val (adb, aapt2) = tools(root(env, home, osName), env, osName, arch)
+            return AndroidSdk(
+                adb ?: throw TestigoException(
                     "No se encontró adb: instálalo con testigo setup, o define ANDROID_HOME si el Android SDK está en otra carpeta.",
-                )
-            return AndroidSdk(adb, latestAapt2(root.resolve("build-tools"), exe))
+                ),
+                aapt2,
+            )
         }
+
+        /** El adb y el aapt2 del SDK [root] o, si no están, los del PATH. En Linux ARM, al revés: ver [publishedFor]. */
+        fun tools(root: Path, env: Map<String, String>, osName: String, arch: String): Pair<Path?, Path?> {
+            val exe = if (osName.startsWith("Windows", ignoreCase = true)) ".exe" else ""
+            val inSdk = root.resolve("platform-tools/adb$exe").takeIf { it.isRegularFile() } to latestAapt2(root.resolve("build-tools"), exe)
+            val onPath = fromPath("adb$exe", env) to fromPath("aapt2$exe", env)
+            val (first, second) = if (publishedFor(osName, arch)) inSdk to onPath else onPath to inSdk
+            return (first.first ?: second.first) to (first.second ?: second.second)
+        }
+
+        /** Google publica adb y aapt2 para Linux solo en x86-64: en ARM se usan los de la distribución. */
+        fun publishedFor(osName: String, arch: String): Boolean = !(osName.startsWith("Linux", ignoreCase = true) && arch in setOf("aarch64", "arm64"))
+
+        const val ARM_LINUX_FIX = "Google no publica adb ni aapt2 para Linux en ARM: instala los de tu distribución " +
+            "(en Debian y Ubuntu, sudo apt install adb aapt). testigo usa los del PATH."
+
+        /** `build-tools 36.0.0 · `, o nada si [aapt2] no es de un SDK. */
+        fun buildToolsLabel(aapt2: Path): String = aapt2.parent?.takeIf { it.parent?.name == "build-tools" }?.let { "build-tools ${it.name} · " }.orEmpty()
 
         /**
          * La carpeta del SDK para todos los comandos: la primera que existe entre las variables y la ruta por defecto. Si no hay

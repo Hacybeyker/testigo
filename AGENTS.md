@@ -1,6 +1,6 @@
 # testigo
 
-CLI que corre flows de [Maestro](https://maestro.mobile.dev) contra una app Android en un dispositivo local y deja la evidencia de cada uno (video, logcat, red de Chucker y reportes) en la máquina de quien lo ejecuta. Es para devs y QA que prueban una app suya, desde macOS o Linux.
+CLI que corre flows de [Maestro](https://maestro.mobile.dev) contra una app Android en un dispositivo local y deja la evidencia de cada uno (video, logcat, red y reportes) en la máquina de quien lo ejecuta. Es para devs y QA que prueban una app suya, desde macOS o Linux.
 
 ## Stack
 
@@ -12,7 +12,7 @@ Lo que el proyecto tiene hoy. Los agentes trabajan con este stack; ver `## Moder
 - CLI y terminal: Clikt 5.2 y Mordant 3.1; la persona siempre lee español
 - Asincronía: hilos y procesos externos (`process/`); sin corrutinas
 - DI: manual, por constructor; los tests pasan versiones falsas
-- Red: ninguna dentro del runner; `testigo setup` descarga con el `curl` del sistema
+- Red: `testigo setup` descarga con el `curl` del sistema; `--network proxy` (`network/proxy/`) reenvía el tráfico del dispositivo con los sockets y el TLS del JDK. El runner no llama a nadie por su cuenta
 - Persistencia y serialización: sqlite-jdbc (solo lee una copia de la base de Chucker), kaml y kotlinx.serialization para `testigo.yaml`; el JSON de salida, con `util/Json.kt`
 - Shell: `install.sh`, `gradle/start-scripts/java-check.sh` y sus tests (`scripts/test-*.sh`) en POSIX sh; `scripts/check-env.sh` y `skills/testigo-flows/scripts/maestro-local.sh` en Bash 3.2
 - Python: los scripts de `skills/testigo-flows/scripts/`, con 3.8 y sin dependencias
@@ -32,6 +32,7 @@ Desde la raíz del repo:
 | Ejecutar contra la suite de ejemplo | `./gradlew run --args="run --dry-run"` |
 | Probar `install.sh` con el build | `sh scripts/test-install.sh build/distributions` |
 | Probar cómo `bin/testigo` busca Java | `sh scripts/test-java-check.sh` |
+| Ver si Java, Maestro o las command-line tools quedaron atrás | `sh scripts/check-pins.sh` |
 
 `scripts/test-install.sh` exige un solo `testigo-*.tar.gz` en la carpeta: por eso el build va con `clean`.
 
@@ -40,11 +41,11 @@ Desde la raíz del repo:
 Antes de dar una tarea por terminada, desde la raíz del repo y en este orden:
 
 1. Tests y build: `./gradlew clean build`
-2. ShellCheck: `shellcheck -s sh install.sh scripts/test-*.sh && shellcheck -s bash install.sh scripts/test-*.sh && shellcheck -s sh -e SC2154 gradle/start-scripts/java-check.sh && shellcheck -S warning scripts/check-env.sh skills/testigo-flows/scripts/maestro-local.sh`
+2. ShellCheck: `shellcheck -s sh install.sh scripts/test-*.sh scripts/check-pins.sh && shellcheck -s bash install.sh scripts/test-*.sh && shellcheck -s sh -e SC2154 gradle/start-scripts/java-check.sh && shellcheck -S warning scripts/check-env.sh skills/testigo-flows/scripts/maestro-local.sh`
 3. Variables pegadas a caracteres no ASCII (el bash 3.2 de macOS los toma como parte del nombre; van con `${VAR}`): `perl -ne 'if (/\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV: $_"; $bad = 1 } END { exit $bad }' install.sh gradle/start-scripts/java-check.sh scripts/*.sh skills/testigo-flows/scripts/*.sh`
 4. El arranque y el instalador, con ese build: `sh scripts/test-java-check.sh && sh scripts/test-install.sh build/distributions`
 
-El CI repite el paso 4 en Linux x64 y arm64 y en macOS Apple Silicon e Intel. Los unit tests no cubren un dispositivo real: si el cambio toca `run`, pruébalo también en un emulador o di que quedó sin comprobar.
+El CI repite el paso 4 en Linux x64 y arm64, en Alpine y en macOS Apple Silicon e Intel. Los unit tests no cubren un dispositivo real: si el cambio toca `run`, pruébalo también en un emulador o di que quedó sin comprobar.
 Origen: los pasos de verificación del CI (`.github/workflows/ci.yml`).
 
 ## Arquitectura
@@ -74,7 +75,7 @@ Ninguna: el build deja un solo artefacto, en `.zip` y `.tar.gz`. `examples/demo-
 
 ### Cliente HTTP
 
-- Ninguno: `src/main/kotlin/testigo/setup/Downloads.kt` (unidad `testigo`) llama a `curl`, solo por HTTPS y con el SHA-256 verificado.
+- Ninguno: el proxy de `network/proxy/` solo repite lo que manda la app; `src/main/kotlin/testigo/setup/Downloads.kt` (unidad `testigo`) llama a `curl`, solo por HTTPS y con el SHA-256 verificado.
 
 ### Documentos
 
@@ -104,7 +105,7 @@ Ninguna: el build deja un solo artefacto, en `.zip` y `.tar.gz`. `examples/demo-
 - El shell corre con el bash 3.2 de macOS y con `dash`; los scripts de Python, con 3.8.
 - `install.sh` hace sus propios reintentos: no uses `curl --retry`. El `curl` 8.14.1 de macOS sale con 0 aunque la descarga falle.
 - Gradle (wrapper) va con la versión más nueva que Kotlin soporta oficialmente, salvo por seguridad; la excepción vigente y su motivo están en `gradle/libs.versions.toml`.
-- **Pruebas en la máquina de quien desarrolla:** en macOS, cambiar `HOME` no aísla a Java. Para probar `testigo setup`, define `HOME`, `TESTIGO_HOME` y `JAVA_TOOL_OPTIONS=-Duser.home=<carpeta temporal>`, y quita `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `MAESTRO_DIR` y `ZDOTDIR`.
+- **Pruebas en la máquina de quien desarrolla:** `testigo` sigue a `HOME`, pero Maestro, `sdkmanager` y `bundletool` usan la carpeta que Java saca del sistema. Para probar `testigo setup`, define `HOME`, `TESTIGO_HOME` y `JAVA_TOOL_OPTIONS=-Duser.home=<carpeta temporal>`, y quita `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `MAESTRO_DIR` y `ZDOTDIR`.
 
 ## Git
 

@@ -1,4 +1,5 @@
-# Compila, corre los tests y prueba install.sh en Linux y macOS (Intel y Apple Silicon) con el archivo recién compilado.
+# Compila, corre los tests y prueba install.sh en Linux (también Alpine) y macOS (Intel y Apple Silicon) con el archivo recién
+# compilado. En cada push a master, además, corre la línea de instalación del README, que toma install.sh de esa rama.
 # Cada action va fijada por el SHA de su commit (el comentario dice su versión): una etiqueta se puede mover, un SHA no.
 # Dependabot (.github/dependabot.yml) propone las actualizaciones.
 name: CI
@@ -52,8 +53,8 @@ jobs:
       - name: install.sh, el arranque de bin/testigo y los scripts
         run: |
           shellcheck --version
-          shellcheck -s sh install.sh scripts/test-install.sh scripts/test-java-check.sh
-          shellcheck -s bash install.sh scripts/test-install.sh scripts/test-java-check.sh
+          shellcheck -s sh install.sh scripts/test-*.sh scripts/check-pins.sh
+          shellcheck -s bash install.sh scripts/test-*.sh
           # $darwin lo define la plantilla de Gradle en la que se inserta este fragmento.
           shellcheck -s sh -e SC2154 gradle/start-scripts/java-check.sh
           shellcheck -S warning scripts/check-env.sh skills/testigo-flows/scripts/maestro-local.sh
@@ -71,8 +72,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux x64 y arm64; macOS en Apple Silicon y en Intel. En macOS, sh es el bash 3.2 del sistema.
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+        # Linux x64 y arm64; macOS en Apple Silicon y en Intel. En macOS, sh es el bash 3.2 del sistema. Uno corre con Java 17,
+        # el mínimo que promete testigo.
+        include:
+          - { os: ubuntu-24.04, java: "17" }
+          - { os: ubuntu-24.04-arm, java: "21" }
+          - { os: macos-26, java: "21" }
+          - { os: macos-15-intel, java: "21" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -82,7 +88,7 @@ jobs:
       - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: ${{ matrix.java }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: distributions
@@ -91,3 +97,46 @@ jobs:
         run: sh scripts/test-java-check.sh
       - name: Instalar y desinstalar
         run: sh scripts/test-install.sh dist
+
+  # Las herramientas de Alpine son las de BusyBox, con otras opciones, y su libc no es la de los demás Linux.
+  alpine:
+    name: Instalador · Alpine
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: distributions
+          path: dist
+      - name: Buscar Java al arrancar, instalar y desinstalar
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /repo alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 \
+            sh -c 'apk add -q bash curl openjdk17-jre-headless tar unzip && sh scripts/test-java-check.sh && sh scripts/test-install.sh dist'
+
+  # Integrar en master es publicar install.sh: la gente lo baja de ahí, con el último release y no con este código.
+  readme:
+    name: La línea del README
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      # Con el SHA en lugar de HEAD: GitHub guarda HEAD en caché unos minutos y serviría el install.sh anterior.
+      - name: Instalar el último release publicado
+        run: |
+          line=$(grep -m 1 -Ex 'curl -fsSL https://raw\.githubusercontent\.com/[^ ]+/HEAD/install\.sh \| bash' README.md)
+          export HOME="$RUNNER_TEMP/casa"
+          mkdir "$HOME"
+          echo "$line"
+          bash -c "set -o pipefail; ${line/\/HEAD\///$GITHUB_SHA/}"
+          "$HOME/.local/bin/testigo" --version

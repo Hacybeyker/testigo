@@ -2,8 +2,10 @@ package testigo.config
 
 import testigo.TestigoException
 import testigo.artifact.ArtifactFormat
+import testigo.cli.EquivalentCommand
 import testigo.maestro.FlowHeader
 import testigo.maestro.FlowHeaderReader
+import testigo.util.userHome
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -13,6 +15,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import kotlin.concurrent.thread
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createFile
 import kotlin.io.path.name
@@ -160,11 +163,10 @@ class RunPlannerTest {
     }
 
     @Test
-    fun `una app que todavia no existe es un aviso`() {
+    fun `una app que todavia no existe no detiene el plan`() {
         val plan = plan(RunOptions(app = Path.of("build/otra.apk")))
 
         assertEquals(ArtifactFormat.APK, plan.artifact.value.format)
-        assertTrue(plan.warnings.any { it.contains("todavía no existe") })
     }
 
     @Test
@@ -189,6 +191,70 @@ class RunPlannerTest {
     }
 
     @Test
+    fun `si ningun flow tiene el tag pedido, dice los que hay`() {
+        assertEquals(
+            listOf("Ningún flow tiene el tag smok. Tags de la suite: onboarding 1 · perfil 1 · smoke 1."),
+            plan(RunOptions(tags = listOf("smok"))).warnings.filter { "tag" in it },
+        )
+        // Uno bueno y uno mal escrito: corre con el bueno, pero lo dice.
+        val both = plan(RunOptions(tags = listOf("smoke", "perfl", "pago")))
+        assertEquals(1, both.flows.size)
+        assertTrue(both.warnings.any { it.startsWith("Ningún flow tiene los tags perfl, pago.") }, both.warnings.toString())
+        assertTrue(plan(RunOptions(tags = listOf("smoke"))).warnings.none { "tag" in it })
+
+        val untagged = RunPlanner(suite, { FlowHeader(appId = "com.empresa.app") }).plan(RunOptions(tags = listOf("smoke")), project())
+        assertTrue(untagged.warnings.any { it == "Ningún flow tiene el tag smoke: ninguno de la suite tiene tags." }, untagged.warnings.toString())
+    }
+
+    @Test
+    fun `avisa de un flag que no tiene efecto en esta corrida`() {
+        fun effectless(options: RunOptions) = plan(options).warnings.filter { "no tiene efecto" in it }
+
+        assertEquals(
+            listOf("--video-bitrate no tiene efecto en esta corrida, que no graba video: agrega --record."),
+            effectless(RunOptions(videoBitrate = 8)),
+        )
+        assertEquals(
+            listOf("--network-format no tiene efecto en esta corrida, que no captura la red: agrega --network chucker o --network proxy."),
+            effectless(RunOptions(profile = Profile.SMOKE, networkFormat = NetworkFormat.HAR)),
+        )
+        assertEquals(emptyList<String>(), effectless(RunOptions(profile = Profile.EVIDENCIA, videoBitrate = 8, networkFormat = NetworkFormat.HAR)))
+        val config = ProjectConfig(app = AppConfig(artifact = "build/app.aab"), video = VideoConfig(bitrateMbps = 6))
+        assertEquals(emptyList<String>(), plan(project = project(config)).warnings.filter { "no tiene efecto" in it }, "en testigo.yaml es para las corridas que sí graban")
+    }
+
+    @Test
+    fun `sin --device usa ANDROID_SERIAL y dice que salio de ahi`() {
+        fun device(options: RunOptions, vararg env: Pair<String, String>) =
+            RunPlanner(suite, reader, mapOf(*env)).plan(options, project()).device
+
+        assertEquals(Resolved("emulator-5556", Source.ANDROID_SERIAL), device(RunOptions(), "ANDROID_SERIAL" to "emulator-5556"))
+        assertEquals(Resolved("abc", Source.FLAG), device(RunOptions(device = "abc"), "ANDROID_SERIAL" to "emulator-5556"))
+        assertEquals(Resolved<String?>(null, Source.DEFAULT), device(RunOptions(), "ANDROID_SERIAL" to " "))
+    }
+
+    @Test
+    fun `--no-keep-raw gana sobre evidence keep_raw`() {
+        val config = ProjectConfig(app = AppConfig(artifact = "build/app.aab"), evidence = EvidenceConfig(keepRaw = true))
+
+        assertEquals(Resolved(true, Source.PROJECT), plan(project = project(config)).keepRaw)
+        val off = plan(RunOptions(keepRaw = false), project(config))
+        assertEquals(Resolved(false, Source.FLAG), off.keepRaw)
+        assertTrue(EquivalentCommand.build(off).endsWith(" --no-keep-raw"), EquivalentCommand.build(off))
+    }
+
+    @Test
+    fun `lo elegido en el modo interactivo no dice que vino de un flag`() {
+        val plan = plan(RunOptions(record = true, logs = false, network = NetworkMode.NONE, app = Path.of("build/app.aab"), chosen = true, videoBitrate = 8))
+
+        assertEquals(Resolved(true, Source.CHOSEN), plan.record)
+        assertEquals(Resolved(false, Source.CHOSEN), plan.logs)
+        assertEquals(Resolved(NetworkMode.NONE, Source.CHOSEN), plan.network)
+        assertEquals(Source.CHOSEN, plan.artifact.source)
+        assertEquals(Source.FLAG, plan.videoBitrate.source, "esto sí vino de un flag")
+    }
+
+    @Test
     fun `lee env testigo por defecto y --env lo sobrescribe sin perder claves`() {
         suite.resolve(".env.testigo").writeText("# usuarios de prueba\nUSER=qa@example.com\nexport PASSWORD=\"secreto\"\n")
 
@@ -204,7 +270,31 @@ class RunPlannerTest {
 
     @Test
     fun `un --env-file inexistente es un error`() {
-        assertThrows<TestigoException> { plan(RunOptions(envFile = Path.of("no-existe.env"))) }
+        val error = assertThrows<TestigoException> { plan(RunOptions(envFile = Path.of("no-existe.env"))) }
+        assertEquals("No existe el archivo de variables: no-existe.env", error.message)
+    }
+
+    @Test
+    fun `--env-file acepta un pipe, que se lee una sola vez, y no lo repite en el comando equivalente`() {
+        val pipe = suite.resolve("variables")
+        assertEquals(0, ProcessBuilder("mkfifo", pipe.toString()).start().waitFor())
+        val writer = thread { pipe.writeText("USER=qa\nPASSWORD=secreto\n") }
+        val planner = RunPlanner(suite, reader)
+
+        val first = planner.plan(RunOptions(envFile = pipe), project())
+        writer.join()
+        val second = planner.plan(RunOptions(envFile = pipe), project())
+
+        assertEquals(mapOf("USER" to "qa", "PASSWORD" to "secreto"), first.env.values)
+        assertEquals(first.env.values, second.env.values, "--save vuelve a armar el plan")
+        assertTrue(first.env.piped)
+        assertFalse(EquivalentCommand.build(first).contains("--env-file"), EquivalentCommand.build(first))
+    }
+
+    @Test
+    fun `una carpeta en --env-file es un error`() {
+        val error = assertThrows<TestigoException> { plan(RunOptions(envFile = Path.of("flows"))) }
+        assertEquals("--env-file espera un archivo, y flows es una carpeta.", error.message)
     }
 
     @Test
@@ -245,6 +335,17 @@ class RunPlannerTest {
     }
 
     @Test
+    fun `avisa si una clave de redact esta escrita como una ruta`() {
+        val project = project(ProjectConfig(app = AppConfig(artifact = "build/app.aab"), redact = RedactConfig(jsonKeys = listOf("user.document", "policyNumber"))))
+
+        val warnings = plan(RunOptions(redact = true), project).warnings
+
+        assertEquals(1, warnings.count { "redact.json_keys" in it })
+        assertTrue(warnings.any { "user.document" in it && "document" in it && "policyNumber" !in it })
+        assertFalse(plan(project = project).warnings.any { "redact.json_keys" in it })
+    }
+
+    @Test
     fun `keep raw genera un aviso`() {
         val plan = plan(RunOptions(keepRaw = true))
 
@@ -254,7 +355,7 @@ class RunPlannerTest {
 
     @Test
     fun `una ruta con tilde es la carpeta del usuario, en testigo yaml y en los flags`() {
-        val home = Path.of(System.getProperty("user.home"))
+        val home = userHome()
         val config = ProjectConfig(app = AppConfig(artifact = "~/builds/app.apk"), evidence = EvidenceConfig(dir = "~/evidencia"))
 
         val fromProject = plan(project = project(config))
@@ -274,5 +375,15 @@ class RunPlannerTest {
 
         val config = ProjectConfig(app = AppConfig(artifact = "build/app.aab"), flows = "casos/")
         assertTrue(plan(project = project(config)).warnings.any { "No existe la ruta de flows" in it })
+    }
+
+    @Test
+    fun `sin flows pero con maestro oculta al lado, dice donde estan`() {
+        val other = tmp.resolve("otra").also { it.resolve(".maestro").createDirectories() }
+        other.resolve(".maestro/a.yaml").writeText("appId: com.empresa.app\n---\n- launchApp\n")
+        val config = ProjectConfig(app = AppConfig(artifact = "build/app.aab"))
+        val warnings = plan(project = LoadedProject(config, other.resolve("testigo.yaml"), other), cwd = other).warnings
+
+        assertTrue(warnings.any { it == "No existe la ruta de flows: flows. Hay flows en .maestro: pon esa carpeta en flows de testigo.yaml, o en --flows" }, warnings.toString())
     }
 }

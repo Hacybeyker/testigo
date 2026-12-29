@@ -282,6 +282,15 @@ class RedactorTest {
     }
 
     @Test
+    fun `un campo que ya venia enmascarado no tapa el que tiene adentro o despues`() {
+        for (text in listOf(
+            "<token>***\n<password>S3cret-9</password></token>",
+            "<string name=\"token\">***\n<item name=\"password\">S3cret-9</item></string>",
+            "Content-Disposition: form-data; name=\"token\"\r\n\r\n***\nContent-Disposition: form-data; name=\"password\"\r\n\r\nS3cret-9",
+        )) all.hides(text, "S3cret-9")
+    }
+
+    @Test
     fun `un multipart bien enmascarado no es un hallazgo en network txt, que lleva sangria`() {
         val body = "--x\nContent-Disposition: form-data; name=\"email\"\n\nqa@test.com\n--x\nContent-Disposition: form-data; name=\"pin\"\n\n\n--x--"
         val file = all.text(body).lines().joinToString("\n") { "  $it" } + "\n\nResponse headers\n  Content-Type: text/plain\n"
@@ -307,9 +316,9 @@ class RedactorTest {
             assertEquals(1, redactor.leaks(text.replace("hola", "hola $word")).size, word)
             assertEquals(1, redactor.leaks(har.replace("a.b/c", "a.b/$word")).size, word)
         }
-        val notes = "Request headers\n  (ninguno registrado)\n\nResponse body (image/png)\n  (imagen: no se incluye)\n\nRequest body\n  (binario: Chucker no lo guarda como texto)\n\nResponse body\n  (vacío)\n"
-        val comments = """{"content":{"comment":"imagen: no se incluye en el HAR"},"postData":{"comment":"cuerpo binario: Chucker no lo guarda como texto"}}"""
-        for (word in listOf("vacío", "ninguno", "imagen", "binario", "texto", "incluye")) {
+        val notes = "Request headers\n  (ninguno registrado)\n\nResponse body (image/png)\n  (imagen: no se incluye)\n\nRequest body\n  (no se guardó como texto: 9 bytes)\n\nResponse body\n  (vacío)\n"
+        val comments = """{"content":{"comment":"imagen: no se incluye en el HAR"},"postData":{"comment":"no se guardó como texto"}}"""
+        for (word in listOf("vacío", "ninguno", "imagen", "guardó", "texto", "incluye")) {
             val redactor = Redactor(RedactRules.NONE, mapOf("TIPO" to word))
             assertEquals(emptyList<Finding>(), redactor.leaks(notes) + redactor.leaks(comments), word)
             assertEquals(1, redactor.leaks("$notes\n  hay $word").size, word)
@@ -554,5 +563,14 @@ class RedactorTest {
         assertEquals("don't Login(user=qa, password=***, ok=true)", all.hides("don't Login(user=qa, password=ab' cd ef, ok=true)", "cd", "ef"))
         assertEquals("5\" Cookie: ***", all.hides("5\" Cookie: a=\"abc\"; b=xyz", "abc", "xyz"))
         assertEquals("log('Cookie: ***')", all.hides("log('Cookie: sid=abc')", "abc"))
+    }
+
+    @Test
+    fun `el estado, la duracion y el numero de paso de network-steps no son el valor de una variable`() {
+        val redactor = Redactor(RedactRules.DEFAULT, mapOf("COD" to "404", "MS" to "114", "PASO" to "12", "RUTA" to "perfil"))
+        val own = "  paso 12 · tapOn \"Guardar\" · +12.0 s · 0.4 s · 1 llamada\n    #3 PUT /v1/pagos → 404 · 114 ms · +114 ms · error\n"
+
+        assertEquals(emptyList<Finding>(), redactor.leaks(own))
+        assertEquals(listOf(Finding(1, "variable COD"), Finding(2, "variable RUTA")), redactor.leaks("paso 12 · tapOn \"404\" · +12.0 s\n#3 PUT /v1/perfil → 404"))
     }
 }

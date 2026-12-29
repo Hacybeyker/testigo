@@ -1,5 +1,6 @@
 package testigo
 
+import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.PrintHelpMessage
 import com.github.ajalt.clikt.core.UsageError
@@ -11,26 +12,35 @@ import testigo.cli.InitCommand
 import testigo.cli.ListCommand
 import testigo.cli.RunCommand
 import testigo.cli.SetupCommand
+import testigo.process.Cleanup
 import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
     // En el orden en que se usan: preparar la máquina, crear la suite, revisar, ver los flows y ejecutar.
     val command = TestigoCommand().subcommands(SetupCommand(), InitCommand(), DoctorCommand(), ListCommand(), RunCommand())
-    // Lo mismo que hace `main()` de Clikt, salvo los códigos de salida (ver exitCode) y los errores fuera de Clikt.
-    try {
-        command.parse(args)
-    } catch (e: CliktError) {
-        command.echoFormattedHelp(e)
-        exitProcess(exitCode(e))
-    } catch (e: TestigoException) {
-        // Un problema esperado (adb que no responde, un archivo que falta) en medio de un comando: sin stacktrace.
-        System.err.println("Error: ${e.message}")
-        exitProcess(e.exitCode.code)
-    } catch (e: Exception) {
-        System.err.println("Error inesperado del runner (no es un fallo de tus flows): $e")
-        e.printStackTrace()
-        exitProcess(ExitCode.ENVIRONMENT.code)
-    }
+    val code = execute(command, args)
+    if (code != ExitCode.OK.code) exitProcess(code)
+}
+
+/** Lo mismo que hace `main()` de Clikt, salvo los códigos de salida (ver [exitCode]) y los errores fuera de Clikt. */
+internal fun execute(command: CliktCommand, args: Array<String>): Int = try {
+    command.parse(args)
+    ExitCode.OK.code
+} catch (e: CliktError) {
+    command.echoFormattedHelp(e)
+    exitCode(e)
+} catch (e: TestigoException) {
+    Cleanup.settle()
+    // Un problema esperado (adb que no responde, un archivo que falta) en medio de un comando: sin stacktrace.
+    System.err.println("Error: ${e.message}")
+    e.exitCode.code
+} catch (e: Throwable) {
+    // Con Ctrl+C, lo que falla es por el cierre: no es un error que mostrar, y el código es el de la señal.
+    Cleanup.settle()
+    // También los Error (sin memoria, una librería nativa que no carga): la JVM saldría con 1, que es «un flow falló».
+    System.err.println("Error inesperado del runner (no es un fallo de tus flows): $e")
+    e.printStackTrace()
+    ExitCode.ENVIRONMENT.code
 }
 
 /**
