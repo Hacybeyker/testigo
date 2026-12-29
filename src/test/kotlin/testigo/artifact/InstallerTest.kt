@@ -202,6 +202,9 @@ class InstallerTest {
         tools.locale = "es-PE"
         assertEquals(listOf(InstallOutcome.UPDATED, InstallOutcome.UNCHANGED), listOf(run(), run()), "el AAB trae textos por idioma")
 
+        tools.sdkRuntime = ""
+        assertEquals(InstallOutcome.UNCHANGED, run(), "es el mismo dispositivo, aunque bundletool esta vez no diga sdkRuntime")
+
         assertEquals(3, tools.count("bundletool", "build-apks"))
         assertTrue(tools.commands.filter { "install-apks" in it }.all { "--allow-test-only" in it }, "como adb install -t")
     }
