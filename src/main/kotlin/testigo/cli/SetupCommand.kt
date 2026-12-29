@@ -164,10 +164,9 @@ class SetupFlow(
         out(DoctorRenderer.section(DoctorSection("Así quedó", SetupPlan.checks(after))).trimEnd())
         results.filterNotNull().forEach(out)
         if (terminalConfigured) {
-            val profile = after.shell.profile
             out(
-                if (profile != null) {
-                    "\nAbre una terminal nueva (o ejecuta: source ${ShellEnv.display(profile, after.shellHome)}) para usar testigo, maestro y adb desde cualquier carpeta."
+                if (after.shell.profile != null) {
+                    "\nAbre una terminal nueva (o ejecuta: ${ShellEnv.loadCommand(after.shell, after.shellHome)}) para usar testigo, maestro y adb desde cualquier carpeta."
                 } else {
                     "\nAbre una terminal nueva para usar testigo, maestro y adb desde cualquier carpeta."
                 },
@@ -267,13 +266,9 @@ class SetupFlow(
                 add("  · escribe ${ShellEnv.display(action.shell.envFile, s.shellHome)}:")
                 SetupPlan.rendered(s, entries).lines().filter { it.isNotBlank() && !it.startsWith("#") }.forEach { add("      $it") }
                 action.shell.profile?.let { profile ->
-                    val backup = if (s.profileText != null && !ShellEnv.hasBlock(s.profileText)) {
-                        " (antes guarda una copia en ${ShellEnv.display(profile, s.shellHome)}${ShellEnv.BACKUP_SUFFIX})"
-                    } else {
-                        ""
-                    }
-                    if (!ShellEnv.hasBlock(s.profileText)) {
-                        add("  · agrega al final de ${ShellEnv.display(profile, s.shellHome)}$backup:")
+                    if (!ShellEnv.hasBlock(s.profileText, s.profileBlock)) {
+                        val backup = if (s.profileText != null) " (antes guarda una copia al lado, ${ShellEnv.shortName(profile)}${ShellEnv.BACKUP_SUFFIX})" else ""
+                        add("  · deja este bloque en ${ShellEnv.display(profile, s.shellHome)}$backup:")
                         ShellEnv.block(action.shell.envFile, s.shellHome).lines().forEach { add("      $it") }
                     }
                 }
@@ -338,9 +333,13 @@ class SetupFlow(
             return alternatives(state, shown)
         }
         when {
-            result.profileChanged && result.backup != null -> out("  ✔ $shown (copia del original en ${ShellEnv.display(result.backup, state.shellHome)})")
+            result.profileChanged && result.backup != null -> out("  ✔ $shown (copia de como estaba en ${ShellEnv.display(result.backup, state.shellHome)})")
             result.profileChanged -> out("  ✔ $shown")
             else -> out("  ✔ $shown ya lo cargaba")
+        }
+        if (!ShellEnv.readsProfile(state.shell.kind, state.env)) {
+            return "\nTu terminal (${state.env["SHELL"]?.substringAfterLast('/')}) no lee $shown: copia las variables de " +
+                "${ShellEnv.display(result.envFile, state.shellHome)} a su archivo de inicio, con su sintaxis. Sin ellas testigo también funciona, con su ruta completa."
         }
         terminalConfigured = true
         return null

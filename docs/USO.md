@@ -160,9 +160,10 @@ Lo que se descarga queda primero en una carpeta temporal junto a su destino; si 
 | bash en macOS | `~/.bash_profile`, o el `~/.bash_login` o `~/.profile` que ya uses |
 | bash en Linux | `~/.bashrc` |
 | fish | ninguno: el entorno va en `~/.config/fish/conf.d/testigo.fish`, que fish carga solo |
-| otra | `~/.profile` |
+| sh, dash, ksh | `~/.profile` |
+| otra (tcsh, nu, PowerShell) | `~/.profile`, que no lee: `testigo setup` avisa que hay que copiar las variables a mano |
 
-`env.sh` define solo lo que falta en tu terminal: `JAVA_HOME` si `bin/testigo` tuvo que buscar Java, `ANDROID_HOME` si no estaba, las cuatro variables `MAESTRO_*` de la [política local-only](#política-local-only), y en el PATH las carpetas de `maestro`, `adb` y `testigo` que falten, sin repetirlas. Para `testigo`, si es la versión activa de `install.sh`, la carpeta es `~/.testigo/cli/current/bin`, que sigue a cada actualización sin otro `testigo setup`; si no, la `bin/` de esa instalación. Al volver a ejecutarse, conserva lo que ya manejaba y actualiza las rutas. La primera vez que cambia el perfil guarda una copia en `<perfil>.testigo-backup`. Para quitarlo todo, borra el bloque del perfil y `~/.testigo/env.sh`.
+`env.sh` define solo lo que falta en tu terminal: `JAVA_HOME` si `bin/testigo` tuvo que buscar Java, `ANDROID_HOME` si no estaba, las cuatro variables `MAESTRO_*` de la [política local-only](#política-local-only), y en el PATH las carpetas de `maestro`, `adb` y `testigo` que falten, sin repetirlas. Para `testigo`, si es la versión activa de `install.sh`, la carpeta es `~/.testigo/cli/current/bin`, que sigue a cada actualización sin otro `testigo setup`; si no, la `bin/` de esa instalación. Al volver a ejecutarse, conserva lo que ya manejaba y actualiza las rutas. Antes de cambiar el perfil guarda una copia: la primera, en `<perfil>.testigo-backup`; las siguientes llevan la fecha. Para quitarlo todo, borra el bloque del perfil y `~/.testigo/env.sh`.
 
 **Sin poder editar el perfil.** Si el perfil no se puede escribir, `testigo setup` lo dice y deja `~/.testigo/env.sh`: se carga con `. ~/.testigo/env.sh` en cada terminal o desde otro archivo de inicio. `testigo` también funciona sin nada de eso: encuentra Java, Maestro y el SDK en sus carpetas por defecto aunque no estén en el PATH.
 

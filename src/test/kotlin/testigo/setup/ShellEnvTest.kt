@@ -1,6 +1,7 @@
 package testigo.setup
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -86,5 +87,40 @@ class ShellEnvTest {
         val moved = ShellEnv.upsert("$once# mío\n", other)
         assertEquals("$original\n\n$other\n# mío\n", moved, "lo de después del bloque se conserva")
         assertEquals("$block\n", ShellEnv.upsert(null, block))
+    }
+
+    @Test
+    fun `si a un bloque le falta la marca final no se lleva lo que sigue`() {
+        val block = ShellEnv.block(home.resolve(".testigo/env.sh"), home)
+        val open = "${block.removeSuffix(ShellEnv.END)}alias dos=2\n"
+
+        val once = ShellEnv.upsert(open, block)
+        val moved = ShellEnv.upsert(once, ShellEnv.block(tmp.resolve("otro/env.sh"), home))
+
+        assertTrue(once.startsWith(open), once)
+        assertTrue(moved.startsWith(open), moved)
+        assertEquals(once, ShellEnv.upsert(once, block))
+        assertEquals("${ShellEnv.END}\n\n$block\n", ShellEnv.upsert("${ShellEnv.END}\n", block), "un final suelto no es un bloque")
+    }
+
+    @Test
+    fun `un bloque comentado o que carga otra carpeta no cuenta`() {
+        val block = ShellEnv.block(home.resolve(".testigo/env.sh"), home)
+
+        assertTrue(ShellEnv.hasBlock("alias a=b\n$block\n", block))
+        listOf(null, "alias a=b\n", block.replace("[ -f", "# [ -f"), ShellEnv.block(tmp.resolve("otro/env.sh"), home)).forEach {
+            assertFalse(ShellEnv.hasBlock(it, block), "$it")
+        }
+    }
+
+    @Test
+    fun `cada terminal dice cómo cargar su perfil`() {
+        fun detect(shell: String) = ShellEnv.detect(mapOf("SHELL" to shell), home, home.resolve(".testigo"), "Linux")
+
+        assertEquals("source ~/.zshrc", ShellEnv.loadCommand(detect("/bin/zsh"), home))
+        assertEquals(". ~/.profile", ShellEnv.loadCommand(detect("/bin/dash"), home), "en un sh, source no existe")
+        val reads = listOf("/bin/zsh", "/bin/sh", "/bin/dash", "/bin/ksh", "", "/bin/tcsh", "/usr/bin/nu", "/usr/bin/pwsh")
+            .associateWith { ShellEnv.readsProfile(detect(it).kind, mapOf("SHELL" to it)) }
+        assertEquals(setOf("/bin/tcsh", "/usr/bin/nu", "/usr/bin/pwsh"), reads.filterValues { !it }.keys)
     }
 }

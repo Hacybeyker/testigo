@@ -182,6 +182,35 @@ class SetupFlowTest {
     }
 
     @Test
+    fun `el perfil queda byte por byte igual fuera del bloque, y cada cambio deja su copia`() {
+        val profile = home.createDirectories().resolve(".zshrc")
+        val latin = "# a".toByteArray() + 0xF1.toByte() + "o\nbindkey \"".toByteArray() + 0xE1.toByte() + "\" up-line\n".toByteArray()
+        profile.writeBytes(latin)
+
+        flow(asker = null).run(SetupMode.YES)
+
+        val first = profile.readBytes()
+        assertArrayEquals(latin, first.copyOf(latin.size))
+        assertTrue("Lo agregó `testigo setup`" in String(first), "el bloque va en UTF-8")
+        assertArrayEquals(latin, home.resolve(".zshrc.testigo-backup").readBytes())
+
+        output.clear()
+        flow(asker = null).run(SetupMode.YES)
+        assertArrayEquals(first, profile.readBytes(), "la segunda vez no cambia nada")
+
+        // El usuario comentó la línea del bloque: no carga nada, así que hay que rehacerlo.
+        val commented = String(first, Charsets.ISO_8859_1).replace("[ -f", "# [ -f").toByteArray(Charsets.ISO_8859_1)
+        profile.writeBytes(commented)
+        output.clear()
+        flow(asker = null).run(SetupMode.YES)
+        assertArrayEquals(first, profile.readBytes(), output.joinToString("\n"))
+        assertArrayEquals(latin, home.resolve(".zshrc.testigo-backup").readBytes(), "la copia del original no se pisa")
+        val copy = home.listDirectoryEntries(".zshrc.testigo-backup-*").single()
+        assertArrayEquals(commented, copy.readBytes())
+        assertTrue(output.any { "copia de como estaba en ~/${copy.fileName}" in it }, output.joinToString("\n"))
+    }
+
+    @Test
     fun `una carpeta donde no se puede escribir no impide hacer lo demás`() {
         home.createDirectories().resolve(".maestro").writeText("un archivo, no una carpeta")
 

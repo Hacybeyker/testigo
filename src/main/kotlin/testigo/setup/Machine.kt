@@ -86,6 +86,9 @@ data class MachineState(
     fun commandOnPath(name: String): Boolean = pathDirs.any { it.resolve(name).let { file -> file.isRegularFile() && file.isExecutable() } }
 
     fun show(path: Path): String = path.tilde(home)
+
+    /** El bloque que carga el entorno, como se compara con [profileText]. */
+    val profileBlock: String get() = ShellEnv.raw(ShellEnv.block(shell.envFile, shellHome))
 }
 
 object Machine {
@@ -151,7 +154,7 @@ object Machine {
             env = env,
             shell = shell,
             envFileText = shell.envFile.readOrNull(),
-            profileText = shell.profile?.readOrNull(),
+            profileText = shell.profile?.let { profile -> runCatching { ShellEnv.readProfile(profile) }.getOrNull() },
             cmdlineTools = CommandLineTools.download(osName, arch),
             skill = ClaudeSkill.inspect(env, home, appHome),
             pathBin = pathBin(appHome, state),
@@ -346,7 +349,7 @@ object SetupPlan {
 
     /** El entorno generado ya es el que corresponde y el perfil lo carga. */
     fun terminalUpToDate(s: MachineState, entries: List<EnvEntry>): Boolean =
-        s.envFileText == rendered(s, entries) && (s.shell.profile == null || ShellEnv.hasBlock(s.profileText))
+        s.envFileText == rendered(s, entries) && (s.shell.profile == null || ShellEnv.hasBlock(s.profileText, s.profileBlock))
 
     private fun terminalPending(s: MachineState, entries: List<EnvEntry>): Boolean {
         if (entries.isEmpty()) return false
@@ -384,6 +387,7 @@ object SetupPlan {
             ?: return Check("Maestro", CheckStatus.WARN, "versión desconocida · ${s.show(maestro)}", "Prueba `maestro --version`.")
         val from = s.wantedFrom?.let { "su ${it.fileName}" }
         return when {
+            unknown != null -> Check("Maestro", CheckStatus.WARN, "$installed · ${s.show(maestro)}, pero $unknown")
             from != null && installed != s.wantedMaestro && !s.maestroManaged -> Check(
                 "Maestro",
                 CheckStatus.WARN,
@@ -471,10 +475,13 @@ object SetupPlan {
                 "Terminal",
                 CheckStatus.WARN,
                 "configurada en ${ShellEnv.display(profile, s.shellHome)}, pero esta terminal se abrió antes",
-                "Abre una terminal nueva o ejecuta: source ${ShellEnv.display(profile, s.shellHome)}",
+                "Abre una terminal nueva o ejecuta: ${ShellEnv.loadCommand(s.shell, s.shellHome)}",
             )
             missing.isNotEmpty() -> Check("Terminal", CheckStatus.WARN, "falta " + missing.map { it.label }.distinct().joinToString(", "))
-            terminalPending(s, entries) -> Check("Terminal", CheckStatus.WARN, "${ShellEnv.display(s.shell.envFile, s.shellHome)} está desactualizado")
+            terminalPending(s, entries) -> {
+                val stale = if (s.envFileText != rendered(s, entries)) "${ShellEnv.display(s.shell.envFile, s.shellHome)} está desactualizado" else "${ShellEnv.display(profile, s.shellHome)} no lo carga"
+                Check("Terminal", CheckStatus.WARN, stale)
+            }
             else -> Check("Terminal", CheckStatus.OK, "las variables y el PATH que usa testigo ya están (${s.shell.kind.label})")
         }
     }
