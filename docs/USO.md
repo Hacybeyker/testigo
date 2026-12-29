@@ -289,7 +289,7 @@ Con filtros, la primera línea dice cuántos quedan: `Flows · flows/ (flows en 
 
 ## Configuración del proyecto (`testigo.yaml`)
 
-Todo lo que cambia entre apps vive aquí; el runner no conoce ningún negocio. Una clave desconocida (un typo) es un error, no se ignora.
+Todo lo que cambia entre apps vive aquí; el runner no conoce ningún negocio. Una clave o un valor que no va es un error, no se ignora: el mensaje dice la línea, qué se acepta ahí y, si parece un error de tipeo, cuál querías escribir.
 
 ```yaml
 version: 1                       # versión del formato; si falta, 1

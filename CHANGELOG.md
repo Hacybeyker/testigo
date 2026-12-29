@@ -7,6 +7,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 ### Agregado
 
 - Si un flow supera el tiempo máximo, el motivo dice en qué paso se quedó (`Assert that "Mi cuenta" is visible`), o que Maestro no llegó a ejecutar ninguno.
+- Los errores de `testigo.yaml` salen en español, con lo que se acepta en ese lugar y, si parece un error de tipeo, la sugerencia: «no existe la clave «netwrok». ¿Querías escribir network?».
 
 ### Cambiado
 

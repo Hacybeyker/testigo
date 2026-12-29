@@ -37,7 +37,7 @@ object ConfigLoader {
         return try {
             yaml.decodeFromString(ProjectConfig.serializer(), text)
         } catch (e: YamlException) {
-            throw TestigoException("$origin, línea ${e.line}, columna ${e.column}: ${e.message}")
+            throw TestigoException("$origin, línea ${e.line}, columna ${e.column}: ${ConfigErrors.explain(e)}")
         } catch (e: SerializationException) {
             throw TestigoException("$origin: ${e.message}")
         }
