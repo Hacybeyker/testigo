@@ -24,6 +24,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Si el dispositivo se desconecta o `adb` deja de contestar al terminar un flow, la corrida ya no pierde el resumen ni los resultados de los flows anteriores: anota qué evidencia faltó (`logs_note` y `video_note`, nuevos en `metadata.json`) y sigue, o se detiene con código 2 si ya no puede empezar el siguiente. El mensaje nombra el comando de `adb` que no contestó, no el dispositivo.
 - Dos flows ya no comparten carpeta de evidencia: pasaba con nombres que solo cambian en las mayúsculas (`Login` y `login`, que en macOS son la misma carpeta) o cuando uno ya se llama como el sufijo del otro (`a`, `a`, `a-2`), y el segundo borraba la evidencia del primero.
 - Con `--keep-raw`, la evidencia vuelve a traer `network-steps.txt`.
+- Después de un flow cortado por el tiempo máximo, los siguientes ya no fallan con `Device server died`, tampoco los de otra corrida: `testigo` le pide a Maestro que se cierre en vez de matarlo, así que suelta el dispositivo.
 
 ## 0.4.0 - 2026-11-09
 

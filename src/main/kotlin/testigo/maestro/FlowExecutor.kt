@@ -154,11 +154,16 @@ class FlowExecutor(
     private val keepRaw: Boolean = false,
     /** Tiempo máximo de cada flow: pasado ese tiempo se corta Maestro y el flow falla. */
     private val timeout: Duration = MaestroCli.DEFAULT_TIMEOUT,
+    /** Lo que se espera antes del flow siguiente si a Maestro hubo que matarlo. */
+    private val sessionTtl: Duration = MaestroCli.SESSION_TTL,
     /** null: no se revisa el dispositivo. Si no, se revisa antes y después de cada flow. */
     private val guard: DeviceGuard? = null,
     private val now: () -> LocalDateTime = LocalDateTime::now,
     private val progress: (String) -> Unit = {},
 ) {
+    /** Al último Maestro hubo que matarlo: su sesión sigue anotada en el dispositivo por un rato. */
+    private var heldSession = false
+
     /**
      * [appId] se usa en el wrapper de video cuando el flow no lo declara. [runSuffix] va después de la fecha en el
      * nombre de la carpeta de la corrida (ticket y commit). Con [repeat] mayor a 1, la lista entera corre esas veces, ronda
@@ -180,6 +185,7 @@ class FlowExecutor(
         val names = uniqueNames(flows)
         val redactor = rules?.let { Redactor(it, env) } ?: Redactor.NONE
         val total = flows.size * repeat
+        heldSession = false
         val results = mutableListOf<FlowResult>()
         var aborted: String? = null
         // Tras un timeout o un reinicio, el driver de Maestro puede haber quedado a medias: el flow siguiente lo reinstala.
@@ -191,6 +197,11 @@ class FlowExecutor(
                 val position = (attempt - 1) * flows.size + index + 1
                 val round = if (repeat > 1) " · ronda $attempt de $repeat" else ""
                 progress("▶ $name ($position/$total$round)")
+                if (heldSession) {
+                    progress("  ! Maestro no se cerró al cortarlo: espero ${format(sessionTtl)} a que suelte el dispositivo")
+                    Thread.sleep(sessionTtl.inWholeMilliseconds)
+                    heldSession = false
+                }
                 val check = guard?.beforeFlow()
                 check?.notes?.forEach { progress("  ! $it") }
                 if (check?.problem != null) {
@@ -285,6 +296,7 @@ class FlowExecutor(
         }
         Cleanup.stopIfClosing()
         val duration = (System.nanoTime() - started).nanoseconds
+        heldSession = outcome.forced
         val restartedDuring = guard?.restartedDuringFlow() == true
         // El flow ya corrió: si adb deja de contestar al guardar su evidencia, falta esa parte y se anota, pero el resultado de
         // este flow y los de los anteriores no se pierden.
