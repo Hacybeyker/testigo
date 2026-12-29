@@ -217,7 +217,7 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
 
             private fun env(map: TreeMap) {
                 for ((key, value) in map.entries) {
-                    if (value is TreeScalar && isSecretName(key.text) && isLiteral(value.text)) {
+                    if (value is TreeScalar && isSecretName(key.text) && (isLiteral(value.text) || hasLiteralFallback(value.text))) {
                         add(
                             value,
                             PolicyRule.CREDENTIAL,
@@ -276,6 +276,8 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
         /** Texto de un selector que indica un campo de contraseña, PIN, token… */
         private val SECRET_FIELD =
             Regex("password|passwd|passcode|contrase|clave|secret|token|(^|[^a-z])(pass|pwd|pin|otp|cvv|cvc)([^a-z]|$)")
+        private val FALLBACK_SYMBOLS = setOf("|", "||", "?", "??", ":")
+        private val COMPARISONS = setOf("=", "==", "===", "!", "!=", "!==")
         private val SELECTOR_KEYS = setOf("id", "text", "label")
 
         private val TOKEN_PATTERNS = listOf(
@@ -297,6 +299,16 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
         }
 
         fun isLiteral(text: String): Boolean = text.isNotBlank() && !text.contains("\${")
+
+        /** `${PASSWORD || 'Secreta123'}`: un texto fijo que la expresión puede devolver tal cual. */
+        fun hasLiteralFallback(text: String): Boolean = JsExpressions.extract(text).any { expression ->
+            val tokens = runCatching { JsTokenizer.tokenize(expression) }.getOrDefault(emptyList())
+            tokens.withIndex().any { (i, token) ->
+                token.kind == JsToken.Kind.STRING && token.text.isNotBlank() &&
+                    (i == 0 || tokens[i - 1].let { it.kind == JsToken.Kind.PUNCT && it.text in FALLBACK_SYMBOLS }) &&
+                    tokens.getOrNull(i + 1)?.text !in COMPARISONS
+            }
+        }
 
         private fun secretSelector(selector: TreeNode): String? {
             val texts = when (selector) {

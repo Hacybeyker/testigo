@@ -164,6 +164,21 @@ class FlowLinterTest {
     }
 
     @Test
+    fun `un texto fijo como respaldo de una credencial tambien es violacion`() {
+        fun password(value: String): List<PolicyViolation> =
+            lint(file("flows/caso.yaml", "appId: com.empresa.app\nenv:\n  PASSWORD: \"$value\"\n---\n- back")).violations
+
+        for (value in listOf("\${PASSWORD || 'Secreta123'}", "\${PASSWORD ?? 'Secreta123'}", "\${CI ? PASSWORD : 'Secreta123'}", "\${'Secreta123'}")) {
+            val violation = password(value).single()
+            assertEquals(PolicyRule.CREDENTIAL, violation.rule, value)
+            assertFalse("Secreta123" in violation.message, violation.message)
+        }
+        for (value in listOf("\${PASSWORD}", "\${PASSWORD || ''}", "\${output['clave']}", "\${ENTORNO == 'qa' ? CLAVE_QA : CLAVE_DEV}", "\${'qa' === ENTORNO ? A : B}")) {
+            assertEquals(emptyList<PolicyViolation>(), password(value), value)
+        }
+    }
+
+    @Test
     fun `texto fijo en un campo de contrasena es violacion`() {
         val flow = file(
             "flows/caso.yaml",
