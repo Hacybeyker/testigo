@@ -5,7 +5,8 @@
 # Uso: maestro-local.sh hierarchy --compact
 #      maestro-local.sh check-syntax flows/x/caso.yaml
 #      maestro-local.sh test flows/x/exploracion.yaml
-# Códigos de salida: el de Maestro; 2 si no está instalado o falta el comando; 3 si el comando no es local.
+# Códigos de salida: el de Maestro; 2 si no está instalado, falta el comando o testigo no pudo revisar el flow; 3 si el
+# comando no es local o el flow no cumple la política.
 set -euo pipefail
 
 blocked() {
@@ -15,21 +16,31 @@ blocked() {
 }
 
 command=""
-skip=""
+previous=""
+review=(run --dry-run) # lo que `testigo` revisa antes de un `test`
+flows=""
 for arg in "$@"; do
-  if [ -n "$skip" ]; then
-    skip=""
+  # Todos los argumentos, también el valor de una opción: Maestro abre un @archivo esté donde esté.
+  case "$arg" in
+    @*) blocked "$arg" ;;
+    --analyze* | --api-key* | --apiKey* | --api-url* | --apiUrl*) blocked "$arg" ;;
+  esac
+  option="$previous"
+  previous="$arg"
+  if [ -n "$command" ]; then
+    case "$option" in -e | --env) review+=(--env "$arg"); continue ;; esac
+    case "$arg" in
+      --env=*) review+=(--env "${arg#--env=}") ;;
+      -e?*) review+=(--env "${arg#-e}") ;;
+      -*) ;;
+      *) if [ -e "$arg" ]; then review+=(--flows "$arg"); flows=1; fi ;;
+    esac
     continue
   fi
-  case "$arg" in
-    # Un archivo de argumentos: Maestro lo abre y puede traer cualquier comando.
-    @*) blocked "$arg" ;;
-    --analyze* | --api-key* | --api-url*) blocked "$arg" ;;
-  esac
-  [ -z "$command" ] || continue
+  case "$option" in --device | --udid | --platform | -p) continue ;; esac
   case "$arg" in
     hierarchy | check-syntax | test | --version | -v | --help | -h) command="$arg" ;;
-    --device | --udid | --platform | -p) skip=1 ;;
+    --device | --udid | --platform | -p) ;;
     --device=* | --udid=* | --platform=* | --verbose | --no-ansi) ;;
     *) blocked "$arg" ;;
   esac
@@ -37,6 +48,21 @@ done
 if [ -z "$command" ]; then
   echo "Falta el comando: hierarchy, check-syntax, test o --version." >&2
   exit 2
+fi
+
+# `test` ejecuta el flow, con su JavaScript: antes pasa por la misma política que `testigo run`.
+if [ "$command" = test ]; then
+  if [ -z "$flows" ]; then
+    echo "No encuentro el flow que pide test." >&2
+    exit 2
+  fi
+  code=0
+  output=$(testigo "${review[@]}" 2>&1) || code=$?
+  if [ "$code" -ne 0 ]; then
+    printf '%s\n' "$output" | tail -n 20 >&2
+    echo "maestro-local.sh no ejecuta el flow: testigo run --dry-run terminó con código $code. Córrelo desde la suite." >&2
+    exit "$code"
+  fi
 fi
 
 for var in $(env | sed -n 's/^\(MAESTRO_CLI_AI_[A-Za-z0-9_]*\)=.*/\1/p'); do

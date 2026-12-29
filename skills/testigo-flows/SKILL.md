@@ -61,7 +61,7 @@ Todo lo que lees queda en la conversación y se vuelve a enviar en cada paso. Le
 - **Corridas:** `testigo run --flows <flow> 2>&1 | sed -n '/^Flows$/,$p;/^Error/p;/^Usage/p'`: solo el resultado, sin el plan, pero con los errores. Si no sale nada, la corrida no empezó: revisa las opciones. Varios flows van con `--flows a --flows b`, no `--flows a b`.
 - **Errores:** las líneas que explican el fallo (`grep -m5 -E 'Failure|Exception|Error'`), nunca el stack trace entero.
 - **Dispositivo:** pide el dato puntual (`adb shell settings get global airplane_mode_on`). Nunca `dumpsys` ni `getprop` completos: gastan contexto y exponen datos del equipo y de su red.
-- **Moverte por la app al explorar:** toca el centro de los `bounds` que te dio `pantalla.py` (`adb shell input tap X Y`), nunca coordenadas a ojo. Para varios pasos, un flow temporal con `maestro-local.sh test`.
+- **Moverte por la app al explorar:** toca el centro de los `bounds` que te dio `pantalla.py` (`adb shell input tap X Y`), nunca coordenadas a ojo. Para varios pasos, un flow temporal con `maestro-local.sh test`, desde la suite: antes lo revisa `testigo run --dry-run`.
 - **Comandos en zsh:** no guardes un comando en una variable para ejecutarlo después (`M="bash x.sh"; $M ...`): zsh no separa las palabras y falla. Escribe el comando completo.
 
 ## Fase 1. Descubrir: el mapa de la app

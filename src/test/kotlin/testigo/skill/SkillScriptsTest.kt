@@ -26,6 +26,10 @@ class SkillScriptsTest {
 
     private val scripts: Path = Path.of("skills/testigo-flows/scripts").toAbsolutePath()
     private val calls get() = tmp.resolve("llamadas.txt")
+    private val reviewed get() = tmp.resolve("revisado.txt")
+
+    /** Con qué termina `testigo run --dry-run`. */
+    private var policyCode = 0
 
     private fun tool(name: String, body: String) {
         tmp.resolve("bin").createDirectories().resolve(name).also { it.writeText("#!/bin/sh\n$body\n") }.toFile().setExecutable(true)
@@ -49,11 +53,13 @@ class SkillScriptsTest {
     private fun maestro(vararg args: String): Pair<Int, String> {
         calls.deleteIfExists()
         tool("maestro", "echo \"$*\" > '$calls'")
+        tool("testigo", "echo \"$*\" > '$reviewed'; exit $policyCode")
         return run(listOf("bash", scripts.resolve("maestro-local.sh").toString()) + args)
     }
 
     @Test
     fun `maestro-local deja pasar solo lo que no sale de la maquina`() {
+        tmp.resolve("flows").createDirectories().resolve("a.yaml").writeText("appId: x\n---\n- back\n")
         val local = listOf(
             listOf("hierarchy", "--compact"), listOf("check-syntax", "flows/a.yaml"), listOf("--version"),
             listOf("--device", "emulator-5554", "test", "-e", "A=cloud", "flows/a.yaml"), listOf("--udid=x", "--verbose", "hierarchy"),
@@ -66,7 +72,8 @@ class SkillScriptsTest {
 
         val external = listOf(
             listOf("cloud", "app.apk", "flows"), listOf("record", "x.yaml"), listOf("login"), listOf("studio"), listOf("--device", "x", "cloud"),
-            listOf("test", "--analyze", "x.yaml"), listOf("test", "x.yaml", "--api-key=k"), listOf("test", "--api-url", "https://x"), listOf("@argumentos"),
+            listOf("test", "--analyze", "x.yaml"), listOf("test", "x.yaml", "--api-key=k"), listOf("test", "--api-url", "https://x"),
+            listOf("test", "--apiKey=k"), listOf("test", "--apiUrl", "https://x"), listOf("@argumentos"), listOf("--device", "@argumentos", "test"),
         )
         for (args in external) {
             val (code, out) = maestro(*args.toTypedArray())
@@ -74,6 +81,22 @@ class SkillScriptsTest {
             assertFalse(calls.exists(), "$args no debe llegar a Maestro")
         }
         assertEquals(2, maestro().first)
+    }
+
+    @Test
+    fun `maestro-local revisa la politica antes de ejecutar un flow`() {
+        tmp.resolve("flows").createDirectories().resolve("a.yaml").writeText("appId: x\n---\n- back\n")
+
+        assertEquals(0, maestro("test", "-e", "A=b c", "--env=C=d", "-eE=f", "flows/a.yaml").first)
+        assertEquals("run --dry-run --env A=b c --env C=d --env E=f --flows flows/a.yaml", reviewed.readText().trim())
+
+        policyCode = 3
+        val (code, out) = maestro("test", "flows/a.yaml")
+        assertEquals(3, code, out)
+        assertFalse(calls.exists(), "con una violación no llega a Maestro")
+        policyCode = 0
+        assertEquals(2, maestro("test", "flows/no.yaml").first)
+        assertFalse(calls.exists())
     }
 
     @Test
