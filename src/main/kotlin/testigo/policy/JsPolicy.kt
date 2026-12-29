@@ -20,6 +20,7 @@ internal object JsPolicy {
         "Packages" to PolicyRule.UNVERIFIABLE,
         "eval" to PolicyRule.UNVERIFIABLE,
         "Function" to PolicyRule.UNVERIFIABLE,
+        "import" to PolicyRule.UNVERIFIABLE,
     )
 
     /** Objetos a través de los cuales `x.http` sigue siendo el cliente http global. */
@@ -35,9 +36,20 @@ internal object JsPolicy {
         for ((i, token) in tokens.withIndex()) {
             when (token.kind) {
                 JsToken.Kind.IDENT -> {
+                    if (isConstructorAccess(tokens, i)) {
+                        findings += Finding(token.line, PolicyRule.UNVERIFIABLE, "`constructor` permite ejecutar código que no se puede revisar")
+                    }
                     if (isPropertyOfAnotherObject(tokens, i) || isObjectKey(tokens, i)) continue
                     when (token.text) {
                         "http" -> checkHttp(tokens, i)?.let(findings::add)
+                        // `globalThis.x` se sigue; guardarlo en una variable o usar `globalThis[…]` esconde a qué se accede.
+                        "globalThis" -> if (tokens.getOrNull(i + 1)?.text != ".") {
+                            findings += Finding(token.line, PolicyRule.UNVERIFIABLE, "uso de `globalThis` que no se puede verificar; usa el nombre directo")
+                        }
+                        // El de GraalJS ejecuta el código que recibe. Una función del script con ese nombre no.
+                        "load" -> if (tokens.getOrNull(i + 1)?.text == "(" && !declares(tokens, "load")) {
+                            findings += Finding(token.line, PolicyRule.UNVERIFIABLE, "`load` ejecuta código que no se puede revisar")
+                        }
                         in BLOCKED -> findings += Finding(
                             token.line,
                             BLOCKED.getValue(token.text),
@@ -47,7 +59,7 @@ internal object JsPolicy {
                 }
                 JsToken.Kind.STRING -> {
                     val indirect = tokens.getOrNull(i - 1)?.text == "["
-                    if (indirect && (token.text == "http" || token.text in BLOCKED)) {
+                    if (indirect && tokens.getOrNull(i - 2)?.text != "globalThis" && (token.text == "http" || token.text == "constructor" || token.text in BLOCKED)) {
                         findings += Finding(token.line, PolicyRule.UNVERIFIABLE, "acceso indirecto a `${token.text}`: no se puede verificar")
                     }
                 }
@@ -94,54 +106,37 @@ internal object JsPolicy {
     /** `{ http: 1 }`: una clave de objeto, no el cliente. */
     private fun isObjectKey(tokens: List<JsToken>, i: Int): Boolean =
         tokens.getOrNull(i + 1)?.text == ":" && tokens.getOrNull(i - 1)?.text in setOf("{", ",")
+
+    /** `x.constructor("código")`: el constructor de una función compila texto. `x.constructor.name` solo da un nombre. */
+    private fun isConstructorAccess(tokens: List<JsToken>, i: Int): Boolean =
+        tokens[i].text == "constructor" && tokens.getOrNull(i - 1)?.text == "." &&
+            !(tokens.getOrNull(i + 1)?.text == "." && tokens.getOrNull(i + 2)?.text == "name")
+
+    private fun declares(tokens: List<JsToken>, name: String): Boolean =
+        tokens.indices.any { it > 0 && tokens[it].text == name && tokens[it - 1].text in setOf("function", "var", "let", "const") }
 }
 
 /** Extrae las expresiones `${…}` de un texto del YAML: Maestro evalúa cada una como JavaScript. */
 internal object JsExpressions {
-    fun extract(text: String): List<String> {
-        val expressions = mutableListOf<String>()
-        var start = text.indexOf("\${")
-        while (start >= 0) {
-            val end = closingBrace(text, start + 2)
-            expressions += text.substring(start + 2, end)
-            start = text.indexOf("\${", end)
-        }
-        return expressions
-    }
+    /** La misma expresión de Maestro: llega hasta la última `}` antes del siguiente `$`, también si la primera ya cierra. */
+    private val EXPRESSION = Regex("""(?<!\\)\$\{([^$]*)\}""")
 
-    /** Índice de la `}` que cierra la expresión, o el final del texto si no se cierra. */
-    private fun closingBrace(text: String, from: Int): Int {
-        var depth = 0
-        var quote: Char? = null
-        var i = from
-        while (i < text.length) {
-            val c = text[i]
-            if (quote != null) {
-                if (c == '\\') i++ else if (c == quote) quote = null
-            } else {
-                when (c) {
-                    '\'', '"', '`' -> quote = c
-                    '{' -> depth++
-                    '}' -> if (depth == 0) return i else depth--
-                }
-            }
-            i++
-        }
-        return text.length
-    }
+    fun extract(text: String): List<String> = EXPRESSION.findAll(text).map { it.groupValues[1] }.toList()
 }
 
 internal class JsSyntaxException(message: String, val line: Int) : Exception(message)
 
 /** Token de JavaScript. En los textos, [text] es el valor ya sin comillas ni escapes. */
 internal data class JsToken(val kind: Kind, val text: String, val line: Int, val interpolated: Boolean = false) {
-    enum class Kind { IDENT, STRING, NUMBER, PUNCT }
+    enum class Kind { IDENT, STRING, NUMBER, REGEX, PUNCT }
 }
 
 /**
- * Tokenizador mínimo de JavaScript: separa identificadores, textos (con sus escapes), números y símbolos,
- * e ignora comentarios. El código dentro de `${…}` de una plantilla se tokeniza también.
- * No reconoce expresiones regulares literales: si una confunde al tokenizador, el script queda como no verificable.
+ * Tokenizador mínimo de JavaScript: separa identificadores, textos (con sus escapes), números, expresiones regulares y
+ * símbolos, e ignora comentarios. El código dentro de `${…}` de una plantilla se tokeniza también.
+ *
+ * Leer mal un solo carácter puede esconder el código que sigue (una comilla dentro de una regex abre un texto que no existe):
+ * donde no se distingue una regex de una división, o ante algo que no conoce, el script queda como no verificable.
  */
 internal object JsTokenizer {
     fun tokenize(code: String): List<JsToken> {
@@ -155,17 +150,23 @@ internal object JsTokenizer {
         private var pos = 0
         private var line = 1
 
+        /** Por cada `(` abierto, si lo que sigue a su `)` es una sentencia: `if (x) /re/.test(y)`. */
+        private val parentheses = ArrayDeque<Boolean>()
+
         fun scan(untilBrace: Boolean) {
             var depth = 0
             while (pos < src.length) {
                 val c = src[pos]
                 when {
                     c == '\n' -> { line++; pos++ }
-                    c.isWhitespace() -> pos++
+                    c.isWhitespace() || c == '\uFEFF' -> pos++
                     c == '/' && peek(1) == '/' -> skipLineComment()
                     c == '/' && peek(1) == '*' -> skipBlockComment()
                     c == '\'' || c == '"' -> readString(c)
                     c == '`' -> readTemplate()
+                    c == '/' && startsRegex() -> readRegex()
+                    // `<!--` y `-->` abren un comentario de línea, herencia de los navegadores.
+                    src.startsWith("<!--", pos) || src.startsWith("-->", pos) -> throw JsSyntaxException("comentario de HTML", line)
                     c.isLetter() || c == '_' || c == '$' -> readIdentifier()
                     c.isDigit() -> readNumber()
                     c == '\\' -> throw JsSyntaxException("escape fuera de un texto", line)
@@ -178,6 +179,9 @@ internal object JsTokenizer {
                             depth--
                         }
                         if (untilBrace && c == '{') depth++
+                        if (c !in SYMBOLS) throw JsSyntaxException("carácter inesperado", line)
+                        if (c == '(') parentheses.addLast(opensCondition())
+                        lastClosesCondition = c == ')' && parentheses.removeLastOrNull() == true
                         out += JsToken(JsToken.Kind.PUNCT, c.toString(), line)
                         pos++
                     }
@@ -189,7 +193,7 @@ internal object JsTokenizer {
         private fun peek(offset: Int): Char? = src.getOrNull(pos + offset)
 
         private fun skipLineComment() {
-            while (pos < src.length && src[pos] != '\n') pos++
+            while (pos < src.length && src[pos] !in LINE_ENDS) pos++
         }
 
         private fun skipBlockComment() {
@@ -200,6 +204,59 @@ internal object JsTokenizer {
             pos = end + 2
         }
 
+        /** El último `)` cierra la condición de un `if`, un `while`, un `for` o un `with`. */
+        private var lastClosesCondition = false
+
+        private fun opensCondition(): Boolean {
+            val last = out.lastOrNull() ?: return false
+            val keyword = if (last.text == "await" && out.getOrNull(out.size - 2)?.text == "for") out.size - 2 else out.size - 1
+            return isKeyword(keyword, CONDITIONS)
+        }
+
+        /** Una palabra reservada, y no una propiedad que se llama igual (`x.return`). */
+        private fun isKeyword(index: Int, words: Set<String>): Boolean =
+            out[index].kind == JsToken.Kind.IDENT && out[index].text in words && out.getOrNull(index - 1)?.text != "."
+
+        /** La `/` de [pos] empieza una expresión regular; si no, divide. Depende de lo que hay antes. */
+        private fun startsRegex(): Boolean {
+            val last = out.lastOrNull() ?: return true
+            return when (last.kind) {
+                JsToken.Kind.STRING, JsToken.Kind.NUMBER, JsToken.Kind.REGEX -> false
+                JsToken.Kind.IDENT -> {
+                    if (isKeyword(out.size - 1, CONTEXTUAL)) throw ambiguousSlash()
+                    isKeyword(out.size - 1, BEFORE_REGEX)
+                }
+                JsToken.Kind.PUNCT -> when (last.text) {
+                    ")" -> lastClosesCondition
+                    "]" -> false
+                    "}" -> throw ambiguousSlash()
+                    "+", "-" -> if (out.getOrNull(out.size - 2)?.text == last.text) throw ambiguousSlash() else true
+                    else -> true
+                }
+            }
+        }
+
+        private fun ambiguousSlash() = JsSyntaxException("no se distingue si una / divide o abre una expresión regular; ponla en una variable", line)
+
+        private fun readRegex() {
+            val start = pos
+            var inClass = false
+            pos++
+            while (true) {
+                val c = src.getOrNull(pos)
+                if (c == null || c in LINE_ENDS) throw JsSyntaxException("expresión regular sin cerrar", line)
+                pos++
+                when (c) {
+                    '\\' -> if (peek(0).let { it != null && it !in LINE_ENDS }) pos++
+                    '[' -> inClass = true
+                    ']' -> inClass = false
+                    '/' -> if (!inClass) break
+                }
+            }
+            while (pos < src.length && src[pos].isLetter()) pos++
+            out += JsToken(JsToken.Kind.REGEX, src.substring(start, pos), line)
+        }
+
         private fun readIdentifier() {
             val start = pos
             while (pos < src.length && (src[pos].isLetterOrDigit() || src[pos] == '_' || src[pos] == '$')) pos++
@@ -208,9 +265,10 @@ internal object JsTokenizer {
         }
 
         private fun readNumber() {
-            val start = pos
-            while (pos < src.length && (src[pos].isLetterOrDigit() || src[pos] == '.' || src[pos] == '_')) pos++
-            out += JsToken(JsToken.Kind.NUMBER, src.substring(start, pos), line)
+            // Exacto: en `1..constructor`, el número termina en el primer punto.
+            val number = checkNotNull(NUMBER.matchAt(src, pos)).value
+            pos += number.length
+            out += JsToken(JsToken.Kind.NUMBER, number, line)
         }
 
         private fun readString(quote: Char) {
@@ -225,7 +283,7 @@ internal object JsTokenizer {
                         pos++
                         break
                     }
-                    '\n' -> throw JsSyntaxException("texto sin cerrar", startLine)
+                    '\n', '\r' -> throw JsSyntaxException("texto sin cerrar", startLine)
                     else -> {
                         value.append(c)
                         pos++
@@ -295,6 +353,7 @@ internal object JsTokenizer {
                     line++
                 }
                 '\n' -> line++
+                '\u2028', '\u2029' -> Unit
                 else -> value.append(next)
             }
         }
@@ -307,4 +366,13 @@ internal object JsTokenizer {
             return code
         }
     }
+
+    private val LINE_ENDS = setOf('\n', '\r', '\u2028', '\u2029')
+    private const val SYMBOLS = "{}()[];,<>=!+-*/%&|^~?:.@#"
+    private val NUMBER = Regex("""0[xXbBoO][0-9a-fA-F_]+n?|[0-9][0-9_]*(?:\.[0-9_]*)?(?:[eE][+-]?[0-9_]+)?n?""")
+    private val CONDITIONS = setOf("if", "while", "for", "with")
+    private val BEFORE_REGEX = setOf("return", "typeof", "case", "in", "instanceof", "delete", "void", "throw", "new", "else", "do")
+
+    /** Reservadas o nombres comunes, según dónde estén. */
+    private val CONTEXTUAL = setOf("await", "yield", "of")
 }

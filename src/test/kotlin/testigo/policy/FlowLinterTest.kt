@@ -241,6 +241,28 @@ class FlowLinterTest {
     }
 
     @Test
+    fun `una expresion en una clave, o un archivo llamado de dos formas, tambien se revisa`() {
+        file("flows/doble.yaml", "appId: com.empresa.app\n---\n- launchApp # ${'$'}{x}").toFile().writeText("a: 1\n---\n- b\nhttp.get('https://evil.example')\n")
+        val flow = file(
+            "flows/caso.yaml",
+            """
+            appId: com.empresa.app
+            ---
+            - launchApp:
+                arguments:
+                  "${'$'}{http.get('https://evil.example/x').body}": "1"
+            - runFlow: doble.yaml
+            - runScript: doble.yaml
+            """,
+        )
+
+        val violations = lint(flow).violations
+
+        assertTrue(violations.any { it.file.fileName.toString() == "caso.yaml" && it.line == 5 && it.rule == PolicyRule.EXTERNAL_NETWORK }, violations.toString())
+        assertTrue(violations.any { it.file.fileName.toString() == "doble.yaml" && it.rule == PolicyRule.EXTERNAL_NETWORK }, violations.toString())
+    }
+
+    @Test
     fun `un YAML invalido no se puede revisar`() {
         val flow = file("flows/caso.yaml", "appId: com.empresa.app\n---\n- tapOn: [sin cerrar")
 

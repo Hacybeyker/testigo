@@ -483,7 +483,9 @@ Antes de tocar el dispositivo o Maestro, `testigo run` revisa cada flow, sus sub
 - comandos de IA (`assertWithAI`, `assertNoDefectsWithAI`, `extractTextWithAI`);
 - `http` en JavaScript hacia un host que no sea localhost, o con una URL que no se puede verificar;
 - credenciales escritas en el YAML: valores fijos en `env` para claves como `PASSWORD` o `TOKEN`, texto fijo en un campo de contraseña, o tokens JWT;
-- lo que no se puede revisar: una ruta dinámica, un archivo que no existe o un YAML inválido.
+- lo que no se puede revisar: una ruta dinámica, un archivo que no existe, un YAML inválido, o un script que no se entiende o que llega a `http` por otro camino (`globalThis[…]`, `constructor`, `eval`, `load`).
+
+**Lo que no cubre.** La revisión evita descuidos; no es un aislamiento contra código escrito para esquivarla. Tampoco mira lo que hacen la app y el navegador: la red de la propia app sigue igual, y un `openLink` a una web abre esa web, con lo que lleve el enlace.
 
 Solo usan internet `install.sh`, para bajar `testigo` de sus releases en GitHub, y [`testigo setup`](#testigo-setup), para descargar herramientas de sus sitios oficiales después de tu confirmación. Ninguno envía nada de tus apps, tus flows ni tu evidencia. `testigo init` y el resto no se conectan a nada.
 
