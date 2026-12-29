@@ -58,7 +58,7 @@ Todo lo que lees queda en la conversación y se vuelve a enviar en cada paso. Le
 - **Referencias:** lee la que el paso necesita y, si es larga, solo su sección (`grep -n '^## '` y luego `sed -n`). No las cargues por si acaso.
 - **Pantalla:** `python3 -I ${CLAUDE_SKILL_DIR}/scripts/pantalla.py <package>` muestra solo los nodos útiles de la app, sin instalar el driver de Maestro. Solo ve lo que está en pantalla, y si el volcado falla lo dice, en vez de leer uno viejo.
 - **Validación sin dispositivo:** `python3 -I ${CLAUDE_SKILL_DIR}/scripts/validar.py <flow>` hace el primer nivel de la fase 4 y responde en pocas líneas.
-- **Corridas:** `testigo run --flows <flow> 2>&1 | sed -n '/^Flows$/,$p;/^Error/p;/^Usage/p'`: solo el resultado, sin el plan, pero con los errores. Si no sale nada, la corrida no empezó: revisa las opciones. Varios flows van con `--flows a --flows b`, no `--flows a b`.
+- **Corridas:** `testigo run --flows <flow> 2>&1 | sed -n '/^Flows$/,$p;/^Error/p;/^Uso/p'`: solo el resultado, sin el plan, pero con los errores. Si no sale nada, la corrida no empezó: revisa las opciones. Varios flows van con `--flows a --flows b`, no `--flows a b`.
 - **Errores:** las líneas que explican el fallo (`grep -m5 -E 'Failure|Exception|Error'`), nunca el stack trace entero.
 - **Dispositivo:** pide el dato puntual (`adb shell settings get global airplane_mode_on`). Nunca `dumpsys` ni `getprop` completos: gastan contexto y exponen datos del equipo y de su red.
 - **Moverte por la app al explorar:** toca el centro de los `bounds` que te dio `pantalla.py` (`adb shell input tap X Y`), nunca coordenadas a ojo. Para varios pasos, un flow temporal con `maestro-local.sh test`, desde la suite: antes lo revisa `testigo run --dry-run`.
@@ -97,8 +97,8 @@ En este orden, sin saltar niveles. Los dos primeros no usan el dispositivo.
 
 1. **Forma, política y sintaxis:** desde la suite, `validar.py <flow>`. Corre `testigo run --dry-run` (código 2 = forma, 3 = política) y `maestro-local.sh check-syntax` del flow y de cada subflow que llama. `check-syntax` solo no basta: acepta un archivo sin `appId`. También avisa, para que lo revises antes de seguir, si un assert usa `leftOf`, `rightOf`, `above` o `below` sin `childOf`, si un `scrollUntilVisible` sube el `speed` sobre 40 o lo sigue un toque sin `centerElement: true` ni `waitForAnimationToEnd`, y falla si un `takeScreenshot` usa `..` o una ruta absoluta, que Maestro rechaza.
 2. **Selectores contra el mapa:** cada selector del flow existe en `app-map.yaml`. Si alguno está `confirmed: false`, confírmalo (fase 1) o avisa que lo confirmará la corrida real.
-3. **Corrida real:** `testigo run --flows <flow> 2>&1 | sed -n '/^Flows$/,$p;/^Error/p;/^Usage/p'`.
-4. **Estabilidad:** `testigo run --flows <flow> --repeat 3 2>&1 | sed -n '/^Resultado/,$p;/^Error/p;/^Usage/p'`. Listo solo si dice `estable` (3/3). `intermitente` también es un fallo: fase 5, con el motivo y el `report.html` de la corrida que falló. Para una tanda, una sola corrida con `--flows` repetido. Si testigo no conoce `--repeat` (la 0.1.0), corre el nivel 3 tres veces.
+3. **Corrida real:** `testigo run --flows <flow> 2>&1 | sed -n '/^Flows$/,$p;/^Error/p;/^Uso/p'`.
+4. **Estabilidad:** `testigo run --flows <flow> --repeat 3 2>&1 | sed -n '/^Resultado/,$p;/^Error/p;/^Uso/p'`. Listo solo si dice `estable` (3/3). `intermitente` también es un fallo: fase 5, con el motivo y el `report.html` de la corrida que falló. Para una tanda, una sola corrida con `--flows` repetido. Si testigo no conoce `--repeat` (la 0.1.0), corre el nivel 3 tres veces.
 
 ## Fase 5. Corregir cuando falla
 
