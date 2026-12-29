@@ -1,8 +1,8 @@
 # Publica un release al subir un tag vX.Y.Z, o vX.Y.Z-rc.N como pre-release. Antes revisa que el tag coincida con
 # `version` de build.gradle.kts, que su commit esté en master y que el CHANGELOG tenga su sección; compila, firma la
 # procedencia de los archivos (attestation) y prueba install.sh con ellos en Linux y macOS. Solo si todo pasa crea el
-# release, primero como borrador con todos sus archivos, y lo publica: con releases inmutables, desde ahí ya no cambia.
-# Al final instala la versión publicada con curl … | bash, como un usuario.
+# release con todos sus archivos: con releases inmutables, desde ahí ya no cambia. Al final instala la versión publicada con
+# curl … | bash, como un usuario. Qué hacer si algo falla a la mitad: docs/USO.md, «Publicar».
 name: Release
 
 on:
@@ -71,7 +71,7 @@ jobs:
             printf '\n### Instalar\n\n```bash\n'
             printf 'curl -fsSL https://raw.githubusercontent.com/%s/HEAD/install.sh | TESTIGO_VERSION=%s bash\n' "$GITHUB_REPOSITORY" "$VERSION"
             printf '```\n\n'
-            printf 'Verificar los archivos a mano: `shasum -a 256 -c SHA256SUMS`. Que salieron de este repositorio y de este workflow: `gh attestation verify testigo-%s.tar.gz -R %s`.\n' "$VERSION" "$GITHUB_REPOSITORY"
+            printf 'Verificar los archivos que bajaste: `shasum -a 256 --ignore-missing -c SHA256SUMS`. Que salieron de este repositorio y de este workflow: `gh attestation verify testigo-%s.tar.gz -R %s`.\n' "$VERSION" "$GITHUB_REPOSITORY"
           } >> notes.md
           cat notes.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -130,7 +130,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -145,6 +145,8 @@ jobs:
         with:
           name: release
           path: dist
+      - name: Buscar Java al arrancar
+        run: sh scripts/test-java-check.sh
       - name: Instalar y desinstalar
         run: sh scripts/test-install.sh dist
 
@@ -167,7 +169,8 @@ jobs:
         with:
           name: notes
           path: notes
-      # Borrador primero, con todos los archivos, y después publicado: un release inmutable no acepta archivos nuevos.
+      # Un solo comando: gh sube los archivos a un borrador, lo publica al final y, si una subida falla, borra el borrador. Con
+      # --draft y otro comando para publicar, un fallo dejaba el borrador ahí, y volver a correr el job creaba otro.
       - name: Crear el release y publicarlo
         env:
           GH_TOKEN: ${{ github.token }}
@@ -180,9 +183,8 @@ jobs:
           else
             set -- --latest
           fi
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "testigo $VERSION" --notes-file notes/notes.md "$@" dist/* install.sh
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false "$@"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY"
 
   verify:
@@ -191,7 +193,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     permissions:

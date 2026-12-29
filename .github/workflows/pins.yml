@@ -1,0 +1,22 @@
+# Avisa si algo que testigo descarga con una versión fijada a mano quedó atrás: Java, Maestro, las command-line tools y
+# bundletool. Dependabot no los ve. Solo lee: el cambio, con sus SHA-256, lo hace una persona.
+name: Versiones fijadas
+
+on:
+  schedule:
+    - cron: "23 13 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pins:
+    name: Comparar con lo último publicado
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sh scripts/check-pins.sh
