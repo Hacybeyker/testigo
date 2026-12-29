@@ -5,7 +5,8 @@ import kotlin.math.abs
 
 /** Una llamada de red tal como la necesita la vista por paso: sin headers ni bodies, y con la hora del dispositivo. */
 data class NetworkCall(
-    val id: Long,
+    /** Su número en `network.txt`, desde 1. */
+    val number: Int,
     val method: String,
     /** Sin query string. */
     val path: String,
@@ -84,7 +85,7 @@ object StepNetwork {
     private fun line(call: NetworkCall, afterMs: Long): String {
         val outcome = call.status?.toString() ?: "sin respuesta"
         val time = call.durationMs?.let { " · $it ms" }.orEmpty()
-        return "#${call.id} ${call.method} ${call.path.ifEmpty { "/" }} → $outcome$time · ${if (afterMs >= 0) "+" else ""}$afterMs ms${if (call.failed) " · error" else ""}"
+        return "#${call.number} ${call.method} ${call.path.ifEmpty { "/" }} → $outcome$time · ${if (afterMs >= 0) "+" else ""}$afterMs ms${if (call.failed) " · error" else ""}"
     }
 
     private fun clockNote(clock: ClockOffset?): String =

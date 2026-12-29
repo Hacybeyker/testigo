@@ -13,7 +13,7 @@ class StepNetworkTest {
     private val steps = StepTimeline.parse(CommandsFixture.JSON)
 
     /** El reloj del dispositivo va 100 ms adelante del de la máquina: [host] es la hora de la máquina. */
-    private fun call(id: Long, method: String, path: String, host: Long, status: Int? = 200, took: Long? = 120) =
+    private fun call(id: Int, method: String, path: String, host: Long, status: Int? = 200, took: Long? = 120) =
         NetworkCall(id, method, path, status, took, requestMs = host + 100, failed = status == null || status >= 400)
 
     private val calls = listOf(
