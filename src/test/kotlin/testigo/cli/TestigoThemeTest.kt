@@ -23,7 +23,7 @@ class TestigoThemeTest {
     @Test
     fun `las teclas van bajo el titulo, en espanol y sin el blanco de Mordant`() {
         val plain = Terminal(ansiLevel = AnsiLevel.NONE, width = 120)
-        val heading = MordantAsker.heading("Qué hago en esta máquina", MordantAsker.keys(multi = true, filterable = false))
+        val heading = SelectionView.heading("Qué hago en esta máquina", SelectionState(List(3) { Choice("$it") }, multi = true).keys, width = 120)
 
         assertEquals(
             "Qué hago en esta máquina\nespacio marca o desmarca · ↑ ↓ mueve · enter confirma · ctrl+c cancela",
@@ -31,7 +31,7 @@ class TestigoThemeTest {
         )
         assertEquals(
             listOf("↑ ↓" to "mueve", "enter" to "elige", "/" to "busca (esc sale)", "ctrl+c" to "cancela"),
-            MordantAsker.keys(multi = false, filterable = true),
+            SelectionState(List(9) { Choice("$it") }, multi = false).keys,
         )
 
         val colored = Terminal(ansiLevel = AnsiLevel.TRUECOLOR, width = 120, theme = TestigoTheme.theme).render(heading)

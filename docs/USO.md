@@ -38,13 +38,16 @@ Pregunta tres cosas, en este orden:
 | --- | --- |
 | ↑ ↓ | Moverse |
 | Espacio | Marcar o desmarcar (listas de varias opciones) |
+| `a` | Marcar todos o ninguno de los que se ven, en listas de más de 7 opciones |
 | Enter | Elegir o confirmar |
 | `/` | Buscar, en listas de más de 7 opciones; Esc limpia la búsqueda |
 | Ctrl+C | Cancelar: termina con código 130 sin ejecutar nada |
 
+Con una suite larga, la lista muestra los que entran en la pantalla y sigue al cursor. Para elegir solo un tag: `a` los desmarca todos, `/smoke` y Enter dejan a la vista los de ese tag, y `a` los marca.
+
 Las teclas también aparecen bajo cada pregunta. Los colores son negrita y los colores básicos de tu terminal, así que se leen con fondo claro u oscuro.
 
-Lo que tiene una sola opción no se pregunta. Si la terminal no permite listas de selección, avisa y sigue con lo de `testigo.yaml`.
+Lo que tiene una sola opción no se pregunta. Si la terminal no permite listas de selección (por ejemplo, un contenedor de solo lectura), avisa y sigue con lo de `testigo.yaml`; `testigo init` sigue con lo que encontró.
 
 **Guardar lo elegido.** Si elegiste una app distinta de `app.artifact`, o una captura que es exactamente la de otro perfil, al final pregunta si la guarda en `testigo.yaml`. Escribe `app.artifact` (relativa a `testigo.yaml`) y `defaults.profile`, y nada más: conserva los comentarios, el orden y el resto del archivo. Antes de escribir, vuelve a leer el resultado con el mismo parser de `testigo run`; si no queda como se pidió, no cambia nada y dice qué editar a mano. Los flows elegidos no se guardan: `flows` es una carpeta, no una lista. Con `--save`, guarda sin preguntar, junto con los demás flags que tienen lugar ahí. Con `--dry-run` no pregunta ni guarda.
 

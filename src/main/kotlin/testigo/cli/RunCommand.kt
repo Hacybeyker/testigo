@@ -56,8 +56,8 @@ import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 import kotlin.io.path.name
 
-/** [asker]: quién hace las preguntas del modo interactivo; los tests pasan uno que responde solo. */
-class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : CliktCommand(name = "run") {
+/** [asker]: quién hace las preguntas del modo interactivo, o null si la terminal no puede; los tests pasan uno que responde solo. */
+class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) : CliktCommand(name = "run") {
 
     override fun help(context: Context): String =
         "Ejecuta flows de Maestro y genera la evidencia de cada uno. Sin --profile, --flows, --tags, --exclude-tags ni --app, " +
@@ -362,17 +362,14 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
      * guardar en `testigo.yaml` lo que tiene lugar ahí (la app y el perfil), sin tocar el resto del archivo.
      */
     private fun ask(given: RunOptions, project: LoadedProject, cwd: Path): Answers {
-        val questions = InteractiveRun(asker(terminal), YamlFlowHeaderReader(), cwd)
         val flags = if (save) SaveRequest.fromFlags(given, project, cwd) else null
-        val answers = try {
-            questions.ask(given, project)
-        } catch (e: TestigoException) {
-            throw e
-        } catch (e: Exception) {
-            echo("! No pude abrir las listas de selección (${e.message}); sigo con lo de testigo.yaml.", err = true)
+        val asker = asker(terminal)
+        if (asker == null) {
+            echo("! Esta terminal no deja mostrar las listas: sigo con lo de testigo.yaml. Para elegir, usa --profile, --flows y --app.", err = true)
             return Answers(given, flags)
         }
-        if (answers == null) cancelled()
+        val questions = InteractiveRun(asker, YamlFlowHeaderReader(), cwd)
+        val answers = questions.ask(given, project) ?: cancelled()
         val edits = questions.saveable(answers, project)
         val file = project.file
         val save = when {

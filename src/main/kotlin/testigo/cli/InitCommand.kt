@@ -57,7 +57,10 @@ class InitCommand : CliktCommand(name = "init") {
         val cwd = Path.of("").toAbsolutePath().normalize()
         val target = (dir?.let { cwd.resolvePath(it) } ?: cwd).toAbsolutePath().normalize()
         val info = terminal.terminalInfo
-        val asker = if (info.inputInteractive && info.outputInteractive) MordantAsker(terminal) else null
+        val asker = MordantAsker.open(terminal)
+        if (asker == null && info.inputInteractive && info.outputInteractive) {
+            echo("! Esta terminal no deja mostrar las listas: sigo sin preguntar. Para elegir, usa --app y --network.", err = true)
+        }
         val runner = ProcessCommandRunner()
         val code = InitFlow(
             dir = target,

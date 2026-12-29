@@ -188,7 +188,7 @@ class RunCommandTest {
         override fun answered(label: String, value: String) = Unit
     }
 
-    private fun interactive(asker: Asker, args: String) =
+    private fun interactive(asker: Asker?, args: String) =
         TestigoCommand().subcommands(RunCommand { asker }).test(args, inputInteractive = true, outputInteractive = true)
 
     @Test
@@ -202,6 +202,18 @@ class RunCommandTest {
         assertEquals(0, result.statusCode, result.output)
         assertFalse(asker.asked.any { it.startsWith("¿Guardo") }, asker.asked.toString())
         assertEquals(before, config.readText())
+    }
+
+    @Test
+    fun `si la terminal no puede mostrar las listas, corre con testigo yaml y dice que flags usar`() {
+        val config = suite()
+
+        val result = interactive(asker = null, "run --dry-run --config $config")
+
+        assertEquals(0, result.statusCode, result.output)
+        assertTrue(result.stderr.contains("! Esta terminal no deja mostrar las listas"), result.stderr)
+        assertTrue(result.stderr.contains("--profile, --flows y --app"), result.stderr)
+        assertTrue(result.stdout.contains("Comando equivalente"), result.stdout)
     }
 
     @Test

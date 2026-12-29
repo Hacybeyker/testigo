@@ -538,7 +538,7 @@ Pregunta tres cosas:
 
 Si elegiste otra app, o una captura que es la de otro perfil, al final pregunta si la guarda en `testigo.yaml` para la próxima vez. Cambia solo esas líneas (`app.artifact` y `defaults.profile`) y conserva los comentarios y el resto del archivo. Con flags, `--save` hace lo mismo con lo que pasaste: `testigo run --app ../MiApp/app-qa.apk --profile evidencia --save`.
 
-Las teclas: **Espacio** marca o desmarca, **↑ ↓** mueven, **Enter** confirma, **/** busca en listas largas y **Ctrl+C** cancela sin ejecutar nada.
+Las teclas: **Espacio** marca o desmarca, **↑ ↓** mueven, **Enter** confirma y **Ctrl+C** cancela sin ejecutar nada. En una lista larga, además, **a** marca todos o ninguno y **/** busca por nombre o por tag: con **a**, `/smoke`, **Enter** y **a** quedan marcados solo los de `smoke`.
 
 Antes de ejecutar muestra el plan y el **comando equivalente**: el mismo comando con flags, para repetir esa corrida sin preguntas o copiarla a un script.
 
