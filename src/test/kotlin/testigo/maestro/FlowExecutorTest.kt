@@ -28,6 +28,7 @@ import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.LocalDateTime
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
@@ -595,5 +596,19 @@ class FlowExecutorTest {
         val dir = result.flows.single().dir
         assertTrue(dir.resolve("network-steps.txt").exists(), dir.listDirectoryEntries().toString())
         assertTrue(dir.resolve("raw/maestro").exists())
+    }
+
+    @Test
+    fun `si a Maestro hubo que matarlo, espera a que suelte el dispositivo antes del flow siguiente`() {
+        val maestro = fakeMaestro()
+        maestro.writeText(maestro.readText().replaceFirst("#!/bin/sh\n", "#!/bin/sh\ntrap '' TERM\n"))
+        val notes = mutableListOf<String>()
+        val result = FlowExecutor(
+            MaestroCli(maestro, closeGrace = 200.milliseconds), timeout = 2.seconds, sessionTtl = 700.milliseconds, progress = { notes += it },
+        ).run(listOf(flow("cuelga.yaml", null), flow("ok.yaml", null), flow("fin.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+
+        assertEquals(listOf(FlowStatus.FAILED, FlowStatus.PASSED, FlowStatus.PASSED), result.flows.map { it.status })
+        assertEquals(1, notes.count { "espero 0.7 s" in it }, notes.toString())
+        assertTrue(result.duration >= 2_700.milliseconds, "${result.duration}")
     }
 }
