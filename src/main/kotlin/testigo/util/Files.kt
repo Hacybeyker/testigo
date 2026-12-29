@@ -49,6 +49,9 @@ fun Path.tilde(home: Path): String {
     }
 }
 
+/** Crea la carpeta si falta. Con un enlace a una carpeta, algunas versiones de Java fallan en `createDirectories`. */
+fun Path.ensureDirectory(): Path = if (Files.isDirectory(this)) this else Files.createDirectories(this)
+
 /** El motivo de un error de archivos, en español: el `message` de Java suele ser solo la ruta. */
 fun IOException.reason(): String = when (this) {
     is AccessDeniedException -> "no tienes permiso (revisa los permisos o si es de solo lectura)"

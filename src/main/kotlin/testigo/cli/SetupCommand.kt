@@ -30,6 +30,9 @@ import testigo.setup.SetupShell
 import testigo.setup.ShellEnv
 import testigo.setup.ShellKind
 import testigo.setup.TerminalConfigurator
+import testigo.util.reason
+import java.io.IOException
+import java.nio.file.FileSystemException
 import java.nio.file.Path
 
 class SetupCommand : CliktCommand(name = "setup") {
@@ -313,6 +316,12 @@ class SetupFlow(
         } catch (e: TestigoException) {
             failures++
             out("  ✖ ${e.message}")
+            null
+        } catch (e: IOException) {
+            // Una carpeta sin permiso no impide hacer lo demás.
+            failures++
+            val file = (e as? FileSystemException)?.file?.let { "${state.show(Path.of(it))}: " }.orEmpty()
+            out("  ✖ $file${e.reason()}")
             null
         }
     }

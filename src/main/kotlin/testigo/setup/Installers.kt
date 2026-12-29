@@ -1,12 +1,15 @@
 package testigo.setup
 
 import testigo.TestigoException
+import testigo.android.VersionOrder
 import testigo.process.Cleanup
 import testigo.util.deleteTree
+import testigo.util.ensureDirectory
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.io.path.createDirectories
+import java.nio.file.StandardCopyOption
 import kotlin.io.path.exists
+import kotlin.io.path.extension
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.listDirectoryEntries
@@ -16,7 +19,7 @@ import kotlin.time.Duration.Companion.minutes
 
 /** Una carpeta de trabajo para una descarga: se borra al terminar, también si la corrida se corta con Ctrl+C. */
 internal inline fun <T> withWorkDir(parent: Path, block: (Path) -> T): T {
-    parent.createDirectories()
+    parent.ensureDirectory()
     val work = Files.createTempDirectory(parent, ".testigo-download-")
     Cleanup.register(work) { work.deleteTree() }
     try {
@@ -39,8 +42,14 @@ class MaestroInstaller(private val downloader: Fetcher, private val progress: (S
             ?: MaestroRelease.sha256From(downloader.text(MaestroRelease.checksumsUrl(version)))
             ?: throw TestigoException("El release cli-$version de Maestro no publica el SHA-256 de maestro.zip: no lo instalo.")
 
-    /** Devuelve el ejecutable instalado. */
+    /**
+     * Devuelve el ejecutable instalado. [dir] puede ser una carpeta con otras cosas (`MAESTRO_DIR=~/.local`): reemplaza solo
+     * los archivos de un Maestro anterior y, si alguno del mismo nombre no es suyo, no instala nada.
+     */
     fun install(version: String, dir: Path): Path {
+        val previous = jars(dir).any { it.name.startsWith("maestro-") }
+        // bin/maestro carga todos los .jar de lib/: con otros ahí podría no arrancar.
+        if (!previous && jars(dir).isNotEmpty()) throw TestigoException(foreign(dir, "lib/${jars(dir).first().name}"))
         val download = Download(MaestroRelease.zipUrl(version), sha256(version), MaestroRelease.SIZE)
         return withWorkDir(dir) { work ->
             progress("Descargando ${download.url}")
@@ -52,14 +61,25 @@ class MaestroInstaller(private val downloader: Fetcher, private val progress: (S
             val source = extracted.resolve("maestro")
             if (!source.resolve("bin/maestro").isRegularFile()) throw TestigoException("maestro.zip no trae maestro/bin/maestro: no instalé nada.")
             // Igual que el instalador oficial (cp -rf maestro/* ~/.maestro), pero sin dejar jars de otra versión en lib/.
-            source.listDirectoryEntries().forEach { child ->
-                val destination = dir.resolve(child.name)
-                destination.deleteTree()
-                Files.move(child, destination)
+            val files = Files.walk(source).use { paths -> paths.filter { it.isRegularFile() }.map { source.relativize(it) }.toList() }
+            if (!previous) files.firstOrNull { dir.resolve(it).exists() }?.let { throw TestigoException(foreign(dir, it.toString())) }
+            jars(dir).forEach { Files.delete(it) }
+            files.forEach { file ->
+                val destination = dir.resolve(file)
+                destination.parent.ensureDirectory()
+                Files.move(source.resolve(file), destination, StandardCopyOption.REPLACE_EXISTING)
             }
             dir.resolve("bin/maestro")
         }
     }
+
+    private fun jars(dir: Path): List<Path> {
+        val lib = dir.resolve("lib")
+        return if (lib.isDirectory()) lib.listDirectoryEntries().filter { it.extension == "jar" && it.isRegularFile() } else emptyList()
+    }
+
+    private fun foreign(dir: Path, file: String) =
+        "$dir ya tiene $file, que no es de Maestro: no instalé nada. Define MAESTRO_DIR con otra carpeta, o quítala para usar ~/.maestro."
 }
 
 /**
@@ -93,6 +113,22 @@ class AndroidSdkInstaller(
                     "sin ella sdkmanager no instala nada.",
             )
         }
+        val missing = packages.filterNot { installed(root, it) }
+        if (missing.isNotEmpty()) {
+            throw TestigoException(
+                "sdkmanager terminó sin instalar ${missing.joinToString(" y ")}: revisa lo que dijo arriba. Si no aceptaste la licencia, " +
+                    "vuelve a ejecutar testigo setup y acéptala.",
+            )
+        }
+    }
+
+    private fun installed(root: Path, name: String): Boolean {
+        val dir = root.resolve(name.replace(';', '/'))
+        return when {
+            name == CommandLineTools.PLATFORM_TOOLS_PACKAGE -> dir.resolve("adb").isRegularFile()
+            name.startsWith("build-tools;") -> dir.resolve("aapt2").isRegularFile()
+            else -> dir.isDirectory()
+        }
     }
 
     private fun installCommandLineTools(root: Path, download: Download): Path = withWorkDir(root) { work ->
@@ -108,7 +144,7 @@ class AndroidSdkInstaller(
         val tools = bin.parent.parent
         val latest = root.resolve("cmdline-tools/latest")
         latest.deleteTree()
-        latest.parent.createDirectories()
+        latest.parent.ensureDirectory()
         Files.move(tools, latest)
         latest.resolve("bin/sdkmanager")
     }
@@ -123,7 +159,7 @@ class AndroidSdkInstaller(
             return dir.listDirectoryEntries()
                 .map { it.resolve("bin/$name") }
                 .filter { it.isRegularFile() }
-                .maxByOrNull { it.parent.parent.name }
+                .maxWithOrNull(compareBy(VersionOrder) { it.parent.parent.name })
         }
     }
 }
@@ -134,7 +170,7 @@ class AndroidSdkInstaller(
  */
 class DebugKeystoreCreator(private val shell: SetupShell) {
     fun create(file: Path, javaHome: Path) {
-        file.parent.createDirectories()
+        file.parent.ensureDirectory()
         val keytool = javaHome.resolve("bin/keytool")
         val result = shell.capture(
             listOf(

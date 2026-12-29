@@ -159,7 +159,7 @@ Qué revisa y qué hace con cada cosa:
 | Qué | Si falta |
 | --- | --- |
 | **Java 17 o más** | Usa el que encuentre: el de `JAVA_HOME`, el del PATH, uno registrado en macOS o el de Android Studio. Si no hay ninguno, `bin/testigo` ofrece descargar Java 21 (Eclipse Temurin, unos 200 MB) en `~/.testigo/jdk` antes de empezar. |
-| **Maestro** | Descarga del release oficial de GitHub la versión del `testigo.yaml` de la carpeta actual (o la 2.11.0) y la deja en `~/.maestro`, igual que su instalador. Si ya tienes Maestro, solo lo cambia si `testigo.yaml` fija otra versión y fue `testigo` quien lo instaló. |
+| **Maestro** | Descarga del release oficial de GitHub la versión del `testigo.yaml` de la carpeta actual (o la 2.11.0) y la deja en `~/.maestro`, igual que su instalador. Si ya tienes Maestro, solo lo cambia si `testigo.yaml` fija otra versión y está en `~/.maestro` (o en `MAESTRO_DIR`), aunque lo haya puesto su instalador oficial. El de Homebrew no lo toca. |
 | **Android SDK**: Platform-Tools (`adb`) y Build-Tools (`aapt2`) | Si tienes el SDK de Android Studio, agrega solo lo que falta con su `sdkmanager`. Si no hay SDK, descarga las command-line tools de Google en `~/Library/Android/sdk` (en Linux, `~/Android/Sdk`) y con ellas instala lo demás. |
 | **Debug key** (`~/.android/debug.keystore`) | La crea con `keytool`, igual que Android Studio. Con ella se firman los APKs que salen de un AAB. |
 | **Terminal** | Escribe `~/.testigo/env.sh` con `JAVA_HOME`, `ANDROID_HOME`, las variables `MAESTRO_*` que dejan a Maestro sin analytics, y las carpetas de `testigo`, `maestro` y `adb` en el PATH (para `testigo`, `~/.testigo/cli/current/bin`, que sigue a cada actualización). Agrega al final de `~/.zshrc` una línea que lo carga, y antes guarda una copia del original en `~/.zshrc.testigo-backup`. |
@@ -648,7 +648,7 @@ testigo doctor && testigo run --ci --profile smoke
 | `Hay 2 dispositivos conectados` | Elige uno con `--device <serial>` (el serial sale en `adb devices`). |
 | `No se encontró maestro` | Instálalo con `testigo setup` ([sección 3](#3-preparar-la-máquina-con-testigo-setup)). |
 | `No se encontró adb` o `aapt2` | Instálalos con `testigo setup`, o en el SDK Manager de Android Studio. |
-| `sdkmanager terminó con código …` | No se aceptó la licencia del Android SDK, o falló la descarga. Vuelve a ejecutar `testigo setup` y acepta la licencia con `y`. |
+| `sdkmanager terminó con código …` o `sdkmanager terminó sin instalar …` | No se aceptó la licencia del Android SDK, o falló la descarga. Vuelve a ejecutar `testigo setup` y acepta la licencia con `y`. |
 | `No pude descargar …` en `testigo setup` | Revisa la conexión o el proxy (`curl` usa `HTTPS_PROXY`). Si tu red bloquea las descargas, instala esa herramienta por el canal de tu empresa y vuelve a ejecutar `testigo setup`. |
 | `No pude modificar ~/.zshrc` | Carga el entorno a mano con `. ~/.testigo/env.sh` ([sección 3](#si-tu-empresa-restringe-la-máquina)). |
 | `La app no existe` | Genera el build con Gradle o corrige `app.artifact`. |
