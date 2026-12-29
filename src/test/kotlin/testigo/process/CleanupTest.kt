@@ -70,6 +70,27 @@ class CleanupTest {
     }
 
     @Test
+    fun `si ya se esta cerrando no abre un proceso, y el hilo de la corrida espera`() {
+        Cleanup.runAll()
+        val opened = CopyOnWriteArrayList<Process>()
+        Cleanup.closing = true
+        val run = try {
+            thread { Cleanup.start({ ProcessBuilder("sleep", "60").start().also { opened += it } }) { it.destroyForcibly() } }.also {
+                Thread.sleep(300)
+                assertEquals(0, opened.size, "nadie lo cerraría")
+            }
+        } finally {
+            Cleanup.closing = false
+        }
+        run.join(5_000)
+        assertEquals(1, opened.size)
+
+        Cleanup.runAll()
+
+        assertTrue(opened.single().waitFor(5, java.util.concurrent.TimeUnit.SECONDS), "queda registrado al abrirse")
+    }
+
+    @Test
     fun `una accion puede esperar a un hilo que todavia registra o quita algo, y lo registrado tarde tambien se deshace`() {
         Cleanup.runAll()
         val order = CopyOnWriteArrayList<String>()

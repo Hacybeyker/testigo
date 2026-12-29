@@ -2,6 +2,7 @@ package testigo.maestro
 
 import testigo.logs.Identity
 import testigo.logs.Owner
+import testigo.video.VideoSession
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.deleteIfExists
@@ -17,7 +18,7 @@ internal data class ClosedMaestro(val notes: List<String>, val forced: Boolean)
 /**
  * El Maestro de una corrida que murió sin poder limpiar (`kill -9`) sigue tocando el dispositivo, y sus flows se mezclarían
  * con los de la siguiente. Cada corrida anota el suyo en [dir] mientras corre; la siguiente cierra los que quedaron sin dueño,
- * borra su carpeta temporal, que tiene lo de Maestro sin sanitizar, y su video del dispositivo ([deleteVideo]). Con el dueño vivo
+ * borra su carpeta temporal, que tiene lo de Maestro sin sanitizar, su flow del video y su video del dispositivo ([deleteVideo]). Con el dueño vivo
  * es otra corrida en marcha: no se toca.
  *
  * Un pid solo no identifica un proceso, porque el sistema lo reusa: se compara también cuándo arrancó. Ver [Identity].
@@ -26,13 +27,14 @@ class StaleMaestro(private val dir: Path, private val deleteVideo: (String) -> B
     private val self = ProcessHandle.current()
     private val file = dir.resolve("${self.pid()}.maestro")
 
-    internal fun record(process: ProcessHandle, work: Path, video: String? = null) {
+    /** [process] es null mientras Maestro no arranca: lo demás ya existe. */
+    internal fun record(process: ProcessHandle?, work: Path, video: String? = null, wrapper: Path? = null) {
         // Sin la anotación solo se pierde esta red de seguridad: no es motivo para no correr el flow.
         val _ = runCatching {
             Files.createDirectories(dir)
             val values = listOf(
                 OWNER to self.pid(), OWNER_START to Identity.startOf(self),
-                PID to process.pid(), START to Identity.startOf(process), WORK to work, VIDEO to video,
+                PID to process?.pid(), START to process?.let(Identity::startOf), WORK to work, VIDEO to video, WRAPPER to wrapper,
             )
             file.writeText(values.filter { it.second != null }.joinToString("\n") { (key, value) -> "$key=$value" })
         }
@@ -56,6 +58,7 @@ class StaleMaestro(private val dir: Path, private val deleteVideo: (String) -> B
                 notes += "cerré el Maestro de una corrida anterior que seguía usando el dispositivo (pid ${handle.pid()})"
             }
             deleteWork(values[WORK])
+            deleteWrapper(values[WRAPPER])
             if (values[VIDEO]?.let(deleteVideo) == true) notes += "borré del dispositivo el video que dejó una corrida anterior"
             val _ = runCatching { entry.deleteIfExists() }
         }
@@ -79,6 +82,14 @@ class StaleMaestro(private val dir: Path, private val deleteVideo: (String) -> B
         }
     }
 
+    /** El flow temporal del video, que va junto al flow de verdad. */
+    private fun deleteWrapper(recorded: String?) {
+        val wrapper = recorded?.let { runCatching { Path.of(it) }.getOrNull() } ?: return
+        if (wrapper.fileName?.toString()?.startsWith(VideoSession.PREFIX) == true) {
+            val _ = runCatching { wrapper.deleteIfExists() }
+        }
+    }
+
     companion object {
         internal const val WORK_PREFIX = "testigo-maestro-"
         private const val OWNER = "owner"
@@ -87,6 +98,7 @@ class StaleMaestro(private val dir: Path, private val deleteVideo: (String) -> B
         private const val START = "maestroStart"
         private const val WORK = "work"
         private const val VIDEO = "video"
+        private const val WRAPPER = "wrapper"
 
         /** El de [serial] dentro de [stateDir] (`~/.testigo/run`). */
         fun of(stateDir: Path, serial: String, deleteVideo: (String) -> Boolean = { false }) =

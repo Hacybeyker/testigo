@@ -1,5 +1,6 @@
 package testigo.maestro
 
+import testigo.process.Cleanup
 import testigo.TestigoException
 import testigo.android.DeviceCheck
 import testigo.android.DeviceGuard
@@ -606,6 +607,54 @@ class FlowExecutorTest {
         val dir = result.flows.single().dir
         assertTrue(dir.resolve("network-steps.txt").exists(), dir.listDirectoryEntries().toString())
         assertTrue(dir.resolve("raw/maestro").exists())
+    }
+
+    @Test
+    fun `anota lo que habria que limpiar antes de abrir Maestro, y al cortarse lo conserva si el video quedo en el dispositivo`() {
+        Cleanup.runAll()
+        for (leftover in listOf(true, false)) {
+            val state = tmp.resolve("estado-$leftover")
+            val events = mutableListOf<String>()
+            fun records() = if (state.exists()) state.listDirectoryEntries("*/*.maestro").ifEmpty { state.listDirectoryEntries().flatMap { it.listDirectoryEntries() } } else emptyList()
+            val recorder = object : Recorder by FakeRecorder() {
+                override val remote = "/sdcard/testigo-video-1a2b3c4d"
+                override val leftover = leftover
+                override fun start() {
+                    events += "maestro " + records().single().readText().lines().map { it.substringBefore('=') }.filter { it in setOf("maestro", "wrapper", "video") }
+                    // Lo que corre el cierre de la JVM.
+                    Cleanup.runAll()
+                    events += "quedan ${records().size}"
+                }
+            }
+            val logs = object : LogCollector {
+                override fun start(dir: Path) { events += "logs " + records().single().readText().lines().map { it.substringBefore('=') }.filter { it in setOf("maestro", "wrapper", "video") } }
+                override fun finish(dir: Path, redactor: Redactor) = LogOutcome(null, null, null)
+            }
+
+            val executor = FlowExecutor(
+                MaestroCli(fakeMaestro()), recorder = { recorder }, logs = { logs }, stale = StaleMaestro.of(state, "emulator-5554"),
+                staleLogs = { events += "capturas viejas"; emptyList() },
+            )
+            // Con la carpeta temporal ya borrada no puede terminar; testigo tampoco llega: se está cerrando.
+            val _ = runCatching { executor.run(listOf(flow("ok.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app") }
+
+            assertEquals(listOf("capturas viejas", "logs [video, wrapper]", "maestro [maestro, video, wrapper]", "quedan ${if (leftover) 1 else 0}"), events)
+        }
+    }
+
+    @Test
+    fun `si Maestro no se puede abrir, la anotacion se queda solo si el video quedo en el dispositivo`() {
+        for (leftover in listOf(true, false)) {
+            val state = tmp.resolve("estado-$leftover")
+            val recorder = object : Recorder by FakeRecorder() {
+                override val leftover = leftover
+            }
+            val executor = FlowExecutor(MaestroCli(tmp.resolve("no-existe")), recorder = { recorder }, stale = StaleMaestro.of(state, "emulator-5554"))
+
+            assertThrows(Exception::class.java) { executor.run(listOf(flow("ok.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app") }
+
+            assertEquals(if (leftover) 1 else 0, state.listDirectoryEntries().sumOf { it.listDirectoryEntries().size })
+        }
     }
 
     @Test

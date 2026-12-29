@@ -36,7 +36,8 @@ class StaleMaestroTest {
     private fun leftBehind(edit: (String) -> String = { it }): Path {
         val work = tmp.resolve("testigo-maestro-123").createDirectories()
         work.resolve("console.txt").writeText("PASSWORD sin sanitizar")
-        state.record(orphan.toHandle(), work, "/sdcard/testigo-video-1a2b3c4d")
+        tmp.resolve(".testigo-video-1-login.yaml").writeText("appId: a")
+        state.record(orphan.toHandle(), work, "/sdcard/testigo-video-1a2b3c4d", tmp.resolve(".testigo-video-1-login.yaml"))
         val dead = ProcessBuilder("true").start().also { it.waitFor() }.pid()
         val file = folder.listDirectoryEntries().single()
         file.writeText(edit(file.readText().replace(Regex("owner=\\d+"), "owner=$dead")))
@@ -55,6 +56,7 @@ class StaleMaestroTest {
         assertEquals("borré del dispositivo el video que dejó una corrida anterior", closed.notes.last())
         assertEquals(listOf("/sdcard/testigo-video-1a2b3c4d"), deleted)
         assertFalse(work.exists())
+        assertFalse(tmp.resolve(".testigo-video-1-login.yaml").exists())
         assertEquals(emptyList<Path>(), folder.listDirectoryEntries())
         assertEquals(emptyList<String>(), state.close().notes, "la segunda vez no hay nada")
     }

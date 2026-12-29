@@ -106,6 +106,22 @@ class MaestroCliTimeoutTest {
         assertFalse(running.isAlive)
     }
 
+    @Test
+    fun `si testigo ya se esta cerrando no abre otro Maestro`() {
+        Cleanup.runAll()
+        val opened = tmp.resolve("bin/principal.pid")
+        Cleanup.closing = true
+        val running = thread { hung("echo $$ > \"$(dirname \"$0\")/principal.pid\"", 1.seconds) }
+        try {
+            Thread.sleep(500)
+            assertFalse(opened.exists(), "la limpieza ya pasó: nadie lo cerraría")
+        } finally {
+            Cleanup.closing = false
+            running.join(10_000)
+        }
+        assertTrue(opened.exists())
+    }
+
     private fun hung(script: String, grace: Duration): MaestroOutcome {
         val maestro = tmp.resolve("bin").createDirectories().resolve("maestro")
         maestro.writeText("#!/bin/sh\n$script\n")

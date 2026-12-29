@@ -1,5 +1,7 @@
 package testigo.video
 
+import kotlin.concurrent.thread
+import testigo.process.Cleanup
 import testigo.TestigoException
 import testigo.maestro.FlowFile
 import testigo.maestro.FlowHeader
@@ -90,6 +92,24 @@ class VideoTest {
         assertTrue(remove.endsWith("rm -f /sdcard/testigo-video-1a2b3c4d-*.mp4"), remove)
         assertEquals(listOf(false, false), listOf(delete("/sdcard/DCIM/fiesta"), delete("/sdcard/testigo-video-; rm -rf /sdcard")))
         assertEquals(2, adb.commands.size)
+    }
+
+    @Test
+    fun `dice si quedo en el dispositivo un video que no se pudo borrar`() {
+        Cleanup.runAll()
+        for (deletes in listOf(true, false)) {
+            val adb = object : CommandRunner {
+                override fun run(command: List<String>, timeout: Duration) = CommandResult(if ("rm" in command && !deletes) 1 else 0, "", "")
+            }
+            val recorder = ScreenRecorder(Path.of("adb"), "NJ4", 4, adb, tail = Duration.ZERO, settle = Duration.ZERO) { ProcessBuilder("sleep", "5").start() }
+            assertFalse(recorder.leftover)
+            recorder.start()
+            assertTrue(recorder.leftover)
+
+            Cleanup.runAll()
+
+            assertEquals(!deletes, recorder.leftover)
+        }
     }
 
     @Test
@@ -238,6 +258,54 @@ class VideoTest {
         assertTrue(recorder.problem!!.contains("no se pudo traer video-2.mp4: sigue en el dispositivo, en /sdcard/testigo-video-"), recorder.problem)
         assertEquals(videos.size, adb.removed.size)
         assertFalse(adb.removed.any { it.endsWith("-2.mp4") }, adb.removed.toString())
+    }
+
+    @Test
+    fun `si la misma senal que cierra testigo mata a adb al traer o borrar el video, lo borra el cierre`() {
+        for (killed in listOf("pull", "rm")) {
+            Cleanup.runAll()
+            val removed = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val adb = object : CommandRunner {
+                override fun run(command: List<String>, timeout: Duration): CommandResult {
+                    if (killed in command && !Cleanup.closing) {
+                        thread { Thread.sleep(100); Cleanup.closing = true }
+                        return CommandResult(130, "", "")
+                    }
+                    if ("pull" in command) Path.of(command.last()).writeText("mp4")
+                    if ("rm" in command) removed += command.last()
+                    return CommandResult(0, "", "")
+                }
+            }
+            val recorder = ScreenRecorder(Path.of("adb"), "NJ4", 4, adb, tail = Duration.ZERO, settle = Duration.ZERO) { ProcessBuilder("sleep", "5").start() }
+            recorder.start()
+            val run = thread { recorder.pull(tmp) }
+            try {
+                Thread.sleep(600)
+                assertTrue(run.isAlive && recorder.leftover, "$killed: no sigue como si fuera un fallo común")
+                Cleanup.runAll()
+                assertEquals(1, removed.size, killed)
+                assertFalse(recorder.leftover)
+            } finally {
+                Cleanup.closing = false
+                run.join(5_000)
+            }
+        }
+    }
+
+    @Test
+    fun `si el video no se pudo borrar del dispositivo despues de traerlo, lo dice`() {
+        val adb = object : CommandRunner {
+            override fun run(command: List<String>, timeout: Duration): CommandResult {
+                if ("pull" in command) Path.of(command.last()).writeText("mp4")
+                return CommandResult(if ("rm" in command) 1 else 0, "", "")
+            }
+        }
+        val recorder = ScreenRecorder(Path.of("adb"), "NJ4", 4, adb, tail = Duration.ZERO, settle = Duration.ZERO) { ProcessBuilder("sleep", "5").start() }
+        recorder.start()
+        recorder.stop()
+
+        assertEquals(1, recorder.pull(tmp).size)
+        assertTrue(recorder.problem!!.contains("no se pudo borrar del dispositivo: sigue en ${recorder.remote}"), recorder.problem)
     }
 
     @Test

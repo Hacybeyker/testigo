@@ -174,6 +174,8 @@ class FlowExecutor(
     private val guard: DeviceGuard? = null,
     /** null: no se anota el Maestro en curso ni se busca el de una corrida anterior. */
     private val stale: StaleMaestro? = null,
+    /** Cierra la captura de logcat que dejó una corrida anterior; también si esta no guarda logs. */
+    private val staleLogs: () -> List<String> = { emptyList() },
     private val now: () -> LocalDateTime = LocalDateTime::now,
     private val progress: (String) -> Unit = {},
 ) {
@@ -205,6 +207,7 @@ class FlowExecutor(
             closed.notes.forEach { progress("! $it") }
             closed.forced
         } == true
+        staleLogs().forEach { progress("! $it") }
         val results = mutableListOf<FlowResult>()
         var aborted: String? = null
         // Tras un timeout o un reinicio, el driver de Maestro puede haber quedado a medias: el flow siguiente lo reinstala.
@@ -280,10 +283,16 @@ class FlowExecutor(
         dir.createDirectories()
         // Maestro escribe fuera de evidence/: a la carpeta del flow solo entra lo ya sanitizado.
         val work = Files.createTempDirectory(StaleMaestro.WORK_PREFIX)
-        Cleanup.register(work) { deleteTree(work) }
+        val recording = recorder?.invoke(device)
+        Cleanup.register(work) {
+            deleteTree(work)
+            // Si el video no se pudo borrar, la anotación se queda: con ella lo borra la corrida siguiente.
+            if (recording?.leftover != true) stale?.clear()
+        }
         val rawOutput = work.resolve(RAW_OUTPUT).createDirectories()
         val console = work.resolve(RAW_CONSOLE)
-        val video = recorder?.let { VideoSession(it(device), flow, appId) }
+        val video = recording?.let { VideoSession(it, flow, appId) }
+        stale?.record(process = null, work, video?.remote, video?.wrapper)
         val logCollector = logs?.invoke(device)
         val networkCollector = network?.invoke(device)
         var started = System.nanoTime()
@@ -302,7 +311,7 @@ class FlowExecutor(
                     reinstallDriver = reinstallDriver,
                     timeout = timeout,
                 ),
-                onStart = { stale?.record(it, work, video?.remote) },
+                onStart = { stale?.record(it, work, video?.remote, video?.wrapper) },
             )
         } catch (e: Exception) {
             // La corrida se corta aquí y no llega a finish(): sin esto logcat seguiría corriendo y los buffers del dispositivo
@@ -310,7 +319,7 @@ class FlowExecutor(
             val _ = runCatching { logCollector?.abort() }
             deleteTree(work)
             Cleanup.unregister(work)
-            stale?.clear()
+            if (recording?.leftover != true) stale?.clear()
             throw e
         } finally {
             video?.close()
