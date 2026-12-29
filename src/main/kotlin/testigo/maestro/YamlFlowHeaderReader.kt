@@ -1,8 +1,10 @@
 package testigo.maestro
 
+import com.charleskorn.kaml.AnchorsAndAliases
 import com.charleskorn.kaml.Yaml
 import com.charleskorn.kaml.YamlConfiguration
 import com.charleskorn.kaml.YamlException
+import kotlinx.serialization.Serializable
 import java.nio.file.Path
 import kotlin.io.path.readText
 
@@ -11,13 +13,19 @@ import kotlin.io.path.readText
  * (onFlowStart, env, jsEngine...) que el runner no necesita.
  */
 class YamlFlowHeaderReader : FlowHeaderReader {
-    private val yaml = Yaml(configuration = YamlConfiguration(strictMode = false))
+    private val yaml = Yaml(
+        configuration = YamlConfiguration(strictMode = false, anchorsAndAliases = AnchorsAndAliases.Permitted()),
+    )
+
+    /** `tags:` sin valor es un null: no por eso se pierden el nombre y el appId. */
+    @Serializable
+    private data class Fields(val appId: String? = null, val name: String? = null, val tags: List<String>? = null)
 
     override fun read(path: Path): FlowHeader {
         val header = FlowHeaderText.extract(path.readText())
         if (header.isBlank()) return FlowHeader()
         return try {
-            yaml.decodeFromString(FlowHeader.serializer(), header)
+            yaml.decodeFromString(Fields.serializer(), header).let { FlowHeader(it.appId, it.name, it.tags.orEmpty()) }
         } catch (e: YamlException) {
             throw IllegalArgumentException("línea ${e.line}: ${e.message}", e)
         }

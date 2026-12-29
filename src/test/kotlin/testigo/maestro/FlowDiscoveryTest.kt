@@ -2,11 +2,18 @@ package testigo.maestro
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import testigo.TestigoException
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.isReadable
 import kotlin.io.path.writeText
 
 class FlowDiscoveryTest {
@@ -79,5 +86,59 @@ class FlowDiscoveryTest {
         assertEquals(listOf(a, b, c), FlowDiscovery.filterByTags(listOf(a, b, c), emptyList(), emptyList()))
         assertEquals(listOf(a), FlowDiscovery.filterByTags(listOf(a, b, c), listOf("smoke"), emptyList()))
         assertEquals(listOf(b, c), FlowDiscovery.filterByTags(listOf(a, b, c), emptyList(), listOf("perfil")))
+    }
+
+    @Test
+    fun `lee el header como lo hace Maestro, empiece como empiece el archivo`() {
+        val expected = FlowHeader(appId = "com.empresa.app", name = "pago", tags = listOf("smoke"))
+        val body = "appId: com.empresa.app\nname: pago\ntags: [smoke]\n"
+        listOf(
+            "---\n$body---\n- launchApp",
+            "# un comentario\n---\n$body---\n- launchApp",
+            "$body--- # los comandos\n- launchApp",
+            "env: &e\n  A: 1\n${body}onFlowStart:\n  - runFlow:\n      file: x.yaml\n      env: *e\n---\n- launchApp",
+        ).forEachIndexed { index, text ->
+            val flow = tmp.resolve("$index.yaml").also { it.writeText(text) }
+            assertEquals(expected, YamlFlowHeaderReader().read(flow), text)
+        }
+
+        val noTags = tmp.resolve("sin_tags.yaml").also { it.writeText("appId: com.empresa.app\nname: pago\ntags:\n---\n- launchApp") }
+        assertEquals(expected.copy(tags = emptyList()), YamlFlowHeaderReader().read(noTags))
+        assertEquals("", FlowHeaderText.extract("---\n- launchApp\n"))
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `entra a las carpetas enlazadas una sola vez y sin perderse en un ciclo`() {
+        val shared = tmp.resolve("compartidos").createDirectories()
+        shared.resolve("login.yaml").writeText("appId: a\n---\n- launchApp")
+        val flows = tmp.resolve("flows/pagos").createDirectories().parent
+        flows.resolve("pagos/pago.yaml").writeText("appId: a\n---\n- launchApp")
+        Files.createSymbolicLink(flows.resolve("equipo"), shared)
+        Files.createSymbolicLink(flows.resolve("alias"), flows.resolve("pagos"))
+        Files.createSymbolicLink(flows.resolve("pagos/ciclo"), flows)
+
+        val names = FlowDiscovery.discover(listOf(flows)) { FlowHeader() }.flows.map { flows.relativize(it.path).toString() }
+        assertEquals(listOf("equipo/login.yaml", "pagos/pago.yaml"), names)
+
+        Files.createSymbolicLink(tmp.resolve("enlace"), flows)
+        assertEquals(2, FlowDiscovery.discover(listOf(tmp.resolve("enlace"))) { FlowHeader() }.flows.size)
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `una carpeta sin permiso termina con un mensaje, salvo que igual no se ejecute`() {
+        val flows = tmp.resolve("flows").createDirectories()
+        val closed = listOf(flows.resolve(".git"), flows.resolve("pagos")).onEach { it.createDirectories().toFile().setReadable(false) }
+        assumeTrue(!closed.first().isReadable(), "root lee todo")
+        try {
+            val error = assertThrows(TestigoException::class.java) { FlowDiscovery.discover(listOf(flows)) { FlowHeader() } }
+            assertTrue("pagos: no tienes permiso" in error.message.orEmpty(), error.message)
+
+            closed.last().toFile().setReadable(true)
+            assertEquals(0, FlowDiscovery.discover(listOf(flows)) { FlowHeader() }.flows.size)
+        } finally {
+            closed.forEach { it.toFile().setReadable(true) }
+        }
     }
 }
