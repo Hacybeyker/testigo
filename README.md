@@ -65,7 +65,7 @@ Baja la última versión de [Releases](https://github.com/Hacybeyker/testigo/rel
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Hacybeyker/testigo/HEAD/install.sh | TESTIGO_VERSION=0.2.0 bash      # una versión en particular, o volver a la anterior
-curl -fsSL https://raw.githubusercontent.com/Hacybeyker/testigo/HEAD/install.sh | bash -s -- --uninstall          # desinstalar: quita ~/.testigo/cli y el enlace
+curl -fsSL https://raw.githubusercontent.com/Hacybeyker/testigo/HEAD/install.sh | bash -s -- --uninstall          # desinstalar: quita las versiones y el enlace
 ```
 
 Sin internet, o con un archivo que te pasó tu equipo: `TESTIGO_ARCHIVE=testigo-<versión>.tar.gz sh install.sh`, con su `.sha256` al lado. Para descomprimir el zip a mano, o en Windows, ver la [guía](docs/GUIA.md#2-instalar-el-cli).

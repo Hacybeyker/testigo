@@ -1,8 +1,8 @@
 #!/bin/sh
 # Prueba install.sh con los archivos de un build (build/distributions) o de un release: los SHA-256, instalar el .tar.gz
-# y el .zip, instalar por un pipe como `curl … | bash`, bajar un release con una descarga que se corta (con un curl falso,
-# sin red), no pisar un enlace ajeno, rechazar un SHA-256 que no coincide y desinstalar. Todo va a una carpeta temporal
-# (TESTIGO_HOME y TESTIGO_BIN_DIR): no toca ~/.testigo ni ~/.local/bin. Necesita Java 17 o más.
+# y el .zip, por un pipe como `curl … | bash`, y arrancar el resultado. Después, con releases mínimos y un curl falso, sin
+# red: actualizar, volver atrás, cortes, errores de GitHub, lo ajeno, las señales y desinstalar. Todo va a una carpeta
+# temporal, también HOME: no toca ~/.testigo ni ~/.local/bin. Necesita Java 17 o más.
 # Uso: sh scripts/test-install.sh build/distributions
 set -eu
 
@@ -23,7 +23,10 @@ zip=$dist/testigo-$version.zip
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-unset TESTIGO_VERSION TESTIGO_ARCHIVE
+unset TESTIGO_VERSION TESTIGO_ARCHIVE XDG_CONFIG_HOME
+HOME=$work/home
+mkdir "$HOME"
+export HOME
 TESTIGO_HOME=$work/state
 TESTIGO_BIN_DIR=$work/bin
 export TESTIGO_HOME TESTIGO_BIN_DIR
@@ -62,26 +65,44 @@ installed ".zip con bash $(bash -c 'echo "$BASH_VERSION"')"
 run "pipe" sh -c 'cat "$1" | TESTIGO_ARCHIVE="$2" bash' sh "$installer" "$tarball"
 installed "por un pipe, como curl … | bash"
 
-# Un curl que sirve los archivos de $dist y corta las primeras $FAKE_CUTS descargas del .tar.gz. Con --retry sale con 0
-# aunque falle, como el curl 8.14.1 de macOS. Anota cada intento en $FAKE_LOG. El sleep falso evita esperar los reintentos.
+# Un curl que sirve los archivos de $FAKE_DIST y corta las primeras $FAKE_CUTS descargas del .tar.gz. Con --retry sale con
+# 0 aunque falle, como el curl 8.14.1 de macOS. Anota cada descarga en $FAKE_LOG y cada consulta en $FAKE_LOG.probe: las
+# primeras $FAKE_DOWN consultas se quedan sin red, y las demás responden $FAKE_CODE si está definido. Con $FAKE_SIGNAL,
+# manda esa señal al instalador ($FAKE_PID) a media descarga. El sleep falso evita esperar los reintentos.
 mkdir "$work/fake"
 cat >"$work/fake/curl" <<'EOF'
 #!/bin/sh
-out='' retry=false head=false
+out='' retry=false probe=false
 while [ $# -gt 1 ]; do
     case "$1" in
         -o) out=$2; shift ;;
+        -w) probe=true; shift ;;
         --retry) retry=true ;;
-        -*I) head=true ;;
     esac
     shift
 done
-if [ "$head" = true ]; then printf 'https://github.com/x/releases/tag/v%s' "$FAKE_VERSION"; exit 0; fi
 file=$FAKE_DIST/${1##*/}
+if [ "$probe" = true ]; then
+    echo "$1" >>"$FAKE_LOG.probe"
+    if [ "$(wc -l <"$FAKE_LOG.probe")" -le "${FAKE_DOWN:-0}" ]; then
+        printf '000 %s' "$1"
+        echo 'curl: (6) Could not resolve host' >&2
+        exit 6
+    fi
+    case "$1" in
+        */latest) printf '%s https://github.com/x/releases/tag/v%s' "${FAKE_CODE:-200}" "$FAKE_VERSION" ;;
+        *) if [ -f "$file" ]; then printf '%s %s' "${FAKE_CODE:-200}" "$1"; else printf '404 %s' "$1"; fi ;;
+    esac
+    exit 0
+fi
 [ -f "$file" ] || exit 22
 case "$file" in
     *.tar.gz)
         echo "$file" >>"$FAKE_LOG"
+        if [ -n "${FAKE_SIGNAL:-}" ]; then
+            kill -s "$FAKE_SIGNAL" "$(cat "$FAKE_PID")"
+            exit 18
+        fi
         if [ "$(wc -l <"$FAKE_LOG")" -le "$FAKE_CUTS" ]; then
             echo cortada >"$out"
             if [ "$retry" = true ]; then exit 0; fi
@@ -148,3 +169,124 @@ ok "rechaza un SHA-256 que no coincide, sin instalar nada"
 run "--uninstall" sh "$installer" --uninstall
 if [ -e "$TESTIGO_BIN_DIR/testigo" ] || [ -e "$TESTIGO_HOME/cli" ]; then fail "--uninstall dejó el enlace o cli/"; fi
 ok "--uninstall quita el enlace y cli/"
+
+# --- Con releases mínimos: un bin/testigo de dos líneas ----------------------------------------------------
+
+mkdir "$work/releases"
+for fake_version in 1.0.0 1.1.0 1.2.0; do
+    fake=$work/releases/testigo-$fake_version
+    mkdir -p "$fake/bin" "$fake/lib"
+    printf '#!/bin/sh\necho "testigo version %s"\n' "$fake_version" >"$fake/bin/testigo"
+    chmod +x "$fake/bin/testigo"
+    (cd "$work/releases" && tar -czf "testigo-$fake_version.tar.gz" "testigo-$fake_version" && rm -rf "testigo-$fake_version")
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$fake.tar.gz"; else shasum -a 256 "$fake.tar.gz"; fi >"$fake.tar.gz.sha256"
+done
+cli=$TESTIGO_HOME/cli
+
+# Corre install.sh con el curl falso y lo que siga (VARIABLE=valor …). Deja el código en $code y la salida en $work/log.
+release() {
+    rm -f "$work/curl.log.probe"
+    : >"$work/curl.log"
+    code=0
+    env PATH="$work/fake:$PATH" FAKE_DIST="$work/releases" FAKE_VERSION=1.2.0 FAKE_LOG="$work/curl.log" FAKE_CUTS=0 "$@" sh "$installer" >"$work/log" 2>&1 || code=$?
+}
+# El último install.sh terminó con el código $2 y dijo $3.
+expect() {
+    if [ "$code" != "$2" ]; then cat "$work/log" >&2; fail "$1: terminó con $code y esperaba $2"; fi
+    if [ -n "${3:-}" ] && ! grep -q -- "$3" "$work/log"; then cat "$work/log" >&2; fail "$1: no dice «${3}»"; fi
+}
+entries() { for entry in "$cli"/* "$cli"/.[!.]*; do if [ -e "$entry" ] || [ -L "$entry" ]; then printf '%s ' "${entry##*/}"; fi; done; }
+# La versión activa es $2 y en cli/ no hay más que $3.
+active() {
+    [ "$(readlink "$cli/current")" = "$2" ] || fail "$1: la versión activa es $(readlink "$cli/current") y esperaba $2"
+    [ "$(entries)" = "$3" ] || fail "$1: en cli/ quedó «$(entries)» y esperaba «${3}»"
+}
+
+release TESTIGO_VERSION=1.0.0; expect "1.0.0" 0
+release TESTIGO_VERSION=1.1.0; expect "1.1.0" 0
+active "actualizar" 1.1.0 "1.0.0 1.1.0 current "
+release TESTIGO_VERSION=1.1.0; expect "repetir" 0 "ya está en esta máquina"
+[ "$(attempts)" = 0 ] || fail "repetir la instalación volvió a descargar"
+active "repetir" 1.1.0 "1.0.0 1.1.0 current "
+release TESTIGO_VERSION=1.0.0 FAKE_DOWN=99; expect "volver atrás sin red" 0
+active "volver atrás sin red" 1.0.0 "1.0.0 1.1.0 current "
+release FAKE_DOWN=1; expect "la última" 0 "reintento en 2 segundos"
+active "la última" 1.2.0 "1.0.0 1.2.0 current "
+ok "actualiza, repite sin descargar, vuelve atrás sin red y conserva la activa y la anterior"
+
+release TESTIGO_VERSION=9.9.9; expect "versión que no existe" 1 "no existe la versión 9.9.9"
+release TESTIGO_VERSION=1.1.0 FAKE_DOWN=99; expect "sin red" 1 "no pude consultar"
+if grep -q "no existe" "$work/log"; then fail "sin red, dice que la versión no existe"; fi
+release TESTIGO_VERSION=1.1.0 FAKE_CODE=403; expect "GitHub responde 403" 1 "respondió 403"
+release FAKE_CODE=503; expect "GitHub caído" 1 "no pude consultar la última versión"
+release TESTIGO_VERSION='1.0; rm -rf x'; expect "versión inválida" 2 "versión inválida"
+cp "$work/releases/testigo-1.1.0.tar.gz" "$work/testigo-1.1.0 (1).tar.gz"
+cp "$work/releases/testigo-1.1.0.tar.gz.sha256" "$work/testigo-1.1.0 (1).tar.gz.sha256"
+release TESTIGO_ARCHIVE="$work/testigo-1.1.0 (1).tar.gz"; expect "archivo renombrado" 2 "no reconozco la versión en el nombre"
+release TESTIGO_ARCHIVE="$work/no-existe.tar.gz"; expect "archivo que no existe" 2 "no existe TESTIGO_ARCHIVE"
+code=0
+sh "$installer" --otra >"$work/log" 2>&1 || code=$?
+expect "opción desconocida" 2 "opción desconocida"
+active "después de los errores" 1.2.0 "1.0.0 1.2.0 current "
+ok "cada error dice su motivo, con su código, y no cambia lo instalado"
+
+# Un mv que falla al poner la versión nueva: vuelve la que estaba.
+mkdir "$work/broken"
+cat >"$work/broken/mv" <<'EOF'
+#!/bin/sh
+case "$1" in */x/testigo-*) exit 1 ;; esac
+exec /bin/mv "$@"
+EOF
+chmod +x "$work/broken/mv"
+code=0
+env PATH="$work/broken:$PATH" TESTIGO_ARCHIVE="$work/releases/testigo-1.2.0.tar.gz" sh "$installer" >"$work/log" 2>&1 || code=$?
+expect "mv que falla" 1 "sigue igual"
+active "mv que falla" 1.2.0 "1.0.0 1.2.0 current "
+[ "$("$TESTIGO_BIN_DIR/testigo" --version)" = "testigo version 1.2.0" ] || fail "un mv que falla dejó sin testigo"
+
+# Una señal a media descarga: su código y nada temporal.
+for signal in HUP:129 TERM:143; do
+    code=0
+    : >"$work/curl.log"
+    # shellcheck disable=SC2016 # las variables son del sh -c
+    env PATH="$work/fake:$PATH" FAKE_DIST="$work/releases" FAKE_LOG="$work/curl.log" FAKE_CUTS=0 FAKE_SIGNAL="${signal%:*}" \
+        FAKE_PID="$work/pid" TESTIGO_VERSION=1.1.0 sh -c 'echo $$ >"$FAKE_PID"; exec sh "$1"' sh "$installer" >"$work/log" 2>&1 || code=$?
+    expect "señal ${signal%:*}" "${signal#*:}"
+    active "señal ${signal%:*}" 1.2.0 "1.0.0 1.2.0 current "
+done
+ok "si algo falla a medias o se corta, queda lo que había y nada temporal"
+
+# TESTIGO_HOME es una carpeta con otras cosas: ni instalar ni desinstalar las tocan.
+mkdir -p "$TESTIGO_HOME/jdk" "$cli/mi-proyecto" "$cli/1.1.0/src"
+echo x >"$TESTIGO_HOME/env.sh"
+release TESTIGO_VERSION=1.1.0; expect "carpeta ajena con nombre de versión" 1 "no es de testigo"
+rm "$TESTIGO_BIN_DIR/testigo"
+echo ajeno >"$TESTIGO_BIN_DIR/testigo"
+release; expect "archivo ajeno en el enlace" 0 "no lo toqué"
+run "--uninstall con cosas ajenas" sh "$installer" --uninstall
+[ "$(cat "$TESTIGO_BIN_DIR/testigo")" = ajeno ] || fail "tocó un archivo ajeno en el lugar del enlace"
+[ "$(entries)" = "1.1.0 mi-proyecto " ] || fail "--uninstall no dejó solo lo ajeno: $(entries)"
+if [ ! -d "$cli/1.1.0/src" ] || [ ! -d "$TESTIGO_HOME/jdk" ] || [ ! -f "$TESTIGO_HOME/env.sh" ]; then fail "--uninstall borró algo ajeno"; fi
+rm -rf "$cli" "$TESTIGO_BIN_DIR/testigo"
+ok "no toca archivos ni carpetas que no son suyos"
+
+# La misma carpeta escrita de otra forma: relativa y con / al final.
+cd "$work"
+release TESTIGO_HOME=state TESTIGO_VERSION=1.0.0; expect "TESTIGO_HOME relativa" 0
+cd "$dist"
+[ "$("$TESTIGO_BIN_DIR/testigo" --version)" = "testigo version 1.0.0" ] || fail "con TESTIGO_HOME relativa, el enlace no funciona"
+release TESTIGO_HOME="$TESTIGO_HOME/" TESTIGO_VERSION=1.1.0; expect "TESTIGO_HOME con / al final" 0
+[ "$("$TESTIGO_BIN_DIR/testigo" --version)" = "testigo version 1.1.0" ] || fail "con / al final no reconoce su enlace"
+run "--uninstall con / al final" env TESTIGO_HOME="$TESTIGO_HOME/" sh "$installer" --uninstall
+if [ -L "$TESTIGO_BIN_DIR/testigo" ] || [ -e "$cli" ]; then fail "--uninstall con / al final dejó algo"; fi
+ok "reconoce TESTIGO_HOME relativa y con / al final"
+
+# El script cortado a media descarga no hace nada: todo está en funciones y la última línea llama a main.
+script_lines=$(wc -l <"$installer")
+for part in 4 3 2; do
+    head -n $((script_lines / part)) "$installer" | env TESTIGO_ARCHIVE="$work/releases/testigo-1.0.0.tar.gz" sh >"$work/log" 2>&1 || true
+done
+sed '$d' "$installer" | env TESTIGO_ARCHIVE="$work/releases/testigo-1.0.0.tar.gz" sh >"$work/log" 2>&1 || fail "sin la última línea, falló"
+[ ! -e "$cli" ] || fail "un script cortado instaló algo"
+ok "un install.sh cortado no hace nada"
+if [ -n "$(ls -A "$HOME")" ]; then fail "la prueba escribió en HOME: $(ls -A "$HOME")"; fi

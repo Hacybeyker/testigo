@@ -112,7 +112,7 @@ curl -fsSL https://raw.githubusercontent.com/Hacybeyker/testigo/HEAD/install.sh 
 
 La versión nueva queda al lado de la anterior y `cli/current` pasa a apuntar a ella. Como `testigo setup` puso `~/.testigo/cli/current/bin` en el PATH, una terminal nueva ya usa la nueva sin hacer nada más, y el instalador termina con «Listo: tu terminal ya usa esta versión». No se toca nada más: tus suites, el Java que descargó `testigo setup`, Maestro, el Android SDK ni la configuración de la terminal.
 
-Se conservan la versión activa y la anterior: para volver, `curl -fsSL … | TESTIGO_VERSION=<la anterior> bash`. En tu suite, `testigo doctor` confirma que todo sigue bien; si el equipo fijó otra versión de Maestro, lo dice. Si la versión nueva trae cambios en la skill de Claude Code, `testigo setup` ofrece actualizar tu copia ([Flows con IA](FLOWS-CON-IA.md#instalar)).
+Se conservan la versión activa y la anterior: para volver, `curl -fsSL … | TESTIGO_VERSION=<la anterior> bash`. Una versión que ya está en la máquina no se vuelve a descargar: solo pasa a ser la activa. Repetir la línea sin que haya una versión nueva no cambia nada. En tu suite, `testigo doctor` confirma que todo sigue bien; si el equipo fijó otra versión de Maestro, lo dice. Si la versión nueva trae cambios en la skill de Claude Code, `testigo setup` ofrece actualizar tu copia ([Flows con IA](FLOWS-CON-IA.md#instalar)).
 
 **Si instalaste un zip a mano** (por ejemplo, en `~/herramientas/testigo-0.2.0`), o una versión anterior a la 0.3.0 configuró tu terminal: después de la línea, el instalador avisa que tu terminal todavía usa la otra y pide un `testigo setup` más, con la ruta completa. Ese setup pasa la terminal a `~/.testigo/cli/current`; después borra la carpeta vieja.
 
@@ -122,7 +122,7 @@ Se conservan la versión activa y la anterior: para volver, `curl -fsSL … | TE
 curl -fsSL https://raw.githubusercontent.com/Hacybeyker/testigo/HEAD/install.sh | bash -s -- --uninstall
 ```
 
-Quita `~/.testigo/cli` y el enlace `~/.local/bin/testigo`. No toca Java (`~/.testigo/jdk`), Maestro, el Android SDK ni tus suites. Para quitar también la configuración de la terminal, ver [¿Hace falta root o sudo?](#hace-falta-root-o-sudo).
+Quita las versiones de `~/.testigo/cli` y el enlace `~/.local/bin/testigo`. Si en esa carpeta hay algo que no es de testigo, lo deja y lo dice. No toca Java (`~/.testigo/jdk`), Maestro, el Android SDK ni tus suites. Para quitar también la configuración de la terminal, ver [¿Hace falta root o sudo?](#hace-falta-root-o-sudo).
 
 ## 3. Preparar la máquina con `testigo setup`
 
