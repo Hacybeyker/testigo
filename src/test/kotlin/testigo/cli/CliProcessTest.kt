@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -101,6 +102,15 @@ class CliProcessTest {
     }
 
     private fun evidence(): List<Path> = Files.walk(suite.resolve("evidence")).use { paths -> paths.filter { it.isRegularFile() }.toList() }
+
+    @Test
+    fun `una variable MAESTRO_ de la terminal llega a los flows, y con --redact se enmascara como las demas`() {
+        val (code, output) = run("--redact", env = mapOf("MAESTRO_PASSWORD" to "hunter2-Qa"))
+
+        assertEquals(0, code, output)
+        assertTrue(evidence().any { it.fileName.toString() == "commands.json" && "****" in it.readText() }, output)
+        assertEquals(emptyList<Path>(), evidence().filter { "hunter2" in String(it.readBytes(), Charsets.ISO_8859_1) })
+    }
 
     @Test
     fun `una variable MAESTRO_ de la terminal pasa por la politica local-only`() {

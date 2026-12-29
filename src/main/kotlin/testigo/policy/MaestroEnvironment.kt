@@ -42,6 +42,12 @@ object MaestroEnvironment {
     private val REMOVED_PREFIXES = listOf("MAESTRO_CLI_AI_")
     private val REMOVED_NAMES = setOf("MAESTRO_CLOUD_API_KEY")
 
+    /** Ajustes de Maestro y de su instalador: no son datos de un flow, y enmascarar un `60000` solo ensuciaría la evidencia. */
+    private val SETTINGS = setOf(
+        JVM_OPTIONS, "MAESTRO_DIR", "MAESTRO_VERSION", "MAESTRO_USE_GRAALJS", "MAESTRO_DRIVER_STARTUP_TIMEOUT", "MAESTRO_DEVICE_BOOT_TIMEOUT",
+        "MAESTRO_CLI_LOG_PATTERN_CONSOLE", "MAESTRO_CLI_LOG_PATTERN_FILE",
+    )
+
     fun isRemoved(name: String): Boolean = name in REMOVED_NAMES || REMOVED_PREFIXES.any { name.startsWith(it) }
 
     /** Modifica [env] en el lugar: quita las variables prohibidas y fija las obligatorias. */
@@ -63,6 +69,9 @@ object MaestroEnvironment {
     /** Las variables de [current] que Maestro le pasa a cada flow: todas las `MAESTRO_*` (también `MAESTRO_OPTS`), salvo las que fija o quita el runner. */
     fun passedToFlows(current: Map<String, String>): Map<String, String> =
         current.filterKeys { it.startsWith(PREFIX) && it !in REQUIRED && !isRemoved(it) }
+
+    /** Las de [passedToFlows] cuyo valor `--redact` enmascara: un flow las puede escribir en la app igual que las de `.env.testigo`. */
+    fun toMask(current: Map<String, String>): Map<String, String> = passedToFlows(current) - SETTINGS
 
     /** Variables de [current] que el runner quitará. Solo nombres, para avisar en `--dry-run`. */
     fun removedFrom(current: Map<String, String>): List<String> = current.keys.filter { isRemoved(it) }.sorted()

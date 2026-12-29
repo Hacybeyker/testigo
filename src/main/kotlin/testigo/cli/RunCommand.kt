@@ -278,12 +278,14 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
             null
         }
         val rules = if (plan.redact.value) RedactRules.of(config.redact) else null
+        val terminalEnv = MaestroEnvironment.toMask(System.getenv())
         val result = FlowExecutor(
             maestro,
             recorder = recorder,
             logs = logCapture.takeIf { plan.logs.value },
             network = networkCapture,
             rules = rules,
+            terminalEnv = terminalEnv,
             keepRaw = plan.keepRaw.value,
             timeout = plan.flowTimeout.value.seconds,
             stale = StaleMaestro.of(TestigoHome.dir().resolve("run"), preflight.device.serial) { remote ->
@@ -313,7 +315,7 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
                 ci = plan.ci,
             ),
             cwd,
-            rules?.let { Redactor(it, plan.env.values) } ?: Redactor.NONE,
+            rules?.let { Redactor(it, terminalEnv + plan.env.values) } ?: Redactor.NONE,
         )
         echo(RunResultRenderer.render(result, cwd, report.summary))
         if (result.exitCode != ExitCode.OK) throw ProgramResult(result.exitCode.code)
