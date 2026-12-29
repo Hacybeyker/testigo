@@ -30,6 +30,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
@@ -72,6 +73,8 @@ data class FlowResult(
     val attempt: Int = 1,
     /** Maestro no terminó en el tiempo máximo y testigo lo cortó. */
     val timedOut: Boolean = false,
+    /** Lo que mostraba la pantalla al agotarse el tiempo. null si no se agotó o no se pudo tomar. */
+    val screenshot: Path? = null,
     /** Algo del dispositivo que explica un fallo sin que sea de la app, como un reinicio. null si nada. */
     val deviceNote: String? = null,
 )
@@ -179,6 +182,8 @@ class FlowExecutor(
     private val sessionTtl: Duration = MaestroCli.SESSION_TTL,
     /** null: no se revisa el dispositivo. Si no, se revisa antes y después de cada flow. */
     private val guard: DeviceGuard? = null,
+    /** null: sin captura. Si no, guarda la pantalla en el archivo que recibe; false si no pudo. */
+    private val screenshot: ((Path) -> Boolean)? = null,
     /** null: no se anota el Maestro en curso ni se busca el de una corrida anterior. */
     private val stale: StaleMaestro? = null,
     /** Cierra la captura de logcat que dejó una corrida anterior; también si esta no guarda logs. */
@@ -304,6 +309,7 @@ class FlowExecutor(
         val logCollector = logs?.invoke(device)
         val networkCollector = network?.invoke(device)
         var started = System.nanoTime()
+        var captured: Path? = null
         val outcome = try {
             logCollector?.start(dir)
             networkCollector?.start()
@@ -320,6 +326,7 @@ class FlowExecutor(
                     timeout = timeout,
                 ),
                 onStart = { stale?.record(it, work, video?.remote, video?.wrapper) },
+                onTimeout = { captured = capture(work.resolve(SCREENSHOT)) },
             )
         } catch (e: Exception) {
             // La corrida se corta aquí y no llega a finish(): sin esto logcat seguiría corriendo y los buffers del dispositivo
@@ -350,6 +357,7 @@ class FlowExecutor(
         logOutcome?.note?.let { progress("  ! logcat: $it") }
         val networkOutcome = networkCollector?.let { orNote({ note -> NetworkOutcome(note = note) }) { it.finish(dir, redactor) } }
         var stepsFile: Path? = null
+        val screenshotFile = captured?.let { Files.move(it, dir.resolve(SCREENSHOT), StandardCopyOption.REPLACE_EXISTING) }
         val lastStep = if (outcome.timedOut) LastStep.describe(rawOutput, flow.path.fileName.toString(), terminalEnv + env, redactor::text) else null
         val consoleText = try {
             // Antes de recoger: con --keep-raw, collect() mueve los crudos de donde se leen los pasos.
@@ -398,8 +406,18 @@ class FlowExecutor(
             unscanned = scan?.unscanned.orEmpty(),
             attempt = attempt,
             timedOut = outcome.timedOut,
+            screenshot = screenshotFile,
             deviceNote = deviceNote,
         )
+    }
+
+    /** La pantalla de un flow que se va a cortar. Nada de lo que falle aquí puede impedir que se cierre Maestro. */
+    private fun capture(target: Path): Path? {
+        val take = screenshot ?: return null
+        if (runCatching { take(target) }.getOrDefault(false)) return target
+        runCatching { target.deleteIfExists() }
+        progress("  ! no se pudo tomar la captura de la pantalla")
+        return null
     }
 
     private fun <T> orNote(failed: (String) -> T, action: () -> T): T = try {
@@ -488,6 +506,7 @@ class FlowExecutor(
         private const val RAW_OUTPUT = "output"
         private const val RAW_CONSOLE = "console.txt"
         private const val RAW_REPORT = "report.html"
+        private const val SCREENSHOT = "timeout.png"
         private val RUN_ID: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
         private val ANSI = Regex("\u001B\\[[0-9;?]*[A-Za-z]")
 

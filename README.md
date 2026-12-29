@@ -193,6 +193,7 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/    fecha, ticket del branch y commit
     ├── network.txt    cada request y response, con el JSON formateado
     ├── network-steps.txt  las llamadas agrupadas por el paso del flow que las disparó
     ├── logcat.txt     los logs de la app
+    ├── timeout.png    solo si se agotó el tiempo: la pantalla de ese momento
     └── crash.txt      solo si la app se cerró
 ```
 

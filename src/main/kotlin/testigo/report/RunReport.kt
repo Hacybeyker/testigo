@@ -230,6 +230,7 @@ object RunReport {
             "duration_s" to seconds(flow.duration.inWholeMilliseconds),
             "reason" to flow.reason,
             "timed_out" to flow.timedOut,
+            "timeout_screenshot" to flow.screenshot?.let { runDir.relativize(it).toString() },
             "device_note" to flow.deviceNote,
             "crash" to flow.crash,
             "network" to summary?.let {

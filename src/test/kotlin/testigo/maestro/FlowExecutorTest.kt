@@ -387,6 +387,44 @@ class FlowExecutorTest {
         assertFalse(calls[2].contains("--no-reinstall-driver"), "tras un timeout el driver puede estar a medias: se reinstala")
     }
 
+    @Test
+    fun `un flow cortado por el tiempo maximo deja una captura de la pantalla, tomada antes de cerrar Maestro`() {
+        val alive = mutableListOf<Boolean>()
+        val executor = FlowExecutor(
+            MaestroCli(fakeMaestro()),
+            timeout = 1.seconds,
+            screenshot = { target ->
+                alive += ProcessHandle.current().descendants().anyMatch { "cuelga.yaml" in it.info().arguments().orElse(emptyArray()).joinToString(" ") }
+                target.writeText("PNG")
+                true
+            },
+        )
+
+        val result = executor.run(listOf(flow("uno.yaml", null), flow("cuelga.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+
+        assertNull(result.flows[0].screenshot, "solo si se agotó el tiempo")
+        assertEquals(result.flows[1].dir.resolve("timeout.png"), result.flows[1].screenshot)
+        assertEquals("PNG", result.flows[1].screenshot!!.readText())
+        assertEquals(listOf(true), alive, "después de cerrar Maestro la pantalla puede ser otra")
+    }
+
+    @Test
+    fun `si la captura falla, el flow se corta igual y lo dice`() {
+        val progress = mutableListOf<String>()
+        fun run(screenshot: (Path) -> Boolean, root: String) = FlowExecutor(MaestroCli(fakeMaestro()), timeout = 1.seconds, screenshot = screenshot, progress = { progress += it })
+            .run(listOf(flow("cuelga.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve(root), "com.empresa.app").flows.single()
+
+        val broken = run({ throw TestigoException("adb no contesta") }, "e1")
+        val empty = run({ it.writeText("a medias"); false }, "e2")
+
+        listOf(broken, empty).forEach { flow ->
+            assertTrue(flow.timedOut)
+            assertNull(flow.screenshot)
+            assertFalse(flow.dir.resolve("timeout.png").exists())
+        }
+        assertEquals(2, progress.count { "no se pudo tomar la captura de la pantalla" in it }, progress.toString())
+    }
+
     /** Un guardián con respuestas fijas, una por flow. */
     private class FakeGuard(private val checks: List<DeviceCheck>, private val restartedDuring: List<Boolean> = emptyList()) : DeviceGuard {
         private var before = 0

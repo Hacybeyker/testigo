@@ -16,9 +16,10 @@ import com.github.ajalt.clikt.parameters.types.path
 import com.github.ajalt.mordant.terminal.Terminal
 import testigo.TestigoException
 import testigo.ExitCode
-import testigo.android.AdbDeviceGuard
 import testigo.android.Adb
+import testigo.android.AdbDeviceGuard
 import testigo.android.AndroidSdk
+import testigo.android.Screenshot
 import testigo.config.ConfigEditor
 import testigo.config.ConfigLoader
 import testigo.config.LoadedProject
@@ -293,6 +294,7 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
             },
             staleLogs = { logCapture(preflight.device.serial).closeStale() },
             guard = AdbDeviceGuard(Adb(preflight.adb, ProcessCommandRunner()), preflight.device.serial, preflight.app.packageName, preflight.device.sdk),
+            screenshot = Screenshot(preflight.adb, preflight.device.serial)::take,
             progress = { echo("  $it") },
         ).run(
             plan.flows,

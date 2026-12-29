@@ -29,6 +29,7 @@ import testigo.network.ChuckerDatabase
 import testigo.policy.FlowLinter
 import testigo.policy.FlowVariable
 import testigo.policy.LintResult
+import testigo.process.BinaryOutput
 import testigo.process.Cleanup
 import testigo.process.CommandRunner
 import testigo.process.ProcessCommandRunner
@@ -80,7 +81,7 @@ class Doctor(
     private val maestroVersion: (MaestroCli) -> String? = { it.version() },
     private val bundletoolJar: () -> Path = { Bundletool.locate() },
     /** Copia un archivo binario del dispositivo (`adb exec-out`). true si terminó bien. */
-    private val copy: (List<String>, Path) -> Boolean = { command, target -> ChuckerCapture.execOut(command, target) },
+    private val copy: (List<String>, Path) -> Boolean = { command, target -> BinaryOutput.save(command, target) },
     private val linter: (List<Path>) -> LintResult = { FlowLinter().lint(it) },
     /** La carpeta de esta instalación de testigo: ver [Machine.appHome]. */
     private val appHome: Path? = Machine.appHome(env),
