@@ -1,6 +1,6 @@
 # testigo
 
-CLI que corre flows de [Maestro](https://maestro.mobile.dev) contra una app Android en un dispositivo local y deja la evidencia de cada uno (video, logcat, red de Chucker y reportes) en la máquina de quien lo ejecuta. Es para devs y QA que prueban una app suya, desde macOS o Linux.
+CLI que corre flows de [Maestro](https://maestro.mobile.dev) contra una app Android en un dispositivo local y deja la evidencia de cada uno (video, logcat, red y reportes) en la máquina de quien lo ejecuta. Es para devs y QA que prueban una app suya, desde macOS o Linux.
 
 ## Stack
 
