@@ -42,6 +42,7 @@ import testigo.process.ProcessCommandRunner
 import testigo.process.problem
 import testigo.setup.InstallKind
 import testigo.setup.Machine
+import testigo.setup.SetupPlan
 import testigo.util.displayFrom
 import testigo.util.readTextOrFail
 import testigo.util.resolvePath
@@ -121,8 +122,15 @@ class Doctor(
 
     private fun tools(): DoctorSection = DoctorSection(
         "Herramientas",
-        listOf(testigo(), java()) + maestro() + listOf(adbCheck(), aapt2(), bundletoolCheck()),
+        listOf(testigo(), java()) + maestro() + listOf(adbCheck(), aapt2(), bundletoolCheck()) + listOfNotNull(terminal()),
     )
+
+    /** El entorno que dejó `testigo setup`. Si no lo configuró, la terminal es asunto de la persona: no se dice nada. */
+    private fun terminal(): Check? {
+        val state = Machine.inspectFiles(env, osName, arch, home, appHome)
+        if (state.envFileText == null) return null
+        return SetupPlan.terminal(state).let { if (it.status == CheckStatus.WARN && it.fix == null) it.copy(fix = "Ejecuta testigo setup: lo actualiza.") else it }
+    }
 
     /** La versión y cómo se instaló: con install.sh (y si es la activa), a mano o sin instalar. Solo informa. */
     private fun testigo(): Check {

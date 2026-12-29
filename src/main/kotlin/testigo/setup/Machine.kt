@@ -7,6 +7,7 @@ import testigo.doctor.CheckStatus
 import testigo.maestro.MaestroCli
 import testigo.maestro.MaestroNotStarting
 import testigo.policy.MaestroEnvironment
+import testigo.process.CommandResult
 import testigo.process.CommandRunner
 import testigo.process.ProcessCommandRunner
 import testigo.process.problem
@@ -98,6 +99,9 @@ data class MachineState(
 
     fun commandOnPath(name: String): Boolean = pathDirs.any { it.resolve(name).let { file -> file.isRegularFile() && file.isExecutable() } }
 
+    /** Al escribir `testigo` en esta terminal se ejecuta esta instalación, por su carpeta o por un enlace como el de `~/.local/bin`. */
+    val testigoOnPath: Boolean get() = Machine.firstTestigo(this)?.let { Machine.isThis(this, it) } == true
+
     fun show(path: Path): String = path.tilde(home)
 
     /** El bloque que carga el entorno, como se compara con [profileText]. */
@@ -121,8 +125,11 @@ object Machine {
         maestroVersion: (MaestroCli) -> String? = { it.checkedVersion() },
         wantedError: String? = null,
         tools: CommandRunner = ProcessCommandRunner(),
+        loginShell: () -> String? = { ShellEnv.loginShell() },
     ): MachineState {
         val windows = osName.startsWith("Windows", ignoreCase = true)
+        @Suppress("NAME_SHADOWING")
+        val env = if (windows || !env["SHELL"].isNullOrBlank()) env else loginShell()?.let { env + ("SHELL" to it) } ?: env
         val shellHome = env["HOME"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: home
         val state = state(env, home)
 
@@ -178,6 +185,15 @@ object Machine {
         )
     }
 
+    /** Como [inspect], pero solo mira archivos y variables: no ejecuta Maestro ni las herramientas, que tardan. */
+    fun inspectFiles(
+        env: Map<String, String> = System.getenv(),
+        osName: String = System.getProperty("os.name"),
+        arch: String = System.getProperty("os.arch"),
+        home: Path = userHome(env),
+        appHome: Path? = appHome(env),
+    ): MachineState = inspect(env, osName, arch, home, appHome = appHome, maestroVersion = { null }, tools = { _, _ -> CommandResult(0, "", "") })
+
     /** `~/.testigo`, o `TESTIGO_HOME`: el JDK, el entorno de la terminal y las versiones que instala install.sh. */
     fun state(env: Map<String, String>, home: Path): Path =
         env["TESTIGO_HOME"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: home.resolve(".testigo")
@@ -229,13 +245,15 @@ object Machine {
      * El primer `testigo` del PATH de esta terminal, si no es esta instalación: el que se ejecuta al escribir `testigo`.
      * Un enlace a esta instalación, como `~/.local/bin/testigo`, cuenta como propio.
      */
-    fun foreignTestigo(s: MachineState): Path? {
-        val home = s.appHome ?: return null
+    fun foreignTestigo(s: MachineState): Path? = if (s.appHome == null) null else firstTestigo(s)?.takeIf { !isThis(s, it) }
+
+    internal fun firstTestigo(s: MachineState): Path? {
         val name = if (s.windows) "testigo.bat" else "testigo"
-        val first = s.pathDirs.map { it.resolve(name) }.firstOrNull { it.isRegularFile() && it.isExecutable() } ?: return null
-        val mine = runCatching { first.toRealPath() == home.resolve("bin").resolve(name).toRealPath() }.getOrDefault(false)
-        return first.takeIf { !mine }
+        return s.pathDirs.map { it.resolve(name) }.firstOrNull { it.isRegularFile() && it.isExecutable() }
     }
+
+    internal fun isThis(s: MachineState, testigo: Path): Boolean =
+        runCatching { testigo.toRealPath() == s.appHome?.resolve("bin")?.resolve(testigo.name)?.toRealPath() }.getOrDefault(false)
 
     /** Donde install.sh deja las versiones, dentro de la carpeta de estado, y el enlace a la activa. */
     const val INSTALLER_DIR = "cli"
@@ -347,7 +365,7 @@ object SetupPlan {
             entries += EnvEntry.PathDir(platformTools, ShellEnv.TAG_ADB, "adb en el PATH")
         }
         s.pathBin?.let { bin ->
-            if (!s.onPath(bin) || "PATH:${ShellEnv.TAG_TESTIGO}" in managed) entries += EnvEntry.PathDir(bin, ShellEnv.TAG_TESTIGO, "testigo en el PATH")
+            if ((!s.onPath(bin) && !s.testigoOnPath) || "PATH:${ShellEnv.TAG_TESTIGO}" in managed) entries += EnvEntry.PathDir(bin, ShellEnv.TAG_TESTIGO, "testigo en el PATH")
         }
         return entries
     }
@@ -372,7 +390,7 @@ object SetupPlan {
     fun missing(s: MachineState, entries: List<EnvEntry>): List<EnvEntry> = entries.filter { entry ->
         when (entry) {
             is EnvEntry.Variable -> s.env[entry.name] != entry.value || (entry.name == "JAVA_HOME" && s.javaOrigin == JavaOrigin.FOUND)
-            is EnvEntry.PathDir -> !s.onPath(entry.dir)
+            is EnvEntry.PathDir -> !s.onPath(entry.dir) && !(entry.tag == ShellEnv.TAG_TESTIGO && s.testigoOnPath)
         }
     }
 
@@ -522,7 +540,7 @@ object SetupPlan {
         return Check("En el PATH", CheckStatus.WARN, "esta terminal ejecuta primero ${s.show(other)}", fix)
     }
 
-    private fun terminal(s: MachineState): Check {
+    fun terminal(s: MachineState): Check {
         val entries = plannedEntries(s)
         val missing = missing(s, entries)
         val profile = s.shell.profile ?: s.shell.envFile
@@ -531,7 +549,7 @@ object SetupPlan {
             missing.isNotEmpty() && terminalUpToDate(s, entries) && !ShellEnv.readsProfile(s.shell.kind, s.env) -> Check(
                 "Terminal",
                 CheckStatus.WARN,
-                "tu terminal (${s.env["SHELL"]?.substringAfterLast('/')}) no lee ${ShellEnv.display(profile, s.shellHome)}",
+                "tu terminal (${s.env["SHELL"]?.substringAfterLast('/')}) no carga ${ShellEnv.display(s.shell.envFile, s.shellHome)}",
                 "Copia las variables de ${ShellEnv.display(s.shell.envFile, s.shellHome)} a su archivo de inicio, con su sintaxis. " +
                     "Sin ellas testigo también funciona, con su ruta completa.",
             )

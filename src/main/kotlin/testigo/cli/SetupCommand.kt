@@ -60,7 +60,7 @@ class SetupCommand : CliktCommand(name = "setup") {
         val wanted = wanted(cwd)
         val inspect = { Machine.inspect(wanted = wanted.getOrNull(), wantedError = wanted.exceptionOrNull()?.message) }
         if (printEnv) {
-            val state = inspect()
+            val state = Machine.inspectFiles()
             val kind = if (state.shell.kind == ShellKind.FISH) ShellKind.FISH else ShellKind.SH
             echo(ShellEnv.render(kind, SetupPlan.fullEntries(state), state.shellHome, loadedFrom = null).trimEnd())
             return
@@ -345,6 +345,11 @@ class SetupFlow(
         val entries = SetupPlan.envEntries(state)
         val result = TerminalConfigurator.apply(state, entries)
         out("  ✔ ${ShellEnv.display(result.envFile, state.shellHome)}")
+        if (!ShellEnv.readsProfile(state.shell.kind, state.env)) {
+            val env = ShellEnv.display(result.envFile, state.shellHome)
+            return "\nTu terminal (${state.env["SHELL"]?.substringAfterLast('/')}) no carga $env: copia sus variables al archivo de inicio " +
+                "que use, con su sintaxis. Sin ellas testigo también funciona, con su ruta completa."
+        }
         val profile = result.profile ?: return null.also { terminalConfigured = true }
         val shown = ShellEnv.display(profile, state.shellHome)
         result.profileError?.let { error ->
@@ -356,10 +361,6 @@ class SetupFlow(
             result.profileChanged && result.backup != null -> out("  ✔ $shown (copia de como estaba en ${ShellEnv.display(result.backup, state.shellHome)})")
             result.profileChanged -> out("  ✔ $shown")
             else -> out("  ✔ $shown ya lo cargaba")
-        }
-        if (!ShellEnv.readsProfile(state.shell.kind, state.env)) {
-            return "\nTu terminal (${state.env["SHELL"]?.substringAfterLast('/')}) no lee $shown: copia las variables de " +
-                "${ShellEnv.display(result.envFile, state.shellHome)} a su archivo de inicio, con su sintaxis. Sin ellas testigo también funciona, con su ruta completa."
         }
         terminalConfigured = true
         return null

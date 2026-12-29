@@ -27,6 +27,7 @@ class ShellEnvTest {
         assertEquals(home.resolve(".bashrc"), detect("/bin/bash", os = "Linux").profile)
         assertEquals(ShellProfile(ShellKind.FISH, null, home.resolve(".config/fish/conf.d/testigo.fish")), detect("/usr/local/bin/fish"))
         assertEquals(home.resolve(".profile"), detect("/bin/ksh").profile)
+        listOf("/bin/tcsh", "/usr/bin/nu", "/usr/bin/pwsh").forEach { assertEquals(ShellProfile(ShellKind.SH, null, state.resolve("env.sh")), detect(it)) }
 
         // En macOS, si el usuario ya usa ~/.profile, crear ~/.bash_profile haría que bash lo deje de leer.
         home.resolve(".profile").writeText("export X=1\n")

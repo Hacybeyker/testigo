@@ -166,9 +166,11 @@ Lo que se descarga queda primero en una carpeta temporal junto a su destino; si 
 | bash en Linux | `~/.bashrc` |
 | fish | ninguno: el entorno va en `~/.config/fish/conf.d/testigo.fish`, que fish carga solo |
 | sh, dash, ksh | `~/.profile` |
-| otra (tcsh, nu, PowerShell) | `~/.profile`, que no lee: `testigo setup` avisa que hay que copiar las variables a mano |
+| otra (tcsh, nu, PowerShell) | ninguno, porque no leen `~/.profile`: `testigo setup` escribe `~/.testigo/env.sh` y avisa que hay que copiar las variables a mano |
 
-`env.sh` define solo lo que falta en tu terminal: `JAVA_HOME` si `bin/testigo` tuvo que buscar Java, `ANDROID_HOME` si no estaba, las variables `MAESTRO_*` de la [política local-only](#política-local-only), y en el PATH las carpetas de `maestro`, `adb` y `testigo` que falten, sin repetirlas. Para `testigo`, si es la versión activa de `install.sh`, la carpeta es `~/.testigo/cli/current/bin`, que sigue a cada actualización sin otro `testigo setup`; si no, la `bin/` de esa instalación. Al volver a ejecutarse, conserva lo que ya manejaba y actualiza las rutas. Antes de cambiar el perfil guarda una copia: la primera, en `<perfil>.testigo-backup`; las siguientes llevan la fecha. Para quitarlo todo, borra el bloque del perfil y `~/.testigo/env.sh`.
+Sin la variable `SHELL` (un contenedor, `su`), usa la terminal de tu usuario en `/etc/passwd`.
+
+`env.sh` define solo lo que falta en tu terminal: `JAVA_HOME` si `bin/testigo` tuvo que buscar Java, `ANDROID_HOME` si no estaba, las variables `MAESTRO_*` de la [política local-only](#política-local-only), y en el PATH las carpetas de `maestro`, `adb` y `testigo` que falten, sin repetirlas. La de `testigo` no hace falta si la terminal ya lo encuentra por su enlace de `~/.local/bin`. Si hace falta y es la versión activa de `install.sh`, la carpeta es `~/.testigo/cli/current/bin`, que sigue a cada actualización sin otro `testigo setup`; si no, la `bin/` de esa instalación. Al volver a ejecutarse, conserva lo que ya manejaba y actualiza las rutas. Antes de cambiar el perfil guarda una copia: la primera, en `<perfil>.testigo-backup`; las siguientes llevan la fecha. Para quitarlo todo, borra el bloque del perfil y `~/.testigo/env.sh`.
 
 **Sin poder editar el perfil.** Si el perfil no se puede escribir, `testigo setup` lo dice y deja `~/.testigo/env.sh`: se carga con `. ~/.testigo/env.sh` en cada terminal o desde otro archivo de inicio. `testigo` también funciona sin nada de eso: encuentra Java, Maestro y el SDK en sus carpetas por defecto aunque no estén en el PATH.
 
@@ -217,11 +219,12 @@ Qué revisa, y cuándo es un problema (✖) o un aviso (!):
 | --- | --- | --- | --- |
 | Herramientas | testigo | — | —: solo dice la versión y cómo se instaló (con `install.sh`, a mano o desde el código) |
 | | Java | es menor a 17, `JAVA_HOME` no tiene `bin/java` o no hay Java | no se pudo leer la versión |
-| | Maestro | no está instalado | no se pudo leer la versión |
+| | Maestro | no está instalado o no arranca | no se pudo leer la versión |
 | | Fijada | — | `testigo.yaml` no fija `maestro.version`, o la instalada es otra |
-| | adb | no está (ni en `ANDROID_HOME` ni en el PATH) | — |
-| | aapt2 | no hay Android SDK Build-Tools | — |
+| | adb | no está (ni en `ANDROID_HOME` ni en el PATH) o no arranca | — |
+| | aapt2 | no hay Android SDK Build-Tools ni un `aapt2` en el PATH, o no arranca | — |
 | | bundletool | falta en la instalación del runner | — |
+| | Terminal (solo si `testigo setup` la configuró) | — | `~/.testigo/env.sh` está desactualizado, el perfil no lo carga o esta terminal se abrió antes |
 | Dispositivo | Conectado | no hay, no autorizó la depuración, está offline o hay varios sin `--device` | — |
 | | Xiaomi (solo MIUI o HyperOS) | — | «Instalar vía USB» está apagado o no se pudo leer: el teléfono pide confirmar cada instalación, también la del driver de Maestro en cada corrida, y sin confirmar falla con `INSTALL_FAILED_USER_RESTRICTED` |
 | Proyecto | Flows | no existe la carpeta de `flows`, un flow viola la política local-only o un archivo no tiene la forma que Maestro exige | no hay flows o un header no se puede leer |

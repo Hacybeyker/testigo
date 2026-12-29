@@ -230,6 +230,18 @@ class DoctorTest {
     }
 
     @Test
+    fun `si setup configuro la terminal, avisa cuando su entorno quedo viejo`() {
+        val active = tmp.resolve("home/.testigo/cli/0.6.0").createDirectories()
+        val report = doctor(appHome = active, environment = env + mapOf("SHELL" to "/bin/zsh", "HOME" to tmp.resolve("home").toString()))
+        assertTrue(report.sections.first().checks.none { it.name == "Terminal" }, "sin env.sh, la terminal la configuró la persona")
+
+        file("home/.testigo/env.sh")
+        val terminal = doctor(appHome = active, environment = env + mapOf("SHELL" to "/bin/zsh", "HOME" to tmp.resolve("home").toString())).check("Terminal")
+        assertEquals(CheckStatus.WARN, terminal.status)
+        assertTrue("testigo setup" in terminal.fix.orEmpty(), terminal.toString())
+    }
+
+    @Test
     fun `Java menor a 17 es un problema`() {
         val tools = FakeTools().apply {
             javaSpec = "11"

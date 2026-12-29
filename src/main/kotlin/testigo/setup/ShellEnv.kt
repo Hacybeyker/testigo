@@ -12,7 +12,8 @@ enum class ShellKind(val label: String) { ZSH("zsh"), BASH("bash"), FISH("fish")
 /**
  * Dónde queda el entorno de testigo para una terminal. Para zsh, bash y sh, en [envFile] (`~/.testigo/env.sh`) y una línea
  * que lo carga en [profile] (`~/.zshrc`). Para fish, [envFile] es `~/.config/fish/conf.d/testigo.fish`, que fish carga
- * solo: [profile] es null. Todo son archivos del usuario: no hace falta root.
+ * solo: [profile] es null. También es null si la terminal no lee `~/.profile` (tcsh). Todo son archivos del usuario: no hace
+ * falta root.
  */
 data class ShellProfile(val kind: ShellKind, val profile: Path?, val envFile: Path)
 
@@ -49,9 +50,17 @@ object ShellEnv {
                 val config = env["XDG_CONFIG_HOME"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: shellHome.resolve(".config")
                 ShellProfile(ShellKind.FISH, null, config.resolve("fish/conf.d/testigo.fish"))
             }
-            else -> ShellProfile(ShellKind.SH, shellHome.resolve(".profile"), envSh)
+            else -> ShellProfile(ShellKind.SH, shellHome.resolve(".profile").takeIf { readsProfile(ShellKind.SH, env) }, envSh)
         }
     }
+
+    /**
+     * La terminal de [user] según `/etc/passwd`, para cuando no hay `SHELL` (un contenedor, un `su`). null si no está ahí
+     * (macOS guarda sus usuarios en otro lado) o si no es una terminal, como `nologin`.
+     */
+    fun loginShell(user: String = System.getProperty("user.name"), passwd: Path = Path.of("/etc/passwd")): String? = runCatching {
+        Files.readAllLines(passwd, Charsets.ISO_8859_1).map { it.split(':') }.firstOrNull { it.size == 7 && it[0] == user }?.last()?.takeIf { it.endsWith("sh") }
+    }.getOrNull()
 
     /**
      * En macOS cada terminal nueva es un bash de login: lee `~/.bash_profile`, o si no existe `~/.bash_login`, o si no

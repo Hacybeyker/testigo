@@ -16,6 +16,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
+import org.junit.jupiter.api.Assertions.assertNull
 
 class SetupPlanTest {
 
@@ -319,12 +320,44 @@ class SetupPlanTest {
         val env = clean() + mapOf("SHELL" to "/bin/tcsh", "TESTIGO_JAVA_IGNORED" to "/no/existe", "PATH" to "${tmp.resolve("otro")}:/usr/bin:/bin")
         val first = inspect(env)
         home.resolve(".testigo").createDirectories().resolve("env.sh").writeText(SetupPlan.rendered(first, SetupPlan.envEntries(first)))
-        first.shell.profile!!.writeText(ShellEnv.block(home.resolve(".testigo/env.sh"), home) + "\n")
+        assertNull(first.shell.profile, "no se le agrega nada a un ~/.profile que no lee")
 
         val checks = SetupPlan.checks(inspect(env))
 
-        assertTrue("no lee" in checks.of("Terminal").detail, checks.toString())
+        assertTrue("no carga ~/.testigo/env.sh" in checks.of("Terminal").detail, checks.toString())
         assertTrue(checks.none { "terminal nueva" in "${it.detail} ${it.fix}" }, checks.toString())
+    }
+
+    @Test
+    fun `el enlace de local bin ya deja testigo en el PATH`() {
+        installEverything()
+        val active = installScript("0.6.0")
+        val link = home.resolve(".local/bin").createDirectories().resolve("testigo")
+        Files.createSymbolicLink(link, home.resolve(".testigo/cli/current/bin/testigo"))
+        val env = clean() + ("PATH" to "${link.parent}:/usr/bin:/bin")
+
+        val state = inspect(env, appHome = active)
+        assertTrue(SetupPlan.envEntries(state).none { it is EnvEntry.PathDir && it.tag == ShellEnv.TAG_TESTIGO })
+        assertFalse("testigo en el PATH" in SetupPlan.checks(state).of("Terminal").detail)
+
+        // Si el env.sh de antes ya lo maneja, se mantiene: quitarlo no arregla nada.
+        home.resolve(".testigo/env.sh").writeText("testigo_path_add \"\$HOME/.testigo/cli/current/bin\"    # testigo\n")
+        assertTrue(SetupPlan.envEntries(inspect(env, appHome = active)).any { it is EnvEntry.PathDir && it.tag == ShellEnv.TAG_TESTIGO })
+    }
+
+    @Test
+    fun `sin SHELL usa la terminal del usuario en etc passwd`() {
+        val passwd = tmp.resolve("passwd").also { it.writeText("root:x:0:0:root:/root:/bin/ash\nana:x:1000:1000::/home/ana:/bin/bash\nweb:x:33:33::/var:/usr/sbin/nologin\n") }
+        assertEquals(listOf("/bin/bash", null, null), listOf("ana", "web", "?").map { ShellEnv.loginShell(it, passwd) })
+        assertNull(ShellEnv.loginShell("ana", tmp.resolve("no-existe")))
+
+        fun shell(env: Map<String, String>) = Machine.inspect(
+            env = env, osName = "Linux", arch = "amd64", home = home, appHome = app, maestroVersion = { null },
+            tools = { _, _ -> CommandResult(0, "", "") }, loginShell = { "/bin/bash" },
+        ).shell
+        assertEquals(home.resolve(".bashrc"), shell(clean() - "SHELL").profile)
+        assertEquals(home.resolve(".bashrc"), shell(clean() + ("SHELL" to "")).profile)
+        assertEquals(ShellKind.ZSH, shell(clean()).kind, "la variable manda")
     }
 
     @Test

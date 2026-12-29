@@ -152,6 +152,17 @@ class SetupFlowTest {
     }
 
     @Test
+    fun `en una terminal que no lee el perfil deja las variables y dice que hacer con ellas`() {
+        flow(asker = null, extra = mapOf("SHELL" to "/bin/tcsh")).run(SetupMode.YES)
+
+        val text = output.joinToString("\n")
+        assertTrue(home.resolve(".testigo/env.sh").exists())
+        assertFalse(home.resolve(".profile").exists())
+        assertTrue("Tu terminal (tcsh) no carga ~/.testigo/env.sh: copia sus variables" in text, text)
+        assertFalse("Abre una terminal nueva" in text, text)
+    }
+
+    @Test
     fun `responder que no o cancelar no cambia nada`() {
         assertEquals(ExitCode.OK, flow(FakeAsker(many = listOf(0, 1, 2, 3), confirm = 1)).run(SetupMode.INTERACTIVE))
         assertEquals(ExitCode.CANCELLED, flow(FakeAsker(many = null, confirm = 0)).run(SetupMode.INTERACTIVE))
