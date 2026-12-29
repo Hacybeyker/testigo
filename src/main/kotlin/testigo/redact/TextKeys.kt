@@ -16,6 +16,15 @@ import java.util.regex.Pattern
 internal object TextKeys {
     private val WORD: Pattern = Pattern.compile("""(?<![A-Za-z0-9_\-])[A-Za-z][A-Za-z0-9_\-]*""")
 
+    /** Un número en grupos: `987 654 321`, `(01) 555 1234`, `4111 1111 1111 1111`. Una hora o una fecha que siga no es parte de él. */
+    private val NUMBER_GROUPS: Pattern = Pattern.compile("""[+(]?\d[\d.\-]*\)?(?: \(?\d{1,4}\)?(?![\d:/.\-]))+""")
+
+    /** Las claves cuyo valor puede llevar espacios aunque no vaya entre comillas. */
+    private val PHRASES = setOf("password", "passwd")
+
+    /** `clave larga user=`: lo que falta de una frase, si después viene otro campo. */
+    private val PHRASE: Pattern = Pattern.compile("""(?:[ \t]+[^\s=,;&()\[\]{}"'<>]+){1,8}?(?=[ \t]+[A-Za-z_][\w.\-]*=)""")
+
     /** Después de un separador, el parámetro o el campo que sigue: `&x=1`, `; Path=/`, `,b:2`. */
     private val NEXT_PAIR: Pattern = Pattern.compile("""[&;,](?:amp;)?[\w.%\[\]\-]+[=:]""")
 
@@ -353,9 +362,13 @@ internal object TextKeys {
         }
 
         private fun bare(): KeyHit? {
+            match(NUMBER_GROUPS, p)?.let { return hit(it, null) }
             val scheme = SCHEME.matcher(text).region(p, text.length)
             val from = if (scheme.lookingAt()) scheme.end() else p
-            return hit(valueEnd(from).takeIf { it > from } ?: valueEnd(p).takeIf { it > p } ?: return null, null)
+            val end = valueEnd(from).takeIf { it > from } ?: valueEnd(p).takeIf { it > p } ?: return null
+            // El toString() de ContentValues separa los campos con un espacio y no pone comillas: `password=mi clave larga user=qa`.
+            val phrase = if (PHRASES.any { normalized.endsWith(it) } && text.getOrNull(start - 1) !in "?&") match(PHRASE, end) else null
+            return hit(phrase ?: end, null)
         }
 
         /** Un valor sin comillas sigue después de cada grupo que abre: `Document(number=123)`, `(ab)12`, `ab[c]d`. */

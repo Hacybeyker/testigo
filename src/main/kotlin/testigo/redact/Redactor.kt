@@ -159,11 +159,12 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
     }
 
     private fun plain(value: String): String {
-        val masked = env.mask(value)
+        // Las tarjetas antes que las claves: una clave podría llevarse solo el primer grupo, y lo que queda ya no es una tarjeta.
+        val masked = TextPatterns.redact(env.mask(value), rules.patterns.intersect(CARDS))
         // Por separado: en `%7B…%7D=` los dos miran el mismo trozo, y de dos cambios encimados solo queda uno.
         val withoutEnv = withoutParameters(apply(masked, encodedJson(masked)))
         val hits = TextKeys.find(withoutEnv, rules).filterNot { it.masked }
-        return TextPatterns.redact(apply(withoutEnv, hits.map { Edit(it.start, it.end, it.replacement) }), rules.patterns)
+        return TextPatterns.redact(apply(withoutEnv, hits.map { Edit(it.start, it.end, it.replacement) }), rules.patterns - CARDS)
     }
 
     /**
@@ -250,6 +251,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
 
         /** Un string cortado y ya enmascarado: lo que sigue es de la URL. */
         private const val MASKED_STRING = "%22$MASK"
+        private val CARDS = setOf(TextPattern.CARD)
 
         /** De esos, los que `URLEncoder` sí codifica. */
         private const val LITERALS = ":,;@/${'$'}!'(){}[]|^`\\$URL_PARTS"
@@ -289,6 +291,16 @@ private class LineIndex(text: String) {
 
 /** Los patrones de [TextPattern] sobre todo el texto. */
 internal object TextPatterns {
+    /** Entre los grupos de una tarjeta. El `+` es un espacio en una URL. */
+    private const val GAP = """[ .+\-\u00a0\u202f]{1,2}"""
+
+    /** Marcas de la región con un rango de 6 dígitos, todas de 16: Elo, Carnet, Naranja, Hipercard e Hiper. */
+    private val REGIONAL = listOf(
+        504175..504175, 506699..506778, 509000..509999, 627780..627780, 636297..636297, 636368..636368, 506199..506499,
+        589562..589562, 606282..606282, 637095..637095, 637374..637374, 637433..637433, 637568..637568, 637599..637599, 637609..637612,
+    )
+    private val MAESTRO = setOf(5018, 5020, 5038, 5893, 6304)
+
     private val REGEX: Map<TextPattern, Regex> = mapOf(
         TextPattern.PRIVATE_KEY to Regex(
             """-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[^\r\n"]*(?:\r?\n[ \t]*[A-Za-z0-9+/=]{16,}(?=[ \t]*(?:[\r\n"]|\z))){0,200})""",
@@ -298,9 +310,9 @@ internal object TextPatterns {
         TextPattern.EMAIL to Regex(
             """(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+){0,126}\.[A-Za-z]{2,}(?![A-Za-z0-9-])""",
         ),
-        // Seguidos (13 a 19 dígitos), en grupos de 4 (4111 1111 1111 1111) o como Amex (3782 822463 10005).
+        // Seguidos (13 a 19 dígitos), en grupos de 4 (4111 1111 1111 1111, 4111.1111.1111.1111) o como Amex (3782 822463 10005).
         TextPattern.CARD to Regex(
-            """(?<![0-9A-Za-z])(?:[0-9]{13,19}|[0-9]{4}([ -])[0-9]{4}\1[0-9]{4}\1[0-9]{4}(?:\1[0-9]{3})?|3[47][0-9]{2}([ -])[0-9]{6}\2[0-9]{5})(?![0-9A-Za-z])""",
+            """(?<![0-9A-Za-z])(?:[0-9]{13,19}|[0-9]{4}($GAP)[0-9]{4}\1[0-9]{4}\1[0-9]{4}(?:\1[0-9]{3})?|3[47][0-9]{2}($GAP)[0-9]{6}\2[0-9]{5})(?![0-9A-Za-z])""",
         ),
     )
 
@@ -338,6 +350,8 @@ internal object TextPatterns {
             prefix(4) == 6011 || prefix(2) == 65 || prefix(3) in 644..649 || prefix(2) == 62 -> length in 16..19 // Discover, UnionPay
             prefix(4) in 3528..3589 -> length in 16..19 // JCB
             prefix(2) == 36 || prefix(3) in 300..305 -> length == 14 // Diners
+            prefix(2) == 67 || prefix(4) in MAESTRO -> length in 16..19 // Maestro
+            REGIONAL.any { prefix(6) in it } -> length == 16
             else -> false
         }
         return brand && luhn(digits)
