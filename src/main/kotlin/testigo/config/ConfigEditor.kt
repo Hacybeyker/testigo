@@ -81,8 +81,7 @@ object ConfigEditor {
 
     fun apply(text: String, edits: List<ConfigEdit>): String {
         val bom = if (text.startsWith(EnvFile.BOM)) EnvFile.BOM else ""
-        val newline = if ("\r\n" in text) "\r\n" else "\n"
-        val lines = text.removePrefix(bom).split(Regex("\r?\n")).toMutableList()
+        val lines = Lines(text.removePrefix(bom))
         edits.forEach { edit ->
             val parts = edit.key.split('.')
             when (parts.size) {
@@ -91,7 +90,43 @@ object ConfigEditor {
                 else -> throw TestigoException("No sé editar ${edit.key}.")
             }
         }
-        return lines.joinToString(newline, prefix = bom)
+        return bom + lines.text()
+    }
+
+    /** Las líneas del archivo, cada una con su final: el que no se toca queda igual, aunque el archivo mezcle `\n` y `\r\n`. */
+    private class Lines(text: String) {
+        private val lines = text.split('\n').toMutableList()
+
+        /** Lo nuevo lleva el final que más se repite. */
+        private val cr = if (lines.count { it.endsWith('\r') } * 2 > lines.size - 1) "\r" else ""
+
+        val size get() = lines.size
+
+        operator fun get(index: Int) = lines[index].removeSuffix("\r")
+
+        operator fun set(index: Int, line: String) {
+            lines[index] = line + if (lines[index].endsWith('\r')) "\r" else ""
+        }
+
+        fun indexOfFirst(predicate: (String) -> Boolean) = (0 until size).firstOrNull { predicate(this[it]) } ?: -1
+
+        fun addAfter(index: Int, line: String) {
+            // La última no tiene final: ahora lo necesita, y la nueva queda como estaba ella.
+            val last = index == size - 1
+            if (last) lines[index] += cr
+            lines.add(index + 1, if (last) line else line + cr)
+        }
+
+        /** Un bloque al final, separado por una línea en blanco. */
+        fun append(block: List<String>) {
+            // split deja un "" final si el archivo terminaba en salto de línea.
+            if (lines.last().isEmpty()) lines.removeAt(size - 1) else lines[size - 1] += cr
+            val blank = if (lines.isNotEmpty() && this[size - 1].isNotBlank()) listOf("") else emptyList()
+            (blank + block).mapTo(lines) { it + cr }
+            lines.add("")
+        }
+
+        fun text() = lines.joinToString("\n")
     }
 
     private fun keyLine(key: String) = Regex("^${Regex.escape(key)}:(?=\\s|$)")
@@ -100,10 +135,10 @@ object ConfigEditor {
 
     private fun isContent(line: String) = line.isNotBlank() && !line.trimStart().startsWith("#")
 
-    private fun setTop(lines: MutableList<String>, key: String, yaml: String) {
+    private fun setTop(lines: Lines, key: String, yaml: String) {
         val index = lines.indexOfFirst { keyLine(key).containsMatchIn(it) }
         if (index < 0) {
-            append(lines, listOf("$key: $yaml"))
+            lines.append(listOf("$key: $yaml"))
             return
         }
         val (value, _) = splitComment(lines[index].substring(key.length + 1))
@@ -111,10 +146,10 @@ object ConfigEditor {
         lines[index] = replaceValue(lines[index], key.length + 1, yaml)
     }
 
-    private fun setChild(lines: MutableList<String>, parent: String, key: String, yaml: String) {
+    private fun setChild(lines: Lines, parent: String, key: String, yaml: String) {
         val p = lines.indexOfFirst { keyLine(parent).containsMatchIn(it) }
         if (p < 0) {
-            append(lines, listOf("$parent:", "  $key: $yaml"))
+            lines.append(listOf("$parent:", "  $key: $yaml"))
             return
         }
         val (inline, comment) = splitComment(lines[p].substring(parent.length + 1))
@@ -137,23 +172,13 @@ object ConfigEditor {
             return
         }
         val after = children.lastOrNull() ?: p
-        lines.add(after + 1, " ".repeat(childIndent) + "$key: $yaml")
+        lines.addAfter(after, " ".repeat(childIndent) + "$key: $yaml")
     }
 
     /** La línea siguiente con contenido está más adentro: el valor es un bloque o una lista, no un escalar. */
-    private fun nextContentIndented(lines: List<String>, index: Int, indent: Int): Boolean {
+    private fun nextContentIndented(lines: Lines, index: Int, indent: Int): Boolean {
         val next = (index + 1 until lines.size).firstOrNull { isContent(lines[it]) } ?: return false
         return indentOf(lines[next]) > indent || lines[next].trimStart().startsWith("- ")
-    }
-
-    /** Agrega un bloque al final, separado por una línea en blanco. */
-    private fun append(lines: MutableList<String>, block: List<String>) {
-        // split deja un "" final si el archivo terminaba en salto de línea.
-        val trailing = lines.isNotEmpty() && lines.last().isEmpty()
-        if (trailing) lines.removeAt(lines.size - 1)
-        if (lines.isNotEmpty() && lines.last().isNotBlank()) lines.add("")
-        lines.addAll(block)
-        lines.add("")
     }
 
     /** Cambia el valor después de `clave:` y deja el comentario de la línea en su columna, si cabe. */
@@ -175,9 +200,9 @@ object ConfigEditor {
         return rest.substring(0, start).trim() to rest.substring(start)
     }
 
-    /** Una comilla a la mitad de un valor sin comillas (`D'A/app.apk`) es una letra más. */
-    private fun opensQuote(text: String, at: Int): Boolean =
-        text[at] in "\"'" && text.substring(0, at).trimEnd().lastOrNull().let { it == null || it in "{[,:" }
+    /** Una comilla a la mitad de un valor sin comillas (`D'A/app.apk`) es una letra más. Con [flow], dentro de `{ }` o `[ ]`, abre otro valor. */
+    private fun opensQuote(text: String, at: Int, flow: Boolean): Boolean =
+        text[at] in "\"'" && text.substring(0, at).trimEnd().lastOrNull().let { it == null || flow && it in "{[,:" }
 
     /** Dónde cierra la comilla que abre en [open]; el final, si no cierra. `''` y `\"` son una letra del valor. */
     private fun closingQuote(text: String, open: Int): Int {
@@ -196,10 +221,11 @@ object ConfigEditor {
 
     /** Dónde empieza el comentario. Un `#` dentro de comillas o pegado a una palabra no es comentario. */
     private fun commentStart(rest: String): Int? {
+        val flow = rest.trimStart().firstOrNull() in setOf('{', '[')
         var i = 0
         while (i < rest.length) {
             if (rest[i] == '#' && (i == 0 || rest[i - 1].isWhitespace())) return i
-            if (opensQuote(rest, i)) i = closingQuote(rest, i)
+            if (opensQuote(rest, i, flow)) i = closingQuote(rest, i)
             i++
         }
         return null
@@ -227,7 +253,7 @@ object ConfigEditor {
             if (text[i] == ',') {
                 parts += text.substring(start, i)
                 start = i + 1
-            } else if (opensQuote(text, i)) {
+            } else if (opensQuote(text, i, flow = true)) {
                 i = closingQuote(text, i)
             }
             i++
