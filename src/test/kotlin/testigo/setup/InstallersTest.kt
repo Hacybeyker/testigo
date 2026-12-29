@@ -52,7 +52,7 @@ class InstallersTest {
             stream.write("x".toByteArray())
             stream.closeEntry()
         }
-        runCatching { Unzip.extract(evil, tmp.resolve("evil-out")) }
+        val _ = runCatching { Unzip.extract(evil, tmp.resolve("evil-out")) }
         assertFalse(tmp.resolve("fuera.txt").exists() || tmp.parent.resolve("fuera.txt").exists(), "nada se escribe fuera de la carpeta")
     }
 

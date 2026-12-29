@@ -262,7 +262,7 @@ class FlowExecutor(
         } catch (e: Exception) {
             // La corrida se corta aquí y no llega a finish(): sin esto logcat seguiría corriendo y los buffers del dispositivo
             // quedarían agrandados.
-            runCatching { logCollector?.abort() }
+            val _ = runCatching { logCollector?.abort() }
             deleteTree(work)
             Cleanup.unregister(work)
             throw e

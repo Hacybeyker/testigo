@@ -114,7 +114,7 @@ object Unzip {
     }
 
     private fun copyPermissions(entry: Path, out: Path) {
-        runCatching {
+        val _ = runCatching {
             val permissions = Files.getPosixFilePermissions(entry).toMutableSet()
             permissions += PosixFilePermission.OWNER_READ
             permissions += PosixFilePermission.OWNER_WRITE

@@ -119,14 +119,14 @@ class LogCapture(
     }
 
     override fun abort() {
-        runCatching {
+        val _ = runCatching {
             process?.let {
                 it.destroyForcibly()
                 it.waitFor(5, TimeUnit.SECONDS)
             }
         }
-        runCatching { release() }
-        runCatching { raw?.deleteIfExists() }
+        val _ = runCatching { release() }
+        val _ = runCatching { raw?.deleteIfExists() }
         Cleanup.unregister(this)
     }
 
@@ -182,7 +182,7 @@ class LogCapture(
 
     private fun update(updated: CaptureRecord) {
         record = updated
-        store?.let { runCatching { it.write(it.file(self), updated) } }
+        val _ = store?.let { runCatching { it.write(it.file(self), updated) } }
     }
 
     private fun adb(args: List<String>) = listOf(adb.toString(), "-s", serial) + args

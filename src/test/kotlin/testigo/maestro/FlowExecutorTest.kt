@@ -368,7 +368,7 @@ class FlowExecutorTest {
         assertEquals(listOf(FlowStatus.PASSED, FlowStatus.FAILED, FlowStatus.PASSED), result.flows.map { it.status })
         val hung = result.flows[1]
         assertTrue(hung.timedOut)
-        assertTrue(hung.reason!!.contains("superó el tiempo máximo") && hung.reason!!.contains("--flow-timeout"), hung.reason)
+        assertTrue(hung.reason!!.contains("superó el tiempo máximo") && hung.reason.contains("--flow-timeout"), hung.reason)
         assertTrue(progress.any { "cortado por el tiempo máximo" in it }, progress.toString())
         val calls = script.resolveSibling("calls.txt").readLines()
         assertTrue(calls[1].contains("--no-reinstall-driver"), "tras un flow que pasó se reutiliza el driver")
