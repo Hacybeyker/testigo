@@ -27,6 +27,11 @@ data class GitInfo(
  * branch del ticket) y, si no está en uno, el de la suite.
  */
 object Git {
+    /**
+     * En un hook, git deja en el entorno el repo que lo llamó, y gana sobre `-C`: en un worktree, la corrida tomaría la rama y
+     * el commit de ese repo y no los de la app.
+     */
+    val HOOK_ENV = setOf("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY")
 
     fun read(dirs: List<Path>, ticketPattern: Regex?, runner: CommandRunner): GitInfo? =
         dirs.asSequence().mapNotNull { read(it, ticketPattern, runner) }.firstOrNull()

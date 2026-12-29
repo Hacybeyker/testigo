@@ -33,6 +33,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Con `--redact`, una variable numérica (`PIN=1234`) ya no rompe el JSON de la evidencia ni destapa otros datos, y una que coincide con el host o con un código de estado no deja la evidencia como no apta.
 - La nota de por qué no hay red distingue una app que aún no guardó nada de un error de `adb`, y si `network.chucker_db` no existe, nombra la base que sí hay.
 - El `#n` de una llamada en `network-steps.txt` es el mismo que en `network.txt`, y el HAR trae el destino de una redirección.
+- `junit.xml` es XML válido aunque el motivo de un fallo traiga caracteres que XML no admite, y la rama y el commit son los de la app también cuando `testigo` corre desde un hook de git.
 
 ## 0.4.0 - 2026-11-09
 

@@ -20,14 +20,17 @@ fun interface CommandRunner {
     fun run(command: List<String>, timeout: Duration): CommandResult
 }
 
-class ProcessCommandRunner : CommandRunner {
+/** [withoutEnv]: variables de la terminal que el proceso no debe heredar. */
+class ProcessCommandRunner(private val withoutEnv: Set<String> = emptySet()) : CommandRunner {
     override fun run(command: List<String>, timeout: Duration): CommandResult {
         // La salida va a archivos temporales: leer de pipes sin hilos puede bloquear el proceso si escribe mucho.
         val stdout = Files.createTempFile("testigo-", ".out")
         val stderr = Files.createTempFile("testigo-", ".err")
         try {
             val process = try {
-                ProcessBuilder(command).redirectOutput(stdout.toFile()).redirectError(stderr.toFile()).start()
+                ProcessBuilder(command).redirectOutput(stdout.toFile()).redirectError(stderr.toFile())
+                    .also { it.environment().keys.removeAll(withoutEnv) }
+                    .start()
             } catch (e: IOException) {
                 throw TestigoException("No se pudo ejecutar ${describe(command)}: ${e.message}")
             }
