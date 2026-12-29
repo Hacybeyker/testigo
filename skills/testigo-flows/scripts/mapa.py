@@ -51,6 +51,17 @@ for line in blocks.get("screens", [])[1:]:
     elif name:
         screens[name].append(line)
 
+# Corta por sangría: lo que no lleva 2 espacios, trae el valor en la misma línea o tiene otro tipo de nombre, no lo ve. Que no parezca que no hay nada.
+body = [line for line in blocks.get("screens", [])[1:] if line.strip() and not line.lstrip().startswith("#")]
+indent = min((len(line) - len(line.lstrip()) for line in body), default=2)
+unknown = [line.strip() for line in body if len(line) - len(line.lstrip()) == indent and not SCREEN.match(line)]
+if unknown:
+    print(
+        f"aviso: no reconocí {len(unknown)} de las pantallas de screens ({unknown[0]}). Cada una va con 2 espacios de sangría, un nombre de "
+        "letras, números, - o _, y sus datos en las líneas de abajo.",
+        file=sys.stderr,
+    )
+
 if args:
     missing = [a for a in args if a not in screens]
     if missing:

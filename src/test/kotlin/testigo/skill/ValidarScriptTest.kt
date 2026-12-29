@@ -12,6 +12,7 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 /**
@@ -33,7 +34,7 @@ class ValidarScriptTest {
     }
 
     /** El código de salida y la salida de `validar.py <flow>`. */
-    private fun validar(vararg flows: String): Pair<Int, String> {
+    private fun validar(vararg flows: String, withTestigo: Boolean = true): Pair<Int, String> {
         val python = Python.find()
         assumeTrue(python != null, "no hay python3 en esta máquina")
         val bin = tmp.resolve("bin").createDirectories()
@@ -44,7 +45,8 @@ class ValidarScriptTest {
             .directory(tmp.toFile())
             .redirectErrorStream(true)
             .redirectOutput(output.toFile())
-        builder.environment()["PATH"] = bin.toString() + ":" + System.getenv("PATH")
+        // Quien desarrolla puede tener testigo instalado: para el caso sin él, solo las herramientas del sistema.
+        builder.environment()["PATH"] = if (withTestigo) "$bin:" + System.getenv("PATH") else "/usr/bin:/bin"
         val process = builder.start()
         assertTrue(process.waitFor(60, TimeUnit.SECONDS), "validar.py no terminó")
         return process.exitValue() to output.readText()
@@ -111,6 +113,44 @@ class ValidarScriptTest {
 
         assertEquals(0, code, out)
         assertEquals(listOf("llama") + ('a'..'f').map { "sub_$it" }, Regex("sintaxis OK: flows/(\\w+)").findAll(out).map { it.groupValues[1] }.toList())
+    }
+
+    @Test
+    fun `revisa un subflow con espacios, en un bloque o con la clave entre comillas, y no uno comentado`() {
+        for (name in listOf("con espacio", "otro espacio", "bloque", "clave", "debajo", "mas abajo", "comentado", "no")) flow("$name.yaml", "- launchApp\n")
+        val flow = flow(
+            "llama.yaml",
+            """
+            |- runFlow: "con espacio.yaml"
+            |- runFlow: otro espacio.yaml
+            |- runFlow: >-
+            |    bloque.yaml
+            |- "runFlow": clave.yaml
+            |- runFlow:
+            |    debajo.yaml
+            |- retry:
+            |    file:
+            |      "mas abajo.yaml"
+            |- runFlow: # el login
+            |    comentado.yaml
+            |# - runFlow: no.yaml
+            |
+            """.trimMargin(),
+        )
+        tmp.resolve("flows/bloque.yaml").writeBytes("appId: x\n---\n- tapOn: \"Contrase\u00f1a\"\n".toByteArray(Charsets.ISO_8859_1))
+
+        val (code, out) = validar(flow)
+
+        assertEquals(0, code, out)
+        assertEquals(listOf("llama", "con espacio", "otro espacio", "bloque", "clave", "debajo", "mas abajo", "comentado"), Regex("sintaxis OK: flows/(.+)\\.yaml").findAll(out).map { it.groupValues[1] }.toList())
+    }
+
+    @Test
+    fun `sin testigo en el PATH lo dice y termina con 2`() {
+        val (code, out) = validar(flow("a.yaml", "- launchApp\n"), withTestigo = false)
+
+        assertEquals(2, code, out)
+        assertTrue("No encuentro testigo" in out && "Traceback" !in out, out)
     }
 
     @Test

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import testigo.policy.MaestroEnvironment
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
@@ -35,10 +36,11 @@ class SkillScriptsTest {
         tmp.resolve("bin").createDirectories().resolve(name).also { it.writeText("#!/bin/sh\n$body\n") }.toFile().setExecutable(true)
     }
 
-    private fun run(command: List<String>): Pair<Int, String> {
+    private fun run(command: List<String>, env: Map<String, String> = emptyMap()): Pair<Int, String> {
         val output = tmp.resolve("salida.txt")
         val builder = ProcessBuilder(command).directory(tmp.toFile()).redirectErrorStream(true).redirectOutput(output.toFile())
         builder.environment()["PATH"] = tmp.resolve("bin").toString() + ":" + System.getenv("PATH")
+        builder.environment().putAll(env)
         val process = builder.start()
         assertTrue(process.waitFor(60, TimeUnit.SECONDS), "no terminó: $command")
         return process.exitValue() to output.readText()
@@ -104,6 +106,31 @@ class SkillScriptsTest {
     }
 
     @Test
+    fun `maestro-local cierra la red aunque la terminal traiga otro proxy, y sin testigo no ejecuta un flow`() {
+        tool("maestro", "echo \"J=\$_JAVA_OPTIONS T=\$JAVA_TOOL_OPTIONS M=\$MAESTRO_OPTS\"")
+        val command = listOf("bash", scripts.resolve("maestro-local.sh").toString())
+        val closed = MaestroEnvironment.NO_NETWORK
+
+        val (code, out) = run(command + "hierarchy", mapOf("_JAVA_OPTIONS" to "-Da=b", "JAVA_OPTS" to "-Dx=o'brien", "JAVA_TOOL_OPTIONS" to "", "MAESTRO_OPTS" to ""))
+        assertEquals(0, code, out)
+        assertEquals("J=-Da=b $closed T= $closed M= $closed", out.trim())
+
+        tmp.resolve("a.yaml").writeText("appId: x\n---\n- back\n")
+        val (missing, message) = run(command + listOf("test", "a.yaml"), mapOf("PATH" to "/usr/bin:/bin"))
+        assertEquals(2, missing, message)
+        assertTrue("No encuentro testigo" in message, message)
+    }
+
+    @Test
+    fun `mapa avisa si no reconoce una pantalla`() {
+        val map = tmp.resolve("app-map.yaml")
+        map.writeText("screens:\n    home:\n        window: main\n")
+        assertTrue("aviso: no reconocí 1 de las pantallas de screens (home:)" in python("mapa.py").second)
+        map.writeText("screens:\n  home:\n    window: main\n  detalle: {}\n")
+        assertTrue("(detalle: {})" in python("mapa.py").second)
+    }
+
+    @Test
     fun `pantalla no ignora una opcion mal escrita, que mostraria los textos`() {
         val node = """<node package="com.demo" text="Hola, Ana" content-desc="" resource-id="com.demo:id/saludo" bounds="[0,0][9,9]" enabled="true"/>"""
         fun screen(xml: String) = tool("adb", "case \"$*\" in *uiautomator*) echo 'UI hierchary dumped to: x';; *cat*) echo '$xml';; esac")
@@ -118,6 +145,8 @@ class SkillScriptsTest {
             assertEquals(1, code)
             assertTrue(message in out && "Ana" !in out && "Traceback" !in out, out)
         }
+        screen("""<?xml version="1.0"?><hierarchy>${node.replace("Hola, Ana", "Hola&#10;Ana")}</hierarchy>""")
+        assertTrue("text=Hola\\nAna | desc" in python("pantalla.py", "com.demo").second)
         screen("""<?xml version="1.0"?><hierarchy><node """)
         assertTrue("llegó incompleto" in python("pantalla.py", "com.demo").second)
     }
