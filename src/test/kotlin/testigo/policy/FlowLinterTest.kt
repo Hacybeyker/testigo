@@ -461,4 +461,23 @@ class FlowLinterTest {
         assertEquals(listOf("appId: com.empresa.app", "---"), lint(sinConfig, otro).problems.single().snippet)
         assertEquals(listOf("appId: ${FlowLinter.PLACEHOLDER_APP_ID}", "---"), lint(sinConfig).problems.single().snippet)
     }
+
+    @Test
+    fun `cada violacion dice como seguir`() {
+        mapOf(
+            "- assertWithAI: Se ve bien" to "usa assertVisible, assertScreenshot o copyTextFrom",
+            "- runFlow: no_esta.yaml" to "la ruta se busca desde la carpeta de este archivo",
+            "- runFlow: '${'$'}{X}.yaml'" to "escribe la ruta fija; para elegir entre varias, un runFlow con when por cada una",
+            "- runScript: '${'$'}{X}.js'" to "escribe la ruta fija",
+            "- inputText: '${'$'}{fetch(1)}'" to "usa http.get con una URL de localhost o, si es un nombre tuyo, cámbialo",
+            "- inputText: '${'$'}{eval(1)}'" to "quítalo o, si es un nombre tuyo, cámbialo",
+            "- inputText: '${'$'}{x.constructor(1)}'" to "usa la clase por su nombre",
+            "- inputText: '${'$'}{x[\"http\"]}'" to "usa el nombre directo",
+            "- inputText: '${'$'}{globalThis[1]}'" to "usa el nombre directo",
+            "- inputText: '${'$'}{\"a}'" to "corrígelo o escribe esa línea de otra forma",
+        ).forEach { (command, fix) ->
+            val violation = lint(file("a.yaml", "appId: a\n---\n$command")).violations.first()
+            assertTrue(fix in violation.message, "$command: ${violation.message}")
+        }
+    }
 }

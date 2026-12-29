@@ -43,7 +43,7 @@ internal object JsPolicy {
         val tokens = try {
             JsTokenizer.tokenize(code)
         } catch (e: JsSyntaxException) {
-            return listOf(Finding(e.line, PolicyRule.UNVERIFIABLE, "no se puede analizar el script (${e.message})"))
+            return listOf(Finding(e.line, PolicyRule.UNVERIFIABLE, "no se puede analizar el script (${e.message}): corrígelo o escribe esa línea de otra forma"))
         }
         val findings = mutableListOf<Finding>()
         val constants = constants(tokens)
@@ -58,11 +58,13 @@ internal object JsPolicy {
                         "globalThis" -> if (!tokens.isSymbol(i + 1, ".") || tokens.getOrNull(i + 2)?.text.orEmpty().let { it in INHERITED || it.startsWith("__") }) {
                             findings += Finding(token.line, PolicyRule.UNVERIFIABLE, "uso de `globalThis` que no se puede verificar; usa el nombre directo")
                         }
-                        in BLOCKED -> findings += Finding(
-                            token.line,
-                            BLOCKED.getValue(token.text),
-                            "`${token.text}` no está permitido en los scripts de los flows (si es un nombre tuyo, cámbialo)",
-                        )
+                        in BLOCKED -> {
+                            val rule = BLOCKED.getValue(token.text)
+                            val instead = if (rule == PolicyRule.EXTERNAL_NETWORK) "usa http.get con una URL de localhost" else "quítalo"
+                            findings += Finding(
+                                token.line, rule, "`${token.text}` no está permitido en los scripts de los flows: $instead o, si es un nombre tuyo, cámbialo",
+                            )
+                        }
                     }
                 }
                 JsToken.Kind.STRING -> {
@@ -71,7 +73,7 @@ internal object JsPolicy {
                     if (token.text == "constructor") {
                         findings += constructorFinding(token.line)
                     } else if (indirect && tokens.getOrNull(i - 2)?.text != "globalThis" && (token.text == "http" || token.text in BLOCKED)) {
-                        findings += Finding(token.line, PolicyRule.UNVERIFIABLE, "acceso indirecto a `${token.text}`: no se puede verificar")
+                        findings += Finding(token.line, PolicyRule.UNVERIFIABLE, "acceso indirecto a `${token.text}` que no se puede verificar; usa el nombre directo")
                     }
                 }
                 else -> Unit
@@ -230,7 +232,7 @@ internal object JsPolicy {
     }
 
     private fun constructorFinding(line: Int) =
-        Finding(line, PolicyRule.UNVERIFIABLE, "`constructor` permite ejecutar código que no se puede revisar")
+        Finding(line, PolicyRule.UNVERIFIABLE, "`constructor` permite ejecutar código que no se puede revisar; usa la clase por su nombre")
 }
 
 /** Extrae las expresiones `${…}` de un texto del YAML: Maestro evalúa cada una como JavaScript. */

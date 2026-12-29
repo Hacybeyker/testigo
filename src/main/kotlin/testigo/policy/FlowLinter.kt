@@ -265,7 +265,7 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
             return try {
                 file.readText()
             } catch (e: IOException) {
-                addViolation(file, null, PolicyRule.UNVERIFIABLE, "no se pudo leer el archivo")
+                addViolation(file, null, PolicyRule.UNVERIFIABLE, "no se pudo leer el archivo: revisa sus permisos y que siga ahí")
                 null
             }
         }
@@ -357,12 +357,13 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
                     else -> return
                 }
                 if (target.text.contains("\${")) {
-                    add(target, PolicyRule.UNVERIFIABLE, "$command con una ruta dinámica (${target.text}), no se puede revisar")
+                    val several = if (command == "runFlow") "; para elegir entre varias, un runFlow con when por cada una" else ""
+                    add(target, PolicyRule.UNVERIFIABLE, "$command con una ruta dinámica (${target.text}), que no se puede revisar: escribe la ruta fija$several")
                     return
                 }
                 val real = realPath(dir.resolve(target.text))
                 if (real?.isRegularFile() != true) {
-                    add(target, PolicyRule.UNVERIFIABLE, "$command apunta a un archivo que no existe: ${target.text}")
+                    add(target, PolicyRule.UNVERIFIABLE, "$command apunta a un archivo que no existe: ${target.text} (la ruta se busca desde la carpeta de este archivo)")
                     return
                 }
                 // En una carpeta enlazada, `../x` sale de la carpeta real, no de la del enlace: puede ser otro archivo.
@@ -370,7 +371,7 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
                 when (realPath(written)) {
                     real -> next(written)
                     null -> next(real)
-                    else -> add(target, PolicyRule.UNVERIFIABLE, "$command pasa por una carpeta enlazada y puede ser uno de dos archivos: ${target.text}")
+                    else -> add(target, PolicyRule.UNVERIFIABLE, "$command pasa por una carpeta enlazada y puede ser uno de dos archivos: ${target.text}. Escribe la ruta sin pasar por el enlace")
                 }
             }
 
@@ -463,6 +464,6 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
             else -> null
         }
 
-        private fun aiMessage(name: String) ="`$name` envía capturas de pantalla a un servicio de IA"
+        private fun aiMessage(name: String) = "`$name` envía capturas de pantalla a un servicio de IA: usa assertVisible, assertScreenshot o copyTextFrom"
     }
 }
