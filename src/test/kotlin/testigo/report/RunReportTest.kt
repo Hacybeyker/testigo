@@ -287,6 +287,21 @@ class RunReportTest {
     }
 
     @Test
+    fun `junit sigue siendo XML valido con --redact, y dice si la corrida se corto`() {
+        val reasons = listOf("401 con Authorization: abc123", "User(email=qa@test.com, token=abc123", "password=\"abc123", "{\"token\":\"abc123", "un test más")
+        val redactor = Redactor(RedactRules.DEFAULT, mapOf("AMBIENTE" to "test", "PARTE" to "failure"))
+        val aborted = result().copy(flows = reasons.map { flow("login", FlowStatus.FAILED, reason = it) }, aborted = "el dispositivo pide un PIN", notRun = 2)
+
+        val junit = RunReport.junit(aborted, redactor)
+
+        val document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(junit.byteInputStream())
+        assertEquals(reasons.size, document.getElementsByTagName("failure").length)
+        assertEquals("el dispositivo pide un PIN", document.getElementsByTagName("error").item(0).textContent)
+        assertEquals(document.getElementsByTagName("testcase").length.toString(), document.documentElement.getAttribute("tests"))
+        assertFalse("abc123" in junit || "qa@test.com" in junit, junit)
+    }
+
+    @Test
     fun `con --redact el resumen tambien sale sanitizado`() {
         val leaky = result().copy(flows = listOf(flow("login", FlowStatus.FAILED, reason = "token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJxYSJ9.c2lnbmF0dXJh")))
 

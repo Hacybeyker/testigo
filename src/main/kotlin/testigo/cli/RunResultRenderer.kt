@@ -72,7 +72,8 @@ object RunResultRenderer {
         val flaky = stability.count { it.flaky }
         val header = listOfNotNull(
             "${result.passed} de ${result.flows.size} corridas pasaron",
-            "${stability.size} ${if (stability.size == 1) "flow" else "flows"} × ${result.repeat}",
+            if (result.aborted == null) "${stability.size} ${if (stability.size == 1) "flow" else "flows"} × ${result.repeat}" else null,
+            if (result.notRun > 0) "${result.notRun} sin correr" else null,
             if (flaky > 0) "$flaky ${if (flaky == 1) "intermitente" else "intermitentes"}" else null,
             FlowExecutor.format(result.duration),
         )

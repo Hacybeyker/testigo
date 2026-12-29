@@ -98,6 +98,15 @@ class RunResultRendererTest {
     }
 
     @Test
+    fun `una corrida con repeat que se corto no cuenta como si hubiera terminado`() {
+        val runs = listOf(flow().copy(attempt = 1))
+        val text = RunResultRenderer.render(RunResult(cwd.resolve("evidence/1"), runs, 13.seconds, repeat = 2, aborted = "pide un PIN", notRun = 5), cwd)
+
+        assertTrue("1 de 1 corridas pasaron · 5 sin correr · " in text, text)
+        assertTrue("× 2" !in text, text)
+    }
+
+    @Test
     fun `sin leaks no hay aviso`() {
         val result = RunResult(cwd.resolve("evidence/20261016-170000"), listOf(flow()), 13.seconds)
 

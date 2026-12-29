@@ -45,7 +45,7 @@ object RunReport {
         val summary = result.dir.resolve("summary.md").also { it.writeText(redactor.text(summary(result, context, cwd))) }
         val metadata = result.dir.resolve("metadata.json")
             .also { it.writeText(redactor.document(Json.write(metadata(result, context, cwd)))) }
-        val junit = if (context.ci) result.dir.resolve("junit.xml").also { it.writeText(redactor.text(junit(result))) } else null
+        val junit = if (context.ci) result.dir.resolve("junit.xml").also { it.writeText(junit(result, redactor)) } else null
         return RunReportFiles(summary, metadata, junit)
     }
 
@@ -104,7 +104,8 @@ object RunReport {
             result.missing.forEach { missing ->
                 val others = missing.runs.size - MAX_RUNS_PER_NOTE
                 val runs = when {
-                    missing.runs.size == result.flows.size && result.flows.size > 1 -> "en todos"
+                    missing.runs.size == result.flows.size && result.flows.size > 1 ->
+                        if (result.notRun > 0) "en todos los que corrieron" else "en todos"
                     others > 0 -> missing.runs.take(MAX_RUNS_PER_NOTE).joinToString() + " y $others más"
                     else -> missing.runs.joinToString()
                 }
@@ -263,22 +264,31 @@ object RunReport {
     }
 
     /** JUnit para CI: un testcase por flow; un flow que falló lleva su motivo. */
-    internal fun junit(result: RunResult): String = buildString {
+    /** Se enmascara cada valor antes de escaparlo: sobre el XML ya armado, `Authorization: …` se llevaría las etiquetas de su línea. */
+    internal fun junit(result: RunResult, redactor: Redactor = Redactor.NONE): String = buildString {
+        fun value(text: String) = xml(redactor.text(text))
+        val aborted = if (result.aborted == null) 0 else 1
         appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
-        append("""<testsuite name="testigo" tests="${result.flows.size}" failures="${result.failed}" errors="0"""")
+        append("""<testsuite name="testigo" tests="${result.flows.size + aborted}" failures="${result.failed}" errors="$aborted"""")
         append(""" time="${seconds(result.duration.inWholeMilliseconds)}"""")
         appendLine(""" timestamp="${result.startedAt.toLocalDateTime().withNano(0).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)}">""")
         result.flows.forEach { flow ->
             val classname = "testigo." + flow.flow.path.fileName.toString().substringBeforeLast('.')
-            val open = """  <testcase name="${xml(result.label(flow))}" classname="${xml(classname)}" time="${seconds(flow.duration.inWholeMilliseconds)}""""
+            val open = """  <testcase name="${value(result.label(flow))}" classname="${value(classname)}" time="${seconds(flow.duration.inWholeMilliseconds)}""""
             if (flow.status == FlowStatus.PASSED) {
                 appendLine("$open/>")
             } else {
                 val reason = flow.reason ?: "falló"
                 appendLine("$open>")
-                appendLine("""    <failure message="${xml(reason.lines().first())}">${xml(reason)}</failure>""")
+                appendLine("""    <failure message="${value(reason.lines().first())}">${value(reason)}</failure>""")
                 appendLine("  </testcase>")
             }
+        }
+        // Sin esto, quien solo lea este archivo vería en verde una corrida que se cortó.
+        result.aborted?.let { reason ->
+            appendLine("""  <testcase name="corrida interrumpida" classname="testigo" time="0.0">""")
+            appendLine("""    <error message="${value(reason.lines().first())}">${value(reason)}</error>""")
+            appendLine("  </testcase>")
         }
         appendLine("</testsuite>")
     }
