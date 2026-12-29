@@ -60,7 +60,8 @@ object RunResultRenderer {
                 network.note?.let { appendLine("      ! red: $it") }
             }
             flow.videos.forEach { appendLine("      video: ${it.displayFrom(cwd)}") }
-            flow.videoNote?.let { appendLine("      ! $it") }
+            flow.videoNote?.let { appendLine("      ! video: $it") }
+            flow.logsNote?.let { appendLine("      ! logs: $it") }
             leaks(flow, "      ")
         }
     }
@@ -84,6 +85,7 @@ object RunResultRenderer {
             appendLine("  ${symbol(flow)} ${flow.name.padEnd(nameWidth)}  ${count.padStart(5)}  ${flow.label.padEnd(labelWidth)}  $mean")
             flow.runs.forEach { run -> attempt(run, cwd) }
         }
+        result.missing.forEach { appendLine("  ! ${it.what.lowercase()}: ${it.reason} (${it.runs.size} de ${result.flows.size} corridas)") }
     }
 
     /** Lo de una corrida que vale mirar: si falló, el motivo, el reporte, el crash y el video; y siempre, los leaks. */

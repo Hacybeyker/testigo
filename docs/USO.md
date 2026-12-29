@@ -414,6 +414,8 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
 
 Cada entrada de `flows`: `name`, `file`, `status` (`passed` o `failed`), `duration_s`, `reason` (por qué falló), `timed_out`, `crash`, `network` (`requests`, `failed`, `slow` y `alerts`, cada una con `method`, `host`, `path`, `status`, `duration_ms`, `error`, `slow` y `error_type`), `videos`, `leaks` (`file`, `line` y `rule`, sin el valor) y las notas de lo que no se pudo guardar: `network_note`, `logs_note`, `video_note` y `device_note`. Con `--repeat`, también `attempt` y `dir`.
 
+**Evidencia que falta.** Si algo que pediste no se pudo guardar entero (la red de un build que no es debuggable, un video cortado, un logcat que no se pudo leer), la consola y `summary.md` lo dicen, con el motivo y en qué flows: una carpeta sin `network.txt` no quiere decir que la app no llamó a nada.
+
 **Resumen.** Las alertas son las llamadas a `network.hosts` con status ≥ 400, sin respuesta o más lentas que `alerts.slow_ms`, más los crashes. Las iguales se agrupan con su cantidad. `summary.md` no lleva bodies ni query strings. El branch y el commit salen del repo de git del artefacto (el de la app) o, si no está en uno, del de la suite; solo se lee git local (`rev-parse` y `status`).
 
 El primer flow instala el driver de Maestro y los siguientes lo reutilizan. Si un flow falla, los demás igual se ejecutan.

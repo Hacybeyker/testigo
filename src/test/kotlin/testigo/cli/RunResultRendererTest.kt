@@ -85,6 +85,19 @@ class RunResultRendererTest {
     }
 
     @Test
+    fun `dice que evidencia falta, y con repeat una sola vez por motivo`() {
+        val dir = cwd.resolve("evidence/20261016-170000")
+        val incomplete = flow().copy(logsNote = "no se pudo revisar si la app se cerró por un error", videoNote = "el video está incompleto")
+
+        val single = RunResultRenderer.render(RunResult(dir, listOf(incomplete), 12.seconds), cwd)
+        assertTrue("      ! video: el video está incompleto\n      ! logs: no se pudo revisar si la app" in single, single)
+
+        val runs = listOf(incomplete.copy(attempt = 1), incomplete.copy(attempt = 2), flow().copy(attempt = 3))
+        val repeated = RunResultRenderer.render(RunResult(dir, runs, 40.seconds, repeat = 3), cwd)
+        assertEquals(1, Regex("  ! logs: no se pudo revisar si la app se cerró por un error \\(2 de 3 corridas\\)").findAll(repeated).count(), repeated)
+    }
+
+    @Test
     fun `sin leaks no hay aviso`() {
         val result = RunResult(cwd.resolve("evidence/20261016-170000"), listOf(flow()), 13.seconds)
 

@@ -105,6 +105,17 @@ data class RunResult(
 
     /** Cómo se nombra una corrida: `login` o, con `--repeat`, `login #2`. */
     fun label(flow: FlowResult): String = if (repeat > 1) "${flow.name} #${flow.attempt}" else flow.name
+
+    /** Lo que se pidió y no se pudo guardar entero. El mismo motivo va una sola vez, con todas las corridas a las que les falta. */
+    val missing: List<MissingEvidence>
+        get() = flows.flatMap { flow ->
+            listOfNotNull(
+                flow.network?.note?.let { ("Red" to it) to flow },
+                flow.logsNote?.let { ("Logs" to it) to flow },
+                flow.videoNote?.let { ("Video" to it) to flow },
+            )
+        }.groupBy({ it.first }, { it.second }).map { (evidence, flows) -> MissingEvidence(evidence.first, evidence.second, flows.map(::label)) }
+
     val evidenceStatus: EvidenceStatus
         get() = when {
             !sanitized -> EvidenceStatus.SIN_SANITIZAR
@@ -121,6 +132,9 @@ data class RunResult(
             else -> ExitCode.FLOW_FAILED
         }
 }
+
+/** [what] (`Red`, `Logs` o `Video`) no está completo en [runs], por [reason]. */
+data class MissingEvidence(val what: String, val reason: String, val runs: List<String>)
 
 /** Las corridas de un flow con `--repeat`: si pasó siempre, a veces o nunca. */
 data class FlowStability(val name: String, val runs: List<FlowResult>) {

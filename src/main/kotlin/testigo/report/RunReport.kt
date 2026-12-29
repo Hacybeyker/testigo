@@ -38,6 +38,7 @@ data class RunReportFiles(val summary: Path, val metadata: Path, val junit: Path
  */
 object RunReport {
     private const val MAX_ALERTS_PER_FLOW = 20
+    private const val MAX_RUNS_PER_NOTE = 5
     private const val MAX_ALERTS_IN_CELL = 2
 
     fun write(result: RunResult, context: RunContext, cwd: Path, redactor: Redactor): RunReportFiles {
@@ -95,6 +96,20 @@ object RunReport {
             appendLine()
             appendLine("### Dispositivo")
             withDeviceNote.forEach { flow -> appendLine("- **${cell(result.label(flow))}**: ${cell(flow.deviceNote!!)}") }
+        }
+
+        if (result.missing.isNotEmpty()) {
+            appendLine()
+            appendLine("### Evidencia que falta")
+            result.missing.forEach { missing ->
+                val others = missing.runs.size - MAX_RUNS_PER_NOTE
+                val runs = when {
+                    missing.runs.size == result.flows.size && result.flows.size > 1 -> "en todos"
+                    others > 0 -> missing.runs.take(MAX_RUNS_PER_NOTE).joinToString() + " y $others más"
+                    else -> missing.runs.joinToString()
+                }
+                appendLine("- **${missing.what}** (${cell(runs)}): ${cell(missing.reason.lines().first())}")
+            }
         }
 
         result.flows.forEach { flow ->
