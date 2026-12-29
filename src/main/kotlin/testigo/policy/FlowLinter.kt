@@ -33,6 +33,7 @@ data class LintResult(
     val checkedFiles: List<Path>,
     val violations: List<PolicyViolation>,
     val problems: List<FlowProblem> = emptyList(),
+    val warnings: List<FlowWarning> = emptyList(),
 ) {
     /** Cumple la política local-only. Los [problems] se revisan aparte. */
     val passed: Boolean get() = violations.isEmpty()
@@ -73,7 +74,8 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
         skipped.forEach { run.skippedFlow(it.toAbsolutePath().normalize()) }
         variables.forEach(run::variable)
         val suggested = appId ?: run.declaredAppIds.firstOrNull() ?: PLACEHOLDER_APP_ID
-        return LintResult(run.checked.toList(), run.violations.distinct(), run.problems.map { it(suggested) })
+        val warnings = FlowAdvisor(run.documents, variables).warnings(flows)
+        return LintResult(run.checked.toList(), run.violations.distinct(), run.problems.map { it(suggested) }, warnings)
     }
 
     private enum class Shape { EMPTY, NO_CONFIG, NO_APP_ID, NO_SEPARATOR, NO_COMMANDS }
@@ -116,6 +118,9 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
         val problems = mutableListOf<(String) -> FlowProblem>()
         val declaredAppIds = linkedSetOf<String>()
 
+        /** Los documentos de cada YAML revisado, si se pudo leer su configuración. */
+        val documents = mutableMapOf<Path, MutableList<ParsedDocument>>()
+
         /** [parentAppId]: el appId del flow que llama a este archivo con runFlow, para sugerirlo si a este le falta. */
         fun yamlFile(file: Path, parentAppId: String?) {
             val text = read(file, "yaml")?.removePrefix(EnvFile.BOM) ?: return
@@ -135,6 +140,8 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
                     addViolation(file, document.firstLine + e.line - 1, PolicyRule.UNVERIFIABLE, "YAML inválido, no se puede revisar: ${cause(e, document)}")
                     return@forEachIndexed
                 }
+                if (index == 0) this.documents[file] = mutableListOf()
+                this.documents[file]?.add(ParsedDocument(tree, document.firstLine - 1))
                 if (index == 0) {
                     val declared = (tree as? TreeMap)?.let(::declaredAppId)
                     declared?.let { declaredAppIds += it }

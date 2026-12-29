@@ -230,7 +230,7 @@ Qué revisa, y cuándo es un problema (✖) o un aviso (!):
 | Dispositivo | Conectado | no hay, no autorizó la depuración, está offline o hay varios sin `--device` | — |
 | | Xiaomi (solo MIUI o HyperOS) | — | «Instalar vía USB» está apagado o no se pudo leer: el teléfono pide confirmar cada instalación, también la del driver de Maestro en cada corrida, y sin confirmar falla con `INSTALL_FAILED_USER_RESTRICTED` |
 | | Android, Espacio, Pantalla (solo si hay algo que decir) | — | el Android es menor a 7 (API 24), el mínimo del driver de Maestro 2.11; quedan menos de 500 MB libres, o la pantalla se apaga en menos de un minuto. `testigo run` avisa de lo mismo antes de empezar |
-| Proyecto | Flows | no existe la carpeta de `flows`, un flow viola la política local-only o un archivo no tiene la forma que Maestro exige | no hay flows o un header no se puede leer |
+| Proyecto | Flows | no existe la carpeta de `flows`, un flow viola la política local-only o un archivo no tiene la forma que Maestro exige | no hay flows, un header no se puede leer, un flow usa un `appId` que no es el del build, o hay algún [aviso de los flows](#avisos-de-los-flows): muestra los tres primeros |
 | | Build | `app.artifact` no existe o no se puede leer, o el package no coincide con `app.package` | `testigo.yaml` no define `app.artifact`, o el build no es debuggable y la red sale de Chucker |
 | | Firma (solo AAB) | no hay `app.signing` ni `~/.android/debug.keystore`, o no existe el keystore de `app.signing` | la variable de `app.signing.password_env` no está en `.env.testigo` ni en el entorno |
 | | Caché (solo si hay) | — | —: solo dice cuánto ocupan los APKs generados desde AAB |
@@ -277,7 +277,7 @@ Termina con **0** si no hay problemas (los avisos no cuentan) y con **2** si hay
 
 ## `testigo list`
 
-Lista los flows de la suite: el archivo, el nombre (el `name` del header o, si no hay, el nombre del archivo; con él se arma la carpeta del flow en la evidencia, sin espacios ni tildes (`Iniciar sesión` → `Iniciar_sesion`) y con un número si se repite) y los tags, más cuántos flows tiene cada tag. Con `--tags` y `--exclude-tags` muestra exactamente los que ejecutaría `testigo run` con esos filtros. No toca el dispositivo.
+Lista los flows de la suite: el archivo, el nombre (el `name` del header o, si no hay, el nombre del archivo; con él se arma la carpeta del flow en la evidencia, sin espacios ni tildes (`Iniciar sesión` → `Iniciar_sesion`) y con un número si se repite) y los tags, más cuántos flows tiene cada tag. Con `--tags` y `--exclude-tags` muestra exactamente los que ejecutaría `testigo run` con esos filtros. Debajo van los [avisos de los flows](#avisos-de-los-flows). No toca el dispositivo.
 
 | Opción | Valores | Por defecto | Qué hace |
 | --- | --- | --- | --- |
@@ -370,7 +370,7 @@ evidence:
 | `evidence.ticket_pattern` | `[A-Z]+-\d+` | Cómo encontrar el ticket en el nombre del branch. |
 | `evidence.keep_raw` | `false` | Como `--keep-raw` en cada corrida. |
 
-**Variables de los flows.** Los flows usan `${USER}`, `${PASSWORD}`, etc. Los valores salen de `.env.testigo` (formato `KEY=VALOR`, junto a `testigo.yaml`, en `.gitignore`) y de `--env`, que gana. Nunca van escritos en el YAML: el lint lo bloquea. En `.env.testigo`, un comentario va en su propia línea o después de un valor entre comillas (`PASSWORD="abc" # la de qa`): sin comillas, el `#` y lo que sigue son parte del valor, y el plan lo avisa. Maestro ejecuta como JavaScript un `${…}` que venga dentro de un valor: si es solo texto, escribe `\${`. El plan también lo avisa. Con `--redact`, sus valores aparecen como `****` en la evidencia.
+**Variables de los flows.** Los flows usan `${USER}`, `${PASSWORD}`, etc. Los valores salen de `.env.testigo` (formato `KEY=VALOR`, junto a `testigo.yaml`, en `.gitignore`) y de `--env`, que gana. Nunca van escritos en el YAML: el lint lo bloquea. En `.env.testigo`, un comentario va en su propia línea o después de un valor entre comillas (`PASSWORD="abc" # la de qa`): sin comillas, el `#` y lo que sigue son parte del valor, y el plan lo avisa. Maestro ejecuta como JavaScript un `${…}` que venga dentro de un valor: si es solo texto, escribe `\${`. El plan también lo avisa. Con `--redact`, sus valores aparecen como `****` en la evidencia. Maestro no falla si una variable no tiene valor: escribe `undefined`. Y el `env` de la configuración de un flow gana a `--env` y a `.env.testigo`: para un valor por defecto, escribe `MODO: ${MODO || 'normal'}`. De las dos cosas [avisa testigo](#avisos-de-los-flows).
 
 ## Evidencia de una corrida
 
@@ -602,6 +602,17 @@ Formato de Maestro: 1 archivo que no acepta
 ```
 
 `testigo doctor` lo marca con ✖ en Flows.
+
+### Avisos de los flows
+
+Maestro acepta sin decir nada algunas cosas que casi siempre son un error. No detienen la corrida: salen en «Avisos» del plan, en `testigo list` y en `testigo doctor`, con el archivo, la línea y qué hacer.
+
+- Una variable sin valor (`${USER}` que no está en `.env.testigo`, en `--env` ni en un `env`): Maestro escribe `undefined`. `testigo` sigue las variables como Maestro, de cada flow a sus subflows. No avisa si la expresión ya cuenta con que falte (`${MODO || 'normal'}`) ni en una condición (`when: { true: ${MODO} }`).
+- Un `env` en la configuración de un flow que gana al valor que le pasas.
+- Un subflow con un `onFlowStart` que puede no cambiar nada en el dispositivo (un `assertVisible`, un comando `optional`, un `runFlow` con `when`): si pasa, Maestro se salta los demás comandos del subflow y sigue en verde. Ponlos debajo del `---`.
+- Un `openLink` a una web con el valor de una variable: ese valor sale del dispositivo en el enlace.
+- Dos flows con el mismo `name`: la carpeta del segundo en la evidencia lleva un número.
+- Un `config.yaml` de Maestro con `flows`, `includeTags`, `excludeTags` o `executionOrder`: `testigo` no lo aplica.
 
 ## Política local-only
 

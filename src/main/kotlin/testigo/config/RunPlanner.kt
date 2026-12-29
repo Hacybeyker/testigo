@@ -5,6 +5,7 @@ import testigo.artifact.Artifact
 import testigo.artifact.ArtifactFormat
 import testigo.maestro.FlowDiscovery
 import testigo.maestro.FlowHeaderReader
+import testigo.maestro.SuiteWarnings
 import testigo.util.displayFrom
 import testigo.util.readTextOrFail
 import testigo.util.resolvePath
@@ -64,9 +65,9 @@ class RunPlanner(
         val discovery = FlowDiscovery.discover(flowRoots.value, headerReader)
         if (options.flows.isNotEmpty() && discovery.missingRoots.isNotEmpty()) {
             // Se pidió ejecutar algo que no está: seguir con el resto daría un verde que no lo corrió.
-            throw TestigoException("No existe la ruta de --flows: ${discovery.missingRoots.joinToString { it.displayFrom(cwd) }}")
+            throw TestigoException("No existe la ruta de --flows: ${discovery.missingRoots.joinToString { SuiteWarnings.missing(it, cwd) }}")
         }
-        discovery.missingRoots.forEach { warnings.add("No existe la ruta de flows: ${it.displayFrom(cwd)}") }
+        discovery.missingRoots.forEach { warnings.add("No existe la ruta de flows: ${SuiteWarnings.missing(it, cwd)}") }
         val selected = FlowDiscovery.filterByTags(discovery.flows, options.tags, options.excludeTags)
         if (discovery.flows.isEmpty() && discovery.missingRoots.isEmpty()) {
             warnings.add("No encontré flows (.yaml) en: ${flowRoots.value.joinToString { it.displayFrom(cwd) }}")
@@ -74,6 +75,7 @@ class RunPlanner(
             val unknown = FlowDiscovery.unknownTags(discovery.flows, options.tags)
             if (unknown != null) warnings.add(unknown) else if (selected.isEmpty()) warnings.add("Ningún flow coincide con los tags indicados.")
         }
+        warnings += SuiteWarnings.of(flowRoots.value, selected, cwd).map { it.text(cwd) }
 
         val keepRaw = when {
             options.keepRaw != null -> Resolved(options.keepRaw, Source.FLAG)

@@ -14,6 +14,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.isSymbolicLink
+import kotlin.io.path.nameWithoutExtension
 
 /** Bloque de configuración de un flow de Maestro: lo que va antes de `---`. Solo lo que el runner usa. */
 data class FlowHeader(
@@ -22,7 +23,10 @@ data class FlowHeader(
     val tags: List<String> = emptyList(),
 )
 
-data class FlowFile(val path: Path, val header: FlowHeader)
+data class FlowFile(val path: Path, val header: FlowHeader) {
+    /** El `name` del flow o, si no tiene, el de su archivo, como lo llama Maestro. */
+    val displayName: String get() = header.name ?: path.nameWithoutExtension
+}
 
 fun interface FlowHeaderReader {
     fun read(path: Path): FlowHeader

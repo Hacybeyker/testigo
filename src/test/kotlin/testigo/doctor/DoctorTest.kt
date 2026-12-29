@@ -18,6 +18,8 @@ import testigo.maestro.FlowHeader
 import testigo.maestro.FlowHeaderReader
 import testigo.maestro.MaestroNotStarting
 import testigo.policy.FlowProblem
+import testigo.policy.FlowVariable
+import testigo.policy.FlowWarning
 import testigo.policy.LintResult
 import testigo.process.CommandResult
 import testigo.process.CommandRunner
@@ -163,7 +165,7 @@ class DoctorTest {
         maestroProblem: TestigoException? = null,
         db: Path? = chuckerDb(),
         environment: Map<String, String> = env,
-        linter: (List<Path>) -> LintResult = { LintResult(it, emptyList()) },
+        linter: (List<Path>, List<FlowVariable>) -> LintResult = { flows, _ -> LintResult(flows, emptyList()) },
         appHome: Path? = null,
     ) = Doctor(
         loadProject = load,
@@ -586,7 +588,7 @@ class DoctorTest {
     @Test
     fun `un subflow sin la configuracion que exige Maestro es FAIL en Flows`() {
         val report = doctor(
-            linter = { flows ->
+            linter = { flows, _ ->
                 LintResult(flows, emptyList(), listOf(FlowProblem(tmp.resolve("suite/flows/subflows/login.yaml"), null, "no empieza…", "Agrega al inicio:", listOf("---"))))
             },
         )
@@ -596,5 +598,25 @@ class DoctorTest {
         assertEquals("2 flows en flows/ · 1 archivo que Maestro no acepta", flows.detail)
         assertEquals("testigo run --dry-run dice cuál, la línea y cómo corregirlo.", flows.fix)
         assertEquals(ExitCode.ENVIRONMENT, report.exitCode)
+    }
+
+    @Test
+    fun `los avisos de los flows salen con su lugar y su arreglo, hasta tres`() {
+        file("suite/.env.testigo").writeText("USUARIO=ana\n")
+        var received = emptyList<String>()
+        val report = doctor(
+            linter = { flows, variables ->
+                received = variables.map { it.name }
+                LintResult(flows, emptyList(), warnings = (1..5).map { FlowWarning(flows.first(), it, "usa \${V$it}, que no tiene valor", "Ponla en .env.testigo") })
+            },
+        )
+
+        val checks = report.sections.flatMap { it.checks }.filter { it.name == "Flows" }
+        assertEquals(listOf("USUARIO"), received)
+        assertEquals(listOf(CheckStatus.OK) + List(4) { CheckStatus.WARN }, checks.map { it.status })
+        assertTrue(checks[1].detail.endsWith(":1 usa \${V1}, que no tiene valor"), checks[1].detail)
+        assertEquals("Ponla en .env.testigo.", checks[1].fix)
+        assertEquals("y 2 avisos más", checks[4].detail)
+        assertEquals(ExitCode.OK, report.exitCode)
     }
 }

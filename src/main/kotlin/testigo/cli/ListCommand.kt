@@ -10,11 +10,15 @@ import com.github.ajalt.clikt.parameters.types.path
 import testigo.TestigoException
 import testigo.ExitCode
 import testigo.config.ConfigLoader
+import testigo.config.EnvFile
 import testigo.config.ProjectConfig
 import testigo.config.ProjectLocator
+import testigo.config.RunPlanner
 import testigo.maestro.FlowDiscovery
 import testigo.maestro.FlowFile
+import testigo.maestro.SuiteWarnings
 import testigo.maestro.YamlFlowHeaderReader
+import testigo.policy.FlowLinter
 import testigo.util.displayFrom
 import testigo.util.resolvePath
 import java.nio.file.Path
@@ -64,8 +68,11 @@ class ListCommand : CliktCommand(name = "list") {
 
         echo(FlowListRenderer.render(roots, origin, discovery.flows, selected, include, exclude, cwd))
         FlowDiscovery.unknownTags(discovery.flows, include)?.takeIf { discovery.flows.isNotEmpty() }?.let { echo("! $it", err = true) }
-        discovery.missingRoots.forEach { echo("! No existe la ruta de flows: ${it.displayFrom(cwd)}", err = true) }
+        discovery.missingRoots.forEach { echo("! No existe la ruta de flows: ${SuiteWarnings.missing(it, cwd)}", err = true) }
         discovery.unreadable.forEach { (path, reason) -> echo("! No pude leer el header de ${path.displayFrom(cwd)}: $reason", err = true) }
+        val variables = EnvFile.variables(project.dir.resolve(RunPlanner.DEFAULT_ENV_FILE))
+        val warnings = SuiteWarnings.of(roots, selected, cwd) + FlowLinter().lint(selected.map { it.path }, variables = variables).warnings
+        warnings.forEach { echo("! ${it.text(cwd)}", err = true) }
         if (discovery.missingRoots.isNotEmpty()) throw ProgramResult(ExitCode.ENVIRONMENT.code)
     }
 }

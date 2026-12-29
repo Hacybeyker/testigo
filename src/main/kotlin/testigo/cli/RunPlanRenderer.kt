@@ -85,7 +85,7 @@ object RunPlanRenderer {
             }
         }
 
-        val warnings = plan.warnings + policy.removedEnv.map { "$it está en tu entorno; el runner la quita al lanzar Maestro." }
+        val warnings = plan.warnings + policy.lint.warnings.map { it.text(plan.cwd) } + policy.removedEnv.map { "$it está en tu entorno; el runner la quita al lanzar Maestro." }
         if (warnings.isNotEmpty()) {
             appendLine()
             appendLine("Avisos")

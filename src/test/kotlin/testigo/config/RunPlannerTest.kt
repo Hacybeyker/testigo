@@ -365,4 +365,14 @@ class RunPlannerTest {
         val config = ProjectConfig(app = AppConfig(artifact = "build/app.aab"), flows = "casos/")
         assertTrue(plan(project = project(config)).warnings.any { "No existe la ruta de flows" in it })
     }
+
+    @Test
+    fun `sin flows pero con maestro oculta al lado, dice donde estan`() {
+        val other = tmp.resolve("otra").also { it.resolve(".maestro").createDirectories() }
+        other.resolve(".maestro/a.yaml").writeText("appId: com.empresa.app\n---\n- launchApp\n")
+        val config = ProjectConfig(app = AppConfig(artifact = "build/app.aab"))
+        val warnings = plan(project = LoadedProject(config, other.resolve("testigo.yaml"), other), cwd = other).warnings
+
+        assertTrue(warnings.any { it == "No existe la ruta de flows: flows. Hay flows en .maestro: pon esa carpeta en flows de testigo.yaml, o en --flows" }, warnings.toString())
+    }
 }

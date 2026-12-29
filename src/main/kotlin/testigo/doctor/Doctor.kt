@@ -31,6 +31,7 @@ import testigo.config.ProjectLocator
 import testigo.maestro.FlowDiscovery
 import testigo.maestro.FlowHeaderReader
 import testigo.maestro.MaestroCli
+import testigo.maestro.SuiteWarnings
 import testigo.network.ChuckerCapture
 import testigo.network.ChuckerDatabase
 import testigo.policy.FlowLinter
@@ -94,7 +95,7 @@ class Doctor(
     private val bundletoolJar: () -> Path = { Bundletool.locate() },
     /** Copia un archivo binario del dispositivo (`adb exec-out`). true si terminó bien. */
     private val copy: (List<String>, Path) -> Boolean = { command, target -> BinaryOutput.save(command, target) },
-    private val linter: (List<Path>) -> LintResult = { FlowLinter().lint(it) },
+    private val linter: (List<Path>, List<FlowVariable>) -> LintResult = { flows, variables -> FlowLinter().lint(flows, variables = variables) },
     /** La carpeta de esta instalación de testigo: ver [Machine.appHome]. */
     private val appHome: Path? = Machine.appHome(env),
     private val arch: String = System.getProperty("os.arch"),
@@ -367,8 +368,8 @@ class Doctor(
         val config = project.config
         val chucker = config.network.capture == null || config.network.capture == NetworkMode.CHUCKER
         val checks = mutableListOf<Check>()
-        checks += flows(project)
         val (buildCheck, app) = build(project)
+        checks += flows(project, app)
         checks += buildCheck
         val (envCheck, variables) = envFile(project)
         signing(project, app, variables)?.let { checks += it }
@@ -383,20 +384,25 @@ class Doctor(
         return DoctorSection("Proyecto · ${project.file.displayFrom(cwd)}", checks)
     }
 
-    private fun flows(project: LoadedProject): Check {
+    private fun flows(project: LoadedProject, app: ArtifactInfo?): List<Check> {
         val folder = project.config.flows ?: ProjectConfig.DEFAULT_FLOWS
         val root = project.dir.resolvePath(folder)
         if (!root.isDirectory() && !root.isRegularFile()) {
-            return Check("Flows", CheckStatus.FAIL, "no existe $folder", "Crea la carpeta o corrige flows en $configName.")
+            val hint = SuiteWarnings.missing(root, cwd).substringAfter(". ", "Crea la carpeta o corrige flows en $configName")
+            return listOf(Check("Flows", CheckStatus.FAIL, "no existe $folder", "$hint."))
         }
         val discovery = FlowDiscovery.discover(listOf(root), headerReader)
         val flows = discovery.flows
         if (flows.isEmpty()) {
-            return Check("Flows", CheckStatus.WARN, "no hay flows (.yaml) en $folder", "Agrega un flow o corrige flows en $configName.")
+            return listOf(Check("Flows", CheckStatus.WARN, "no hay flows (.yaml) en $folder", "Agrega un flow o corrige flows en $configName."))
         }
-        val lint = linter(flows.map { it.path })
+        val lint = linter(flows.map { it.path }, EnvFile.variables(project.dir.resolve(ENV_FILE)))
         val count = quantity(flows.size, "flow", "flows")
-        return when {
+        val warnings = app?.let { SuiteWarnings.otherApp(flows, it.packageName) }.orEmpty() + SuiteWarnings.of(listOf(root), flows, cwd) + lint.warnings
+        val shown = warnings.take(MAX_FLOW_WARNINGS).map { Check("Flows", CheckStatus.WARN, it.title(cwd), "${it.fix}.") }
+        val hidden = (warnings.size - shown.size).takeIf { it > 0 }
+            ?.let { Check("Flows", CheckStatus.WARN, "y ${quantity(it, "aviso más", "avisos más")}", "testigo list los muestra todos.") }
+        val policy = when {
             !lint.passed -> Check(
                 "Flows",
                 CheckStatus.FAIL,
@@ -417,6 +423,7 @@ class Doctor(
             )
             else -> Check("Flows", CheckStatus.OK, "$count en $folder · cumplen la política local-only")
         }
+        return listOf(policy) + shown + listOfNotNull(hidden)
     }
 
     private fun build(project: LoadedProject): Pair<Check, ArtifactInfo?> {
@@ -788,6 +795,9 @@ class Doctor(
 
     private companion object {
         const val ENV_FILE = ".env.testigo"
+
+        /** Cuántos avisos de los flows se muestran: los demás, en `testigo list`. */
+        private const val MAX_FLOW_WARNINGS = 3
         const val JAVA_FIX = "Ejecuta testigo setup, o apunta JAVA_HOME a un JDK 17 o más nuevo (por ejemplo el jbr de Android Studio)."
         const val MIUI_FIX = "Actívalo en Opciones de desarrollador › «Instalar vía USB» (MIUI pide entrar con una cuenta Mi). " +
             "Si no, testigo run falla con INSTALL_FAILED_USER_RESTRICTED cuando no alcanzas a tocar Instalar."

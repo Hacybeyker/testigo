@@ -17,6 +17,7 @@ import testigo.artifact.InstallState
 import testigo.artifact.Installer
 import testigo.config.NetworkMode
 import testigo.config.RunPlan
+import testigo.maestro.SuiteWarnings
 import testigo.process.CommandRunner
 import testigo.util.displayFrom
 import testigo.util.resolvePath
@@ -113,10 +114,6 @@ class Preflight(
         if (!app.debuggable && plan.network.value == NetworkMode.CHUCKER) {
             add("${app.packageName} no es debuggable: la base de Chucker solo se podrá leer si adbd corre como root (adb root en un emulador).")
         }
-        plan.flows
-            .filter { flow -> flow.header.appId.let { it != null && "\${" !in it && it != app.packageName } }
-            .forEach { flow ->
-                add("${flow.path.displayFrom(plan.cwd)} usa appId ${flow.header.appId}, distinto de la app instalada (${app.packageName}).")
-            }
+        addAll(SuiteWarnings.otherApp(plan.flows, app.packageName).map { it.text(plan.cwd) })
     }
 }
