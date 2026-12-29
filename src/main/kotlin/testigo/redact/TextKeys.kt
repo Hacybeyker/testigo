@@ -23,7 +23,7 @@ internal object TextKeys {
      * 1990`. Una hora o una fecha que siga no es parte de él.
      */
     private val NUMBER_GROUPS: Pattern = Pattern.compile(
-        """\d{1,2} / \d{2,4}|\d{1,2} de \p{L}+ de \d{4}|[+(]?\d[\d.\-]*\)?(?: \(?\d{1,4}\)?(?![\d:/.\-]))+""",
+        """\d{1,2} / \d{2,4}|\d{1,2} de \p{L}+ de \d{4}|[+(]?\d[\d.\-]*\)?(?: \(?\d{1,4}\)?(?![\d:/.\-]))++""",
     )
 
     /** Una etiqueta que abre, y las de HTML que dan formato: el valor de la clave puede estar dentro. */
@@ -84,10 +84,13 @@ internal object TextKeys {
     /** Una línea de log empieza con su hora: un valor no sigue en ella. */
     private val LOG_LINE: Pattern = Pattern.compile("""[\[(]?(?:\d{4}-)?(?:\d\d-\d\d[ T])?\d\d:\d\d:\d\d""")
 
-    /** Lo que Android llama token o sesión: el identificador de una ventana, de una actividad o de una consulta. No es un secreto. */
-    private val SYSTEM_TOKEN = Regex("""\w*Token\{[0-9a-f]+ .*|android\.os\.Binder(?:Proxy)?@[0-9a-f]+""")
-    private val SYSTEM_NUMBER = Regex("""-?\d{1,4}""")
-    private val NUMBERED = setOf("token", "sessionid")
+    /**
+     * Lo que Android llama token o sesión: el identificador de una ventana, de una actividad o de una consulta. No es un secreto.
+     * Un token de cuatro números sí puede serlo: el código de un SMS.
+     */
+    private val SYSTEM_TOKEN = Regex("""android\.os\.Binder(?:Proxy)?@[0-9a-f]+""")
+    private val SYSTEM_OBJECT: Pattern = Pattern.compile("""\w*Token\{[0-9a-f]+ """)
+    private val SYSTEM_NUMBERS = mapOf("token" to Regex("""-?\d{1,3}"""), "sessionid" to Regex("""-?\d{1,4}"""))
 
     private val FORM_FIELD = Regex("""Content-Disposition:[^\r\n]{0,300}?\bname=(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s;"']+))""", RegexOption.IGNORE_CASE)
 
@@ -242,6 +245,11 @@ internal object TextKeys {
                     start until (text.indexOfAny(charArrayOf('\n', '\r'), start).takeIf { it >= 0 } ?: text.length)
                 else -> null
             }
+        // Uno dentro de otro ya va enmascarado con el de afuera. Con miles anidados, copiar el texto de cada uno no terminaría.
+        fun outermost(hits: Sequence<KeyHit?>): List<KeyHit> {
+            var covered = 0
+            return hits.filterNotNull().filter { hit -> (hit.start >= covered).also { if (it) covered = hit.end } }.toList()
+        }
         val named = XML_WITH_ATTRIBUTES.findAll(text).mapNotNull { match ->
             val (attributes, end) = attributes(text, match.range.last + 1)
             val name = NAME_ATTRIBUTES.firstNotNullOfOrNull { attributes[it] }?.let(text::substring) ?: return@mapNotNull null
@@ -249,11 +257,11 @@ internal object TextKeys {
             val range = attributes["value"] ?: attributes["content"] ?: if (text.getOrNull(end - 1) != '>' || text[end - 2] == '/') null else content(match.range.first, end, match.groupValues[1])
             range?.let { whole(it, text.substring(it), name, normalized, rules) }
         }
-        return named.toList() + XML_TAG.findAll(text).mapNotNull { match ->
-            val normalized = rules.keyOf(match.groupValues[2]) ?: return@mapNotNull null
+        return outermost(named) + outermost(XML_TAG.findAll(text).map { match ->
+            val normalized = rules.keyOf(match.groupValues[2]) ?: return@map null
             val start = match.range.last + 1
             content(match.range.first, start, match.groupValues[1])?.let { whole(it, text.substring(it), match.groupValues[2], normalized, rules) }
-        }.toList()
+        })
     }
 
     /**
@@ -391,7 +399,8 @@ internal object TextKeys {
         }
 
         private fun measure(index: Int) {
-            lineStart = maxOf(text.lastIndexOf('\n', index), text.lastIndexOf('\r', index)) + 1
+            lineStart = index
+            while (lineStart > 0 && text[lineStart - 1] != '\n' && text[lineStart - 1] != '\r') lineStart--
             val end = text.indexOfAny(charArrayOf('\n', '\r'), index).let { if (it < 0) text.length else it }
             var depth = 0
             depths = IntArray(end - lineStart) {
@@ -447,6 +456,8 @@ internal object TextKeys {
 
             if (keyMark == null && normalized in rules.headers) return header(separator)
             val valueMark = markAt(p)
+            // Antes de buscar dónde termina: en una línea larga con miles de estos sin cerrar, tardaría minutos.
+            if (valueMark == null && looksAt(SYSTEM_OBJECT, p)) return null
             return when {
                 valueMark != null -> if (keyMark == null && closes(valueMark)) null else quoted(valueMark)
                 text[p] == '{' || text[p] == '[' -> hit(if (keyMark == null) valueEnd(p) else blockEnd(p), keyMark)
@@ -479,7 +490,7 @@ internal object TextKeys {
 
         private fun hit(valueEnd: Int, value: String, open: String, close: String): KeyHit? {
             if (value.isEmpty() || value in KeyValues.LITERALS || SYSTEM_TOKEN.matches(value)) return null
-            if (open.isEmpty() && normalized in NUMBERED && SYSTEM_NUMBER.matches(value)) return null
+            if (open.isEmpty() && SYSTEM_NUMBERS[normalized]?.matches(value) == true) return null
             val replacement = open + KeyValues.mask(normalized, value, rules) + close
             return KeyHit(p, valueEnd, text.substring(start, end), replacement, KeyValues.isMasked(value))
         }

@@ -54,6 +54,15 @@ class HtmlRedactTest {
     }
 
     @Test
+    fun `un signo menor que nadie escapo es parte del valor, no una etiqueta`() {
+        check(
+            "<p>password=Zx9Q<wK7v</p>" to "<p>password=***</p>",
+            """<table><td>{"password":"<Zx9QwK7v>"}</td></table>""" to """<table><td>{&quot;password&quot;:&quot;***&quot;}</td></table>""",
+            "<p>si a < b && c</p><b>password=abc</b>" to "<p>si a < b && c</p><b>password=***</b>",
+        )
+    }
+
+    @Test
     fun `una variable con un signo de HTML se enmascara en el reporte`() {
         val redactor = Redactor(RedactRules.DEFAULT, mapOf("CLAVE_QA" to "S3creta&<1>"))
 

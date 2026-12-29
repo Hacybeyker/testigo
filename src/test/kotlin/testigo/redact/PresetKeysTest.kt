@@ -62,8 +62,9 @@ class PresetKeysTest {
             assertEquals(line, all.text(line))
             assertEquals(emptyList<Finding>(), all.leaks(line))
         }
-        // Un token de banco son 6 dígitos.
+        // Un token de banco son 6 dígitos, y el código de un SMS puede ser de 4.
         assertEquals("D Pago: token: ***", all.text("D Pago: token: 482913"))
+        assertEquals("D Pago: token=***", all.text("D Pago: token=4821"))
         assertEquals("""{"sessionId":"***"}""", all.text("""{"sessionId":"9f2c-77"}"""))
     }
 }

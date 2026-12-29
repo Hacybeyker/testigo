@@ -19,7 +19,7 @@ internal object TextPatterns {
 
     fun find(text: String, pattern: TextPattern): List<PatternHit> = when (pattern) {
         TextPattern.PRIVATE_KEY -> privateKeys(text)
-        TextPattern.BEARER -> listOf("earer", "EARER").flatMap { mark -> marked(text, mark, BEARER, before = 1).map { hit(it.groups[1]!!.range) } }
+        TextPattern.BEARER -> starting(text, BEARER) { (text[it] == 'b' || text[it] == 'B') && text.startsWith("bearer", it, ignoreCase = true) }.map { hit(it.groups[1]!!.range) }
         TextPattern.JWT -> marked(text, "eyJ", JWT).map { hit(it.range) }
         TextPattern.CREDENTIAL -> CREDENTIALS.flatMap { (mark, regex) -> marked(text, mark, regex).map { hit(it.groups[1]!!.range) } } +
             deviceTokens(text)
@@ -36,12 +36,12 @@ internal object TextPatterns {
 
     private fun hit(range: IntRange) = PatternHit(range.first, range.last + 1)
 
-    /** Lo que [regex] encuentra [before] caracteres antes de cada [mark]. */
-    private fun marked(text: String, mark: String, regex: Regex, before: Int = 0): List<MatchResult> {
+    /** Lo que [regex] encuentra en cada [mark]. */
+    private fun marked(text: String, mark: String, regex: Regex): List<MatchResult> {
         val found = mutableListOf<MatchResult>()
         var i = text.indexOf(mark)
         while (i >= 0) {
-            val match = if (i >= before) regex.matchAt(text, i - before) else null
+            val match = regex.matchAt(text, i)
             if (match != null) found += match
             i = text.indexOf(mark, maxOf(i + 1, match?.range?.last ?: 0))
         }
@@ -99,10 +99,13 @@ internal object TextPatterns {
     }
 
     private val DOMAIN = Regex("""[\p{L}\p{N}][\p{L}\p{N}-]*+(?:\.[\p{L}\p{N}-]++)++""")
-    private val TOP_LEVEL = Regex("""[A-Za-z][a-z]+|[A-Z]{2,}""")
+    private val TOP_LEVEL = Regex("""[A-Za-z]{2,}""")
 
-    /** `AudioManager@fb0baaecom.empresa.MediaUtil`: el nombre de una clase, no un dominio. */
-    private val CAMEL_CASE = Regex("""\.[A-Z]?[a-z]+[A-Z]""")
+    /**
+     * `AudioManager@fb0baaecom.empresa.MediaUtil`: un objeto de Java con su hash, pegado al nombre de una clase. Solo con las
+     * mayúsculas no alcanza: en `ana@correo.miEmpresa.com` y en `ana@empresa.comEnviar` hay un email.
+     */
+    private val OBJECT = Regex("""(?=[a-f]*[0-9])[0-9a-f]{5,}.*\.[A-Z]?[a-z]+[A-Z].*""")
 
     /** `icono@2x.png`, `pkg@1.2.3.tgz`: un archivo, no un dominio. */
     private val FILES = setOf("png", "jpg", "jpeg", "webp", "gif", "svg", "txt", "gz", "tgz", "jar", "aar", "apk", "js", "css", "json", "xml", "html", "log")
@@ -118,10 +121,10 @@ internal object TextPatterns {
             if (start in 1..<index - 1 && text[start - 1] == '\\' && text[start] in "nrt") start++
             from = index + at.length
             val written = if (start < index) DOMAIN.matchAt(text, from)?.value else null
-            if (written == null || CAMEL_CASE.containsMatchIn(written)) continue
-            // `qa@empresa.com.2`: hasta donde es un dominio.
-            val domain = written.split('.').dropLastWhile { !TOP_LEVEL.matches(it) }
-            if (domain.size < 2 || domain.last().lowercase() in FILES) continue
+            if (written == null || OBJECT.matches(written)) continue
+            // `qa@empresa.com.2`, `qa@empresa.com.txt`: hasta donde es un dominio.
+            val domain = written.split('.').dropLastWhile { !TOP_LEVEL.matches(it) || it.lowercase() in FILES }
+            if (domain.size < 2) continue
             from += domain.joinToString(".").length
             found += PatternHit(start, from)
         }
@@ -176,11 +179,11 @@ internal object TextPatterns {
     private const val GAP = """[ .+\-\u00a0\u202f]{1,2}"""
 
     /**
-     * Seguidos (13 a 19 dígitos), en grupos de 4 (4111 1111 1111 1111, 4111.1111.1111.1111) o como Amex (3782 822463 10005). No los
-     * decimales de un número.
+     * Seguidos (13 a 19 dígitos), en grupos de 4 (4111 1111 1111 1111, 4111.1111.1111.1111) o como Amex (3782 822463 10005).
+     * Seguidos y después de `1.` son los decimales de un número.
      */
     private val CARD = Regex(
-        """(?<![0-9]\.)(?:[0-9]{13,19}|[0-9]{4}($GAP)[0-9]{4}\1[0-9]{4}\1[0-9]{4}(?:\1[0-9]{3})?|3[47][0-9]{2}($GAP)[0-9]{6}\2[0-9]{5})(?![0-9A-Za-z])""",
+        """(?:(?<![0-9]\.)[0-9]{13,19}|[0-9]{4}($GAP)[0-9]{4}\1[0-9]{4}\1[0-9]{4}(?:\1[0-9]{3})?|3[47][0-9]{2}($GAP)[0-9]{6}\2[0-9]{5})(?![0-9A-Za-z])""",
     )
 
     /** Marcas de la región con un rango de 6 dígitos, todas de 16: Elo, Carnet, Naranja, Hipercard e Hiper. */

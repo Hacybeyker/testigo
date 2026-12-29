@@ -111,6 +111,24 @@ class TextPatternsTest {
     }
 
     @Test
+    fun `un email pegado a otra palabra, con mayusculas o con la extension de un archivo`() {
+        listOf(
+            "ana@correo.miEmpresa.com" to "***",
+            "ana@empresa.comEnviar" to "***",
+            "ana@empresa.cOm ok" to "*** ok",
+            "copia de ana@empresa.com.txt" to "copia de ***.txt",
+            "escribe a ana@facebook.comHoy" to "escribe a ***",
+        ).forEach { (text, expected) -> assertEquals(expected, all.text(text)) }
+    }
+
+    @Test
+    fun `una tarjeta en una lista numerada, y bearer con cualquier mayuscula`() {
+        assertEquals("1.***1111", all.text("1.4111 1111 1111 1111"))
+        assertEquals("ratio 1.4111111111111111", all.text("ratio 1.4111111111111111"), "son los decimales de un número")
+        assertEquals("BeArEr ***", all.text("BeArEr abcdef123456"))
+    }
+
+    @Test
     fun `cada patron es de un preset, y el leak scan dice cual falta`() {
         val base = setOf(RedactPreset.BASE)
         fun line(rule: String) = LeakAdvice.of(listOf(Leak(java.nio.file.Path.of("a.txt"), 1, rule)), base).line
