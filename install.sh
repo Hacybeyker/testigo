@@ -21,6 +21,8 @@ VERSION_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 
 # Lo que se va resolviendo. Variables globales con prefijo: POSIX sh no tiene `local`.
 work=""
+version=""
+cli_dir=""
 sha_cmd=""
 platform_os=""
 platform_arch=""
@@ -64,7 +66,7 @@ Qué hace:
   - No usa sudo, no edita el perfil de la terminal y no envía datos a ningún lado.
   - Después, \`testigo setup\` revisa Java, Maestro, el Android SDK y el PATH, con tu confirmación.
 
---uninstall quita \$TESTIGO_HOME/cli y el enlace. No toca Java, Maestro, el SDK ni tus suites.
+--uninstall quita las versiones de \$TESTIGO_HOME/cli y el enlace. No toca nada que no haya puesto este instalador.
 EOF
 }
 
@@ -123,13 +125,40 @@ sha256_of() {
 
 valid_version() { printf '%s' "$1" | grep -Eq "$VERSION_PATTERN"; }
 
+# $1 es una versión que puso este instalador, y no una carpeta de otra cosa que se llama igual.
+is_ours() {
+    [ -d "$1" ] && [ ! -L "$1" ] && valid_version "$(basename "$1")" && [ -f "$1/bin/testigo" ] && [ -d "$1/lib" ]
+}
+
+need_curl() { has curl || fail_env "falta curl. Instálalo con: $(install_hint curl)"; }
+
+# Pregunta por $1 y escribe el código HTTP y la URL final: `200 https://…`. Con `head` en $2, sin bajar el contenido.
+# Sin respuesta, o si GitHub está ocupado, reintenta dos veces: un corte no es lo mismo que «no existe».
+probe() {
+    for probe_left in 2 1 0; do
+        if probe_out=$(curl --proto '=https' --tlsv1.2 -sSL ${2:+-I} -o /dev/null -w '%{http_code} %{url_effective}' "$1"); then
+            case "$probe_out" in
+                429* | 5*) ;;
+                *) printf '%s' "$probe_out"; return 0 ;;
+            esac
+        fi
+        if [ "$probe_left" -gt 0 ]; then
+            warn "GitHub no respondió: reintento en 2 segundos (quedan $probe_left)."
+            sleep 2
+        fi
+    done
+    return 1
+}
+
 # La última versión, desde la redirección de releases/latest: sin la API de GitHub ni su límite de consultas.
 latest_version() {
-    latest_url=$(curl --proto '=https' --tlsv1.2 -fsSLI -o /dev/null -w '%{url_effective}' "$TESTIGO_RELEASES/latest") ||
-        fail "no pude consultar la última versión en $TESTIGO_RELEASES. Revisa la conexión o el proxy (HTTPS_PROXY), o indica TESTIGO_VERSION."
-    case "$latest_url" in
-        */releases/tag/v*) printf '%s' "${latest_url##*/releases/tag/v}" ;;
-        *) fail "no encontré un release publicado en $TESTIGO_RELEASES." ;;
+    need_curl
+    latest_out=$(probe "$TESTIGO_RELEASES/latest" head) ||
+        fail "no pude consultar la última versión en $TESTIGO_RELEASES. Revisa la conexión o el proxy (HTTPS_PROXY)."
+    case "$latest_out" in
+        "200 "*/releases/tag/v*) printf '%s' "${latest_out##*/releases/tag/v}" ;;
+        "200 "* | "404 "*) fail "no encontré un release publicado en $TESTIGO_RELEASES." ;;
+        *) fail "GitHub respondió ${latest_out%% *} al consultar la última versión. Vuelve a intentar en unos minutos, o indica TESTIGO_VERSION." ;;
     esac
 }
 
@@ -149,7 +178,12 @@ download() {
 
 # true si existe $1 (un archivo pequeño del release): para saber qué formatos publicó esa versión.
 remote_exists() {
-    curl --proto '=https' --tlsv1.2 -fsSL -o /dev/null "$1" 2>/dev/null
+    remote_out=$(probe "$1") || fail "no pude consultar $TESTIGO_RELEASES. Revisa la conexión o el proxy (HTTPS_PROXY)."
+    case "$remote_out" in
+        "200 "*) return 0 ;;
+        "404 "*) return 1 ;;
+        *) fail "GitHub respondió ${remote_out%% *} al buscar la versión en $TESTIGO_RELEASES. Vuelve a intentar en unos minutos." ;;
+    esac
 }
 
 # Compara el SHA-256 de $1 con el de su archivo .sha256 ($2), con el formato `hash  nombre`.
@@ -173,11 +207,15 @@ extract() {
 # --- Instalación -------------------------------------------------------------------------------------
 
 cleanup() {
-    if [ -n "$work" ] && [ -d "$work" ]; then rm -rf "$work"; fi
+    if [ -z "$work" ] || [ ! -d "$work" ]; then return 0; fi
+    # Se cortó al cambiar una versión por la nueva: vuelve la que estaba.
+    if [ -d "$work/old" ] && [ ! -e "$cli_dir/$version" ]; then mv "$work/old" "$cli_dir/$version" || return 0; fi
+    rm -rf "$work"
 }
 
 # Elige el archivo de $1 (versión) y lo deja en $work, verificado. Imprime su ruta.
 fetch_release() {
+    need_curl
     fetch_base="$TESTIGO_RELEASES/download/v$1"
     fetch_name=""
     # .tar.gz si la versión lo publica y hay tar; si no, el zip (0.2.0 y anteriores solo tienen zip).
@@ -204,8 +242,8 @@ fetch_release() {
     printf '%s' "$work/$fetch_name"
 }
 
-# Un archivo local (TESTIGO_ARCHIVE), con su .sha256 al lado. Imprime su ruta.
-local_archive() {
+# Un archivo local (TESTIGO_ARCHIVE), con su .sha256 al lado.
+check_archive() {
     case "$1" in
         *.tar.gz) has tar || fail_env "falta tar. Instálalo con: $(install_hint tar)" ;;
         *.zip) has unzip || fail_env "falta unzip. Instálalo con: $(install_hint unzip)" ;;
@@ -213,8 +251,9 @@ local_archive() {
     esac
     [ -f "$1" ] || fail_env "no existe TESTIGO_ARCHIVE: $1"
     [ -f "$1.sha256" ] || fail_env "falta $(basename "$1").sha256 junto a TESTIGO_ARCHIVE: sin él no puedo verificarlo."
-    verify "$1" "$1.sha256"
-    printf '%s' "$1"
+    if [ -z "${TESTIGO_VERSION:-}" ] && ! valid_version "$(version_from_archive "$1")"; then
+        fail_env "no reconozco la versión en el nombre de $(basename "$1"): devuélvele su nombre (testigo-<versión>.tar.gz) o indícala con TESTIGO_VERSION."
+    fi
 }
 
 # La versión desde el nombre del archivo: testigo-0.2.0.zip → 0.2.0.
@@ -249,31 +288,50 @@ link_points_into() {
     esac
 }
 
-install_testigo() {
-    home_dir="${TESTIGO_HOME:-$HOME/.testigo}"
-    cli_dir="$home_dir/cli"
-    bin_dir="${TESTIGO_BIN_DIR:-$HOME/.local/bin}"
+# Una carpeta que indicó el usuario, absoluta y sin la / final: los enlaces que se crean con ella se reconocen después.
+absolute() {
+    # shellcheck disable=SC2088 # la ~ llega escrita cuando la variable va entre comillas
+    case "$1" in
+        /*) absolute_path=$1 ;;
+        "~/"*) absolute_path=$HOME/${1#??} ;;
+        *) absolute_path=$PWD/${1#./} ;;
+    esac
+    while [ "${absolute_path%/}" != "$absolute_path" ]; do absolute_path=${absolute_path%/}; done
+    printf '%s' "$absolute_path"
+}
+
+resolve_paths() {
+    cli_dir="$(absolute "${TESTIGO_HOME:-$HOME/.testigo}")/cli"
+    bin_dir=$(absolute "${TESTIGO_BIN_DIR:-$HOME/.local/bin}")
     link="$bin_dir/testigo"
     link_target="$cli_dir/current/bin/testigo"
+}
 
-    detect_sha
-    if [ -n "${TESTIGO_ARCHIVE:-}" ]; then
-        version="${TESTIGO_VERSION:-$(version_from_archive "$TESTIGO_ARCHIVE")}"
-    else
-        has curl || fail_env "falta curl. Instálalo con: $(install_hint curl)"
-        version="${TESTIGO_VERSION:-$(latest_version)}"
+# Lo que este instalador va a cambiar en cli/ tiene que ser suyo: TESTIGO_HOME puede ser una carpeta con otras cosas.
+check_cli_dir() {
+    if [ -e "$cli_dir/current" ] && [ ! -L "$cli_dir/current" ]; then
+        fail "$(tilde "$cli_dir/current") no es un enlace: no la toco. Muévela y vuelve a intentar."
     fi
-    version="${version#v}"
-    valid_version "$version" || fail_env "versión inválida: $version (se espera algo como 0.2.0)."
+    if [ -L "$cli_dir/current" ] && ! valid_version "$(readlink "$cli_dir/current")"; then
+        fail "$(tilde "$cli_dir/current") apunta a $(readlink "$cli_dir/current") y no es de testigo: no lo toco. Usa otra carpeta en TESTIGO_HOME."
+    fi
+    if { [ -e "$cli_dir/$version" ] || [ -L "$cli_dir/$version" ]; } && ! is_ours "$cli_dir/$version"; then
+        fail "ya existe $(tilde "$cli_dir/$version") y no es de testigo: no la toco. Muévela, o usa otra carpeta en TESTIGO_HOME."
+    fi
+}
 
-    mkdir -p "$cli_dir" || fail_env "no puedo crear $(tilde "$cli_dir")."
+# Deja $version en cli/. Si algo falla, la que estaba sigue ahí.
+place_version() {
     # Todo lo temporal dentro de cli/: mismo disco que el destino y solo para este usuario.
     work=$(mktemp -d "$cli_dir/.install.XXXXXX") || fail "no pude crear una carpeta temporal en $(tilde "$cli_dir")."
     trap cleanup EXIT
-    trap 'cleanup; exit 130' INT TERM
+    trap 'cleanup; exit 129' HUP
+    trap 'cleanup; exit 130' INT
+    trap 'cleanup; exit 143' TERM
 
     if [ -n "${TESTIGO_ARCHIVE:-}" ]; then
-        archive=$(local_archive "$TESTIGO_ARCHIVE")
+        verify "$TESTIGO_ARCHIVE" "$TESTIGO_ARCHIVE.sha256"
+        archive=$TESTIGO_ARCHIVE
     else
         archive=$(fetch_release "$version")
     fi
@@ -283,14 +341,36 @@ install_testigo() {
     unpacked="$work/x/testigo-$version"
     [ -x "$unpacked/bin/testigo" ] || fail "$(basename "$archive") no trae testigo-$version/bin/testigo."
 
+    if [ -d "$cli_dir/$version" ]; then mv "$cli_dir/$version" "$work/old"; fi
+    mv "$unpacked" "$cli_dir/$version" || fail "no pude dejar testigo en $(tilde "$cli_dir/$version"). Lo que estaba sigue igual."
+}
+
+install_testigo() {
+    resolve_paths
+    detect_sha
+    if [ -n "${TESTIGO_ARCHIVE:-}" ]; then
+        check_archive "$TESTIGO_ARCHIVE"
+        version="${TESTIGO_VERSION:-$(version_from_archive "$TESTIGO_ARCHIVE")}"
+    else
+        version="${TESTIGO_VERSION:-$(latest_version)}"
+    fi
+    version="${version#v}"
+    valid_version "$version" || fail_env "versión inválida: $version (se espera algo como 0.2.0)."
+
+    mkdir -p "$cli_dir" || fail_env "no puedo crear $(tilde "$cli_dir")."
+    check_cli_dir
+    # Lo que dejó una instalación que murió sin poder limpiar (kill -9): de hace más de un día, por si hay otra en marcha.
+    find "$cli_dir/." ! -name . -prune -name '.install.*' -mtime +0 -exec rm -rf {} +
+
     previous=""
     if [ -L "$cli_dir/current" ]; then previous=$(readlink "$cli_dir/current"); fi
-    if [ -d "$cli_dir/current" ] && [ ! -L "$cli_dir/current" ]; then
-        fail "$(tilde "$cli_dir/current") es una carpeta y debería ser un enlace: no la toco. Muévela y vuelve a intentar."
-    fi
 
-    rm -rf "${cli_dir:?}/$version"
-    mv "$unpacked" "$cli_dir/$version"
+    # Volver a la versión anterior, o repetir la línea de instalación, no necesita bajar nada.
+    if [ -z "${TESTIGO_ARCHIVE:-}" ] && is_ours "$cli_dir/$version"; then
+        say "testigo $version ya está en esta máquina: no hace falta descargarlo."
+    else
+        place_version
+    fi
     # Enlace relativo: sigue funcionando si se mueve TESTIGO_HOME.
     (cd "$cli_dir" && ln -sfn "$version" current)
     say "✔ testigo $version en $(tilde "$cli_dir/$version")"
@@ -312,13 +392,14 @@ install_testigo() {
         say "✔ $(tilde "$link") → $(tilde "$link_target")"
     fi
 
-    # Se conservan la versión nueva y la anterior, para volver atrás con TESTIGO_VERSION.
-    for old in "$cli_dir"/*; do
-        old_name=$(basename "$old")
-        if [ ! -d "$old" ] || [ -L "$old" ] || ! valid_version "$old_name"; then continue; fi
-        if [ "$old_name" = "$version" ] || [ "$old_name" = "$previous" ]; then continue; fi
-        rm -rf "$old"
-    done
+    # Se conservan la versión nueva y la anterior, para volver atrás con TESTIGO_VERSION. Si no cambió, no hay nada que quitar.
+    if [ -n "$previous" ] && [ "$previous" != "$version" ]; then
+        for old in "$cli_dir"/*; do
+            old_name=$(basename "$old")
+            if [ "$old_name" = "$version" ] || [ "$old_name" = "$previous" ] || ! is_ours "$old"; then continue; fi
+            rm -rf "$old"
+        done
+    fi
 
     report "$cli_dir" "$bin_dir" "$link" "$link_ok"
 }
@@ -355,7 +436,7 @@ report() {
     fi
 
     # Una actualización con la terminal ya configurada por testigo setup (pone cli/current en el PATH): no hace falta otro.
-    if [ "$mine" = true ] && grep -qs '/cli/current/bin' "${report_cli%/*}/env.sh"; then
+    if [ "$mine" = true ] && grep -qs '/cli/current/bin' "${report_cli%/*}/env.sh" "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/testigo.fish"; then
         say ""
         say "Listo: tu terminal ya usa esta versión. No hace falta otro testigo setup;"
         say "  ejecútalo si quieres revisar Java, Maestro y el Android SDK de nuevo."
@@ -375,18 +456,28 @@ report() {
 }
 
 uninstall_testigo() {
-    home_dir="${TESTIGO_HOME:-$HOME/.testigo}"
-    cli_dir="$home_dir/cli"
-    link="${TESTIGO_BIN_DIR:-$HOME/.local/bin}/testigo"
+    resolve_paths
     if link_points_into "$link" "$cli_dir"; then
         rm -f "$link"
         say "✔ quité $(tilde "$link")"
+    elif [ -e "$link" ] || [ -L "$link" ]; then
+        warn "dejé $(tilde "$link"): no es de este instalador."
     fi
-    if [ -d "$cli_dir" ]; then
-        rm -rf "$cli_dir"
-        say "✔ quité $(tilde "$cli_dir")"
-    else
+
+    removed=false
+    for old in "$cli_dir"/*; do
+        if is_ours "$old"; then rm -rf "$old"; removed=true; fi
+    done
+    if [ -L "$cli_dir/current" ] && valid_version "$(readlink "$cli_dir/current")"; then rm -f "$cli_dir/current"; removed=true; fi
+    rm -rf "$cli_dir"/.install.*
+    rmdir "$cli_dir" 2>/dev/null || true
+    if [ "$removed" = false ]; then
         say "No hay nada instalado en $(tilde "$cli_dir")."
+    elif [ -d "$cli_dir" ]; then
+        say "✔ quité testigo de $(tilde "$cli_dir")"
+        warn "dejé $(tilde "$cli_dir"): tiene otras cosas que no son de testigo."
+    else
+        say "✔ quité $(tilde "$cli_dir")"
     fi
     say "No toqué Java (~/.testigo/jdk), Maestro, el Android SDK ni tus suites. Si testigo setup configuró tu terminal, ~/.testigo/env.sh sigue ahí; puedes dejarlo o quitar su bloque del perfil."
 }
