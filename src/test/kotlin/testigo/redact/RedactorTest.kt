@@ -426,6 +426,14 @@ class RedactorTest {
     }
 
     @Test
+    fun `un valor que empieza con un parentesis tambien se enmascara y se encuentra`() {
+        val text = "I App: password=(S3cr3tVal) listo\nI App: token: (a b) x\nI App: login(password=(S3cr3tVal), user=qa)"
+
+        assertEquals("I App: password=*** listo\nI App: token: *** x\nI App: login(password=***, user=qa)", all.text(text))
+        assertEquals(3, all.leaks(text).size)
+    }
+
+    @Test
     fun `un archivo grande no desborda la pila ni tarda de mas`() {
         // Cada caso, con su límite: uno cuadrático tarda minutos; uno normal, un segundo en una máquina común.
         fun quick(case: String, block: () -> Unit) = assertTimeoutPreemptively(Duration.ofSeconds(20), block, case)
