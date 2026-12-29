@@ -96,6 +96,44 @@ class InstallersTest {
     }
 
     @Test
+    fun `en una carpeta con otras cosas no borra ni pisa lo que no es de Maestro`() {
+        val fetcher = FakeFetcher(mapOf("cli-2.11.0/maestro.zip" to maestroZip("2.11.0")))
+        val local = tmp.resolve("home/.local")
+        val tool = local.resolve("bin").createDirectories().resolve("mi-herramienta").also { it.writeText("mía") }
+        val library = local.resolve("lib/python3").createDirectories().resolve("x.py").also { it.writeText("mía") }
+
+        repeat(2) { MaestroInstaller(fetcher).install("2.11.0", local) }
+
+        assertTrue(local.resolve("bin/maestro").isExecutable())
+        assertEquals(listOf("mía", "mía"), listOf(tool.readText(), library.readText()))
+
+        val jars = tmp.resolve("home/jars")
+        jars.resolve("lib").createDirectories().resolve("otro.jar").writeText("mío")
+        val scripts = tmp.resolve("home/scripts")
+        scripts.resolve("bin").createDirectories().resolve("maestro").writeText("mío")
+        listOf(jars to "lib/otro.jar", scripts to "bin/maestro").forEach { (dir, file) ->
+            val error = assertThrows<TestigoException> { MaestroInstaller(fetcher).install("2.11.0", dir) }
+            assertTrue("$file, que no es de Maestro" in error.message.orEmpty() && "MAESTRO_DIR" in error.message.orEmpty(), error.message)
+            assertEquals("mío", dir.resolve(file).readText())
+        }
+        assertEquals(listOf("bin"), scripts.listDirectoryEntries().map { it.name })
+    }
+
+    @Test
+    fun `un sdkmanager que termina bien sin instalar es un error, y sin latest usa el más nuevo`() {
+        val root = tmp.resolve("sdk")
+        listOf("9.0", "16.0").forEach { root.resolve("cmdline-tools/$it/bin").createDirectories().resolve("sdkmanager").writeText("#!/bin/sh\n") }
+        val shell = FakeSetupShell(sdkmanagerInstalls = false)
+
+        val error = assertThrows<TestigoException> {
+            AndroidSdkInstaller(FakeFetcher(emptyMap()), shell).install(root, listOf("platform-tools", "build-tools;36.0.0"), null, tmp.resolve("jdk"))
+        }
+
+        assertTrue("sin instalar platform-tools y build-tools;36.0.0" in error.message.orEmpty(), error.message)
+        assertEquals(root.resolve("cmdline-tools/16.0/bin/sdkmanager").toString(), shell.interactive.single().first.first())
+    }
+
+    @Test
     fun `otra versión usa el checksums del release, y sin él no instala`() {
         val checksums = "29b675e10cc12080e445e9bfb2e2b4e4dfb9c0f2e30d5884120d258b5e1cd991  maestro.zip\n"
         assertEquals("29b675e10cc12080e445e9bfb2e2b4e4dfb9c0f2e30d5884120d258b5e1cd991", MaestroRelease.sha256From(checksums))

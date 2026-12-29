@@ -182,6 +182,18 @@ class SetupFlowTest {
     }
 
     @Test
+    fun `una carpeta donde no se puede escribir no impide hacer lo demás`() {
+        home.createDirectories().resolve(".maestro").writeText("un archivo, no una carpeta")
+
+        val code = flow(asker = null).run(SetupMode.YES)
+
+        val text = output.joinToString("\n")
+        assertEquals(ExitCode.ENVIRONMENT, code)
+        assertTrue("✖ ~/.maestro: ya existe y no es una carpeta" in text, text)
+        assertTrue(home.resolve(".android/debug.keystore").exists() && home.resolve(".testigo/env.sh").exists(), text)
+    }
+
+    @Test
     fun `con ANDROID_HOME vacía o a una carpeta que no existe usa el SDK que sí está`() {
         val sdk = home.resolve("Library/Android/sdk")
         sdk.resolve("platform-tools").createDirectories().resolve("adb").writeText("adb")

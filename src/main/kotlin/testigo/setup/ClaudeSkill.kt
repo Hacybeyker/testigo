@@ -1,6 +1,8 @@
 package testigo.setup
 
 import testigo.TestigoException
+import testigo.util.ensureDirectory
+import testigo.util.reason
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -71,13 +73,13 @@ data class ClaudeSkill(val source: Path, val target: Path, val status: Status) {
          */
         fun install(source: Path, target: Path, backups: Path, now: LocalDateTime = LocalDateTime.now()): Path? {
             if (Files.isSymbolicLink(target)) throw TestigoException("${target.fileName} es un enlace: no lo reemplazo.")
-            val parent = target.parent.createDirectories()
+            val parent = target.parent.ensureDirectory()
             val staging = parent.resolve(".$NAME.testigo-tmp")
             try {
                 deleteTree(staging)
                 copyTree(source, staging)
                 val backup = if (target.exists(LinkOption.NOFOLLOW_LINKS)) {
-                    val destination = backups.createDirectories().resolve("$NAME-${now.format(STAMP)}")
+                    val destination = backups.ensureDirectory().resolve("$NAME-${now.format(STAMP)}")
                     move(target, destination)
                     destination
                 } else {
@@ -86,7 +88,7 @@ data class ClaudeSkill(val source: Path, val target: Path, val status: Status) {
                 Files.move(staging, target)
                 return backup
             } catch (e: IOException) {
-                throw TestigoException("No pude copiar la skill a $target: ${e.message}")
+                throw TestigoException("No pude copiar la skill a $target: ${e.reason()}")
             } finally {
                 val _ = runCatching { deleteTree(staging) }
             }

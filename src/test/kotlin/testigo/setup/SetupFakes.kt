@@ -43,6 +43,7 @@ class FakeFetcher(private val files: Map<String, Path>, private val texts: Map<S
 /** Procesos de mentira: sdkmanager deja adb y aapt2 en el SDK; keytool crea el keystore. */
 class FakeSetupShell(
     private val sdkmanagerCode: Int = 0,
+    private val sdkmanagerInstalls: Boolean = true,
     private val curl: (List<String>) -> Int = { 0 },
 ) : SetupShell {
     val interactive = mutableListOf<Pair<List<String>, Map<String, String>>>()
@@ -52,7 +53,7 @@ class FakeSetupShell(
         interactive += command to env
         if (command.first() == "curl") return curl(command)
         if (command.first().endsWith("sdkmanager")) {
-            if (sdkmanagerCode != 0) return sdkmanagerCode
+            if (sdkmanagerCode != 0 || !sdkmanagerInstalls) return sdkmanagerCode
             val root = Path.of(command.first { it.startsWith("--sdk_root=") }.removePrefix("--sdk_root="))
             if ("platform-tools" in command) root.resolve("platform-tools").createDirectories().resolve("adb").writeText("adb")
             command.firstOrNull { it.startsWith("build-tools;") }?.let {
