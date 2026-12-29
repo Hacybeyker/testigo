@@ -220,7 +220,7 @@ class FlowExecutor(
                 val round = if (repeat > 1) " · ronda $attempt de $repeat" else ""
                 progress("▶ $name ($position/$total$round)")
                 if (heldSession) {
-                    progress("  ! Maestro no se cerró al cortarlo: espero ${format(sessionTtl)} a que suelte el dispositivo")
+                    progress("  ! Maestro se cortó sin soltar el dispositivo: espero ${format(sessionTtl)}")
                     Thread.sleep(sessionTtl.inWholeMilliseconds)
                     heldSession = false
                 }

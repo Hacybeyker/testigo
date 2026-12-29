@@ -632,7 +632,7 @@ class FlowExecutorTest {
             }
 
             val executor = FlowExecutor(
-                MaestroCli(fakeMaestro()), recorder = { recorder }, logs = { logs }, stale = StaleMaestro.of(state, "emulator-5554"),
+                MaestroCli(fakeMaestro()), recorder = { recorder }, logs = { logs }, stale = StaleMaestro.of(state, "emulator-5554", home = tmp),
                 staleLogs = { events += "capturas viejas"; emptyList() },
             )
             // Con la carpeta temporal ya borrada no puede terminar; testigo tampoco llega: se está cerrando.
@@ -649,7 +649,7 @@ class FlowExecutorTest {
             val recorder = object : Recorder by FakeRecorder() {
                 override val leftover = leftover
             }
-            val executor = FlowExecutor(MaestroCli(tmp.resolve("no-existe")), recorder = { recorder }, stale = StaleMaestro.of(state, "emulator-5554"))
+            val executor = FlowExecutor(MaestroCli(tmp.resolve("no-existe")), recorder = { recorder }, stale = StaleMaestro.of(state, "emulator-5554", home = tmp))
 
             assertThrows(Exception::class.java) { executor.run(listOf(flow("ok.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app") }
 
