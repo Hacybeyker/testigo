@@ -35,6 +35,7 @@ import testigo.util.resolveTyped
 import java.io.IOException
 import java.nio.file.FileSystemException
 import java.nio.file.Path
+import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
 
@@ -122,6 +123,9 @@ class InitFlow(
         val suite = loaded?.getOrNull()
         val configured = suite?.config?.app?.artifact
         val flows = suite?.config?.flows?.let { suite.dir.resolvePath(it) } ?: dir.resolve(Scaffold.FLOWS)
+        // Un flow suelto que falta, o un testigo.yaml que no se pudo leer: el demo quedaría donde testigo run no lo busca.
+        val missingFlow = flows.takeIf { it.fileName?.let(FlowDiscovery::isFlowFile) == true && !it.exists() }
+        val demoFolder = flows.takeIf { missingFlow == null && loaded?.isFailure != true }
         val app = when {
             appFlag != null -> appFlag
             existing -> configured?.let { suite.dir.resolvePath(it) }?.takeIf { it.isRegularFile() }
@@ -134,7 +138,7 @@ class InitFlow(
             info != null -> asker?.answered("App", "${ConfigPaths.relative(cwd, app)} · ${info.label}")
             else -> asker?.answered("App", "${ConfigPaths.relative(cwd, app)} · no pude leer su package (¿falta aapt2? testigo setup lo instala)")
         }
-        val packageName = info?.packageName ?: if (FlowDiscovery.hasFlows(flows)) null else askPackage()
+        val packageName = info?.packageName ?: if (demoFolder == null || FlowDiscovery.hasFlows(demoFolder)) null else askPackage()
         val withChucker = if (existing) {
             false
         } else {
@@ -146,7 +150,7 @@ class InitFlow(
             chucker = withChucker,
             maestroVersion = maestroVersion()?.takeIf { MaestroRelease.isVersion(it) } ?: MaestroRelease.DEFAULT_VERSION,
         )
-        val results = Scaffold.write(dir, answers, flows)
+        val results = Scaffold.write(dir, answers, demoFolder)
         if (asker != null) out("")
         results.forEach { result ->
             val name = dir.relativize(result.path).toString().replace('\\', '/').let { if (result.path.toFile().isDirectory) "$it/" else it }
@@ -157,14 +161,19 @@ class InitFlow(
         out("Siguiente: testigo doctor" + if (dir != cwd) " (desde ${dir.displayFrom(cwd)})" else "")
         val ignored = if (existing) listOfNotNull("--app".takeIf { appFlag != null }, "--network".takeIf { network != null }) else emptyList()
         if (ignored.isNotEmpty()) {
-            val flags = listOfNotNull(appFlag?.let { "--app ${ConfigPaths.relative(cwd, it)}" }, network?.let { "--network ${it.cliName}" })
+            // Desde la carpeta de la suite, que es donde se corre.
+            val flags = listOfNotNull(
+                appFlag?.let { "--app " + EquivalentCommand.shellQuote(ConfigPaths.relative(dir, it)) },
+                network?.let { "--network ${it.cliName}" },
+            )
             out("  · ${ignored.joinToString(" y ")} no se ${if (ignored.size == 1) "aplicó" else "aplicaron"}: ${Scaffold.CONFIG} ya existía. Para guardarlo ahí: testigo run ${flags.joinToString(" ")} --save")
         }
         if (loaded?.isFailure == true) {
-            out("  · ${Scaffold.CONFIG} tiene un error: testigo doctor dice cuál.")
+            out("  · ${Scaffold.CONFIG} tiene un error: testigo doctor dice cuál. Al corregirlo, testigo init agrega el flow de demo si hace falta.")
         } else if (if (existing) configured == null else app == null) {
             out("  · Falta la app: testigo run te la pide y te ofrece guardarla en testigo.yaml, o escríbela en app.artifact.")
         }
+        if (missingFlow != null) out("  · flows apunta a ${missingFlow.displayFrom(dir)}, que no existe: créalo, o pon una carpeta para que testigo init agregue uno de demo.")
         val demo = results.firstOrNull { it.path.endsWith(Scaffold.DEMO_FLOW) && it.status == ScaffoldStatus.CREATED }
         if (demo != null && packageName == null) {
             out("  · El flow de demo usa appId ${Scaffold.PLACEHOLDER_PACKAGE}: cámbialo por el package de tu app en ${demo.path.displayFrom(dir)}.")

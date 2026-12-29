@@ -78,6 +78,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - `--save` avisa si la captura elegida en las preguntas no es la de ningún perfil y por eso no se guarda.
 - Repetir la línea de `install.sh` repara una instalación a la que le falta un archivo de `bin/` o de `lib/`, o que se cortó a la mitad, y sigue en la carpeta donde se instaló aunque no repitas `TESTIGO_HOME`; `--uninstall` también.
 - `TESTIGO_HOME` relativa o con `~` entre comillas es la misma carpeta para `install.sh` y para `testigo`, y una instalación de otra persona ya no se usa para guardar lo tuyo.
+- `testigo init` no crea una carpeta con nombre de archivo cuando `flows` apunta a un flow que falta, y el comando que sugiere para guardar la app se puede copiar tal cual.
 
 ## 0.4.0 - 2026-11-09
 
