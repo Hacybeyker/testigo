@@ -586,7 +586,8 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/
     ├── network-steps.txt # las llamadas agrupadas por el paso del flow que las disparó
     ├── logcat.txt        # los logs de la app
     ├── timeout.png       # solo si se agotó el tiempo: la pantalla de ese momento
-    └── crash.txt         # solo si la app se cerró
+    ├── crash.txt         # solo si la app se cerró
+    └── anr.txt           # solo si la app dejó de responder (ANR)
 ```
 
 - **`summary.md`** dice qué pasó, qué falló y por qué, y qué llamadas al backend dieron error o fueron lentas.

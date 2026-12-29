@@ -73,7 +73,7 @@ Lo que tiene una sola opción no se pregunta. Si la terminal no permite listas d
 | `--video-bitrate` | 4 a 8 (Mbps) | `video.bitrate_mbps`; si no, 4 | Calidad del video. A 4 se lee bien; 8 es más nítido y pesa el doble. |
 | `--network` | `chucker`, `proxy`, `none` | según el perfil y `network.capture`; si no, `chucker` | De dónde salen las llamadas al backend. `chucker`: de la base de Chucker de la app. `proxy`: las lee `testigo`, sin ninguna librería en la app (ver [Red sin Chucker](#red-sin-chucker)). `none`: sin red. |
 | `--network-format` | `txt`, `har`, `ambos` | `network.format`; si no, `txt` | `txt`: `network.txt`, legible con cualquier editor. `har`: `network.har` para Chrome DevTools, Charles o Proxyman. |
-| `--logs` / `--no-logs` | — | según el perfil | Guarda el logcat de la app y detecta crashes. Un crash hace fallar el flow. |
+| `--logs` / `--no-logs` | — | según el perfil | Guarda el logcat de la app y detecta crashes y ANR (la app dejó de responder). Uno de los dos hace fallar el flow. |
 
 **Datos de la evidencia**
 
@@ -112,7 +112,7 @@ Un perfil es un atajo para `--record`, `--network` y `--logs`. Sirve en scripts 
 | Código | Significado |
 | --- | --- |
 | 0 | Todos los flows pasaron. |
-| 1 | Al menos un flow falló (también por un crash de la app). Con `--repeat`, basta con una corrida que falle. |
+| 1 | Al menos un flow falló (también por un crash o un ANR de la app). Con `--repeat`, basta con una corrida que falle. |
 | 2 | Error de entorno o configuración: sin dispositivo, artefacto inválido, falta una herramienta, un `testigo.yaml` con errores, un flow que Maestro no acepta o un flag mal escrito. También, a mitad de la corrida, un dispositivo que deja de estar listo o tiene un bloqueo con PIN: la corrida se detiene, dice cuántas corridas no se ejecutaron y lo deja en `summary.md` y `metadata.json` (`aborted`). |
 | 3 | La política local-only bloqueó la corrida. Maestro no se ejecutó. |
 | 4 | Con `--redact`, el leak scan encontró datos sin enmascarar: la evidencia no es apta para compartir. |
@@ -374,7 +374,7 @@ evidence:
 
 ```
 evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
-├── summary.md                # para pegar en el PR o el ticket: flows, alertas de red y crashes
+├── summary.md                # para pegar en el PR o el ticket: flows, alertas de red, crashes y ANR
 ├── metadata.json             # git, app, dispositivo, versiones, opciones y cada flow con sus alertas
 ├── junit.xml                 # solo con --ci
 └── abrir_app/                # name del flow o nombre del archivo, sin espacios ni tildes
@@ -382,6 +382,7 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
     ├── video.mp4             # con video; video-1.mp4, video-2.mp4… si dura más de 170 s
     ├── logcat.txt            # con logs: solo los logs de la app
     ├── crash.txt             # solo si la app crasheó
+    ├── anr.txt               # solo si la app dejó de responder (ANR)
     ├── timeout.png           # solo si se agotó el tiempo: lo que mostraba la pantalla
     ├── network.txt           # con red: cada llamada en texto, con el JSON formateado, y el curl de las que fallaron
     ├── network.har           # con --network-format har o ambos
@@ -400,7 +401,7 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
 
 **El final del video.** `screenrecord` solo recibe un cuadro cuando la pantalla cambia, y al pararlo cierra el encoder sin vaciarlo: los últimos cuadros que todavía tenía adentro se pierden. Si el flow termina en una pantalla quieta (el resultado de un login, un `assertVisible`), justo esos cuadros eran el final. Por eso, al terminar el flow, el runner graba 1 s más y prende y apaga 3 veces la barra de *Ubicación del puntero* (un ajuste de desarrollador que no toca la app y queda como estaba): esos cambios de pantalla empujan el final al video. Al terminar el video puede verse un instante esa barra arriba. Cada flow con video tarda unos 2 s más.
 
-**Logs y crashes.** Antes de cada flow, `logcat -c`; durante el flow, `logcat -v threadtime --uid=<uid de la app>`, así no entran logs de otras apps (Android 11 o anterior no tiene `--uid` y se guarda todo). Al final, `logcat -b crash -d`: si la app crasheó, también en un proceso propio (`android:process=":push"`), el crash va a `crash.txt` y el flow falla aunque Maestro haya pasado. Un proceso con un nombre que no empieza con el de la app (`android:process="com.otro"`) se reconoce desde Android 12. Si no se pudo revisar, si el dispositivo no dejó limpiar logcat o si la captura se cortó antes que el flow, queda anotado (`logs_note` en `metadata.json`).
+**Logs y crashes.** Antes de cada flow, `logcat -c`; durante el flow, `logcat -v threadtime --uid=<uid de la app>`, así no entran logs de otras apps (Android 11 o anterior no tiene `--uid` y se guarda todo). Al final, `logcat -b crash -d`: si la app crasheó, también en un proceso propio (`android:process=":push"`), el crash va a `crash.txt` y el flow falla aunque Maestro haya pasado. Un proceso con un nombre que no empieza con el de la app (`android:process="com.otro"`) se reconoce desde Android 12. Un ANR, la app que deja de responder, hace lo mismo: el aviso del sistema va a `anr.txt`, con el motivo y lo cargado que estaba el dispositivo (un emulador sin CPU libre también los provoca). Si no se pudo revisar, si el dispositivo no dejó limpiar logcat o si la captura se cortó antes que el flow, queda anotado (`logs_note` en `metadata.json`).
 
 **Red (Chucker).** Al empezar cada flow se guarda la hora del dispositivo y hasta dónde llegaba la base de Chucker. Al terminar, el runner espera a que la base deje de cambiar (y hasta 2 segundos más si hay llamadas en curso), la copia con `adb exec-out run-as <pkg> cat` y toma solo las llamadas del flow, aunque el flow no use `clearState`. Si la app escribió mientras se copiaba y la copia salió dañada, la repite. `run-as` necesita un build debuggable. Si no lo es, la base se puede leer igual cuando adbd ya corre como root: en un emulador con imagen Google APIs, ejecuta `adb root` antes de la corrida. El runner nunca lo ejecuta por su cuenta, porque reinicia adbd y cortaría la conexión.
 
@@ -434,11 +435,11 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
 | `repeat`, `flaky` | Solo con `--repeat`: las rondas y los flows intermitentes |
 | `aborted`, `not_run` | Solo si la corrida se detuvo: el motivo y cuántas corridas no se ejecutaron |
 
-Cada entrada de `flows`: `name` (el de su carpeta), `file`, `status` (`passed` o `failed`), `duration_s`, `reason` (por qué falló), `timed_out`, `timeout_screenshot` (la captura, si se agotó el tiempo), `crash`, `network` (`requests`, `failed`, `slow`, `pending`, `cancelled`, `cached` y `alerts`, cada una con `method`, `host`, `path`, `operation`, `status`, `duration_ms`, `error`, `slow`, `error_type`, `pending`, `cancelled` e `incomplete`), `videos`, `leaks` (`file`, `line` y `rule`, sin el valor) y las notas de lo que no se pudo guardar: `network_note`, `logs_note`, `video_note` y `device_note`. Con `--repeat`, también `attempt` y `dir`.
+Cada entrada de `flows`: `name` (el de su carpeta), `file`, `status` (`passed` o `failed`), `duration_s`, `reason` (por qué falló), `timed_out`, `timeout_screenshot` (la captura, si se agotó el tiempo), `crash`, `anr` (por qué el sistema dijo que la app no respondía), `network` (`requests`, `failed`, `slow`, `pending`, `cancelled`, `cached` y `alerts`, cada una con `method`, `host`, `path`, `operation`, `status`, `duration_ms`, `error`, `slow`, `error_type`, `pending`, `cancelled` e `incomplete`), `videos`, `leaks` (`file`, `line` y `rule`, sin el valor) y las notas de lo que no se pudo guardar: `network_note`, `logs_note`, `video_note` y `device_note`. Con `--repeat`, también `attempt` y `dir`.
 
 **Evidencia que falta.** Si algo que pediste no se pudo guardar entero (la red de un build que no es debuggable, un video cortado, un logcat que no se pudo leer), la consola y `summary.md` lo dicen, con el motivo y en qué flows (con `--repeat`, la consola dice en cuántas corridas): una carpeta sin `network.txt` no quiere decir que la app no llamó a nada.
 
-**Resumen.** Cada flow va con su `name` tal como está escrito, igual que en la consola; en las rutas, en `metadata.json` y en `junit.xml`, con el de su carpeta. Las alertas son las llamadas a `network.hosts` con status ≥ 400, sin respuesta (error de red), con errores de GraphQL, más lentas que `alerts.slow_ms`, cortadas a la mitad, canceladas por la app o que seguían en curso cuando terminó el flow, más los crashes. Las tres últimas no cuentan como error: salen como `respuesta incompleta`, `cancelada por la app` (por ejemplo, al salir de una pantalla) y `sin terminar`. Si ninguna llamada fue a `network.hosts`, la consola lo dice, con los dominios a los que llamó la app.
+**Resumen.** Cada flow va con su `name` tal como está escrito, igual que en la consola; en las rutas, en `metadata.json` y en `junit.xml`, con el de su carpeta. Las alertas son las llamadas a `network.hosts` con status ≥ 400, sin respuesta (error de red), con errores de GraphQL, más lentas que `alerts.slow_ms`, cortadas a la mitad, canceladas por la app o que seguían en curso cuando terminó el flow, más los crashes y los ANR. Una `respuesta incompleta`, una `cancelada por la app` (por ejemplo, al salir de una pantalla) y una `sin terminar` no cuentan como error. Si ninguna llamada fue a `network.hosts`, la consola lo dice, con los dominios a los que llamó la app.
 
 **GraphQL.** Todas las llamadas son `POST /graphql → 200`, así que cada una lleva el nombre de su operación (`operationName`, o el de la `query`), y el resumen cuenta por operación. Una respuesta con `errors` es un error aunque el status sea 200.
 

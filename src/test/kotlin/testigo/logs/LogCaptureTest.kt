@@ -407,6 +407,40 @@ class LogCaptureTest {
         return capture.finish(tmp, Redactor(RedactRules.NONE))
     }
 
+    private val anrBuffer = listOf("ANR in com.empresa.app (com.empresa.app/.Main)", "PID: 1", "Reason: Broadcast of Intent")
+        .joinToString("\n") { "10-16 15:10:05.200   566   901 E ActivityManager: $it" }
+
+    /** Contesta [anr] al leer el buffer del sistema. */
+    private fun systemBuffer(clearOk: Boolean = true, anr: () -> CommandResult) = CommandRunner { command, _ ->
+        when {
+            "-g" in command -> CommandResult(0, EMULATOR_SIZES, "")
+            "-c" in command -> CommandResult(if (clearOk) 0 else 1, "", "")
+            "ActivityManager:E" in command -> anr()
+            "-d" in command -> CommandResult(0, crashBuffer, "")
+            else -> CommandResult(0, "", "")
+        }
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `un ANR deja su archivo y su motivo, y uno de antes del flow no cuenta`() {
+        val outcome = outcome(systemBuffer { CommandResult(0, anrBuffer, "") })
+        assertEquals("Broadcast of Intent", outcome.anr)
+        assertEquals(anrBuffer, outcome.anrFile!!.readText())
+        assertEquals(tmp.resolve("anr.txt"), outcome.anrFile)
+
+        assertNull(outcome(systemBuffer(clearOk = false) { CommandResult(0, anrBuffer, "") }).anr)
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `si no se puede leer si hubo un ANR, el crash no se pierde`() {
+        val outcome = outcome(systemBuffer { throw TestigoException("adb logcat no terminó en 30s.") })
+
+        assertTrue(outcome.crash != null)
+        assertTrue(outcome.note!!.contains("no pude revisar si la app dejó de responder (ANR)"), outcome.note)
+    }
+
     @Test
     @DisabledOnOs(OS.WINDOWS)
     fun `si logcat no se pudo limpiar, un crash anterior al flow no se le carga`() {

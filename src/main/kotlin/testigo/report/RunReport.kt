@@ -238,6 +238,7 @@ object RunReport {
             "timeout_screenshot" to flow.screenshot?.let { runDir.relativize(it).toString() },
             "device_note" to flow.deviceNote,
             "crash" to flow.crash,
+            "anr" to flow.anr,
             "network" to summary?.let {
                 linkedMapOf(
                     "requests" to it.requests,
@@ -336,9 +337,10 @@ object RunReport {
         }
     }
 
-    /** `crash: IllegalStateException`, `GET /3/movie/0 → 404 ×3`. */
+    /** `crash: IllegalStateException`, `ANR`, `GET /3/movie/0 → 404 ×3`. */
     private fun alertItems(flow: FlowResult): List<String> = buildList {
         flow.crash?.let { add("crash: " + CrashLog.label(it)) }
+        if (flow.anr != null) add("ANR")
         groups(flow.network?.summary?.alerts.orEmpty()).forEach { group ->
             val outcome = if (group.onlySlow) "${group.maxMs} ms" else group.status
             add("${group.method} ${group.endpoint} → $outcome" + if (group.count > 1) " ×${group.count}" else "")

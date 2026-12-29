@@ -64,6 +64,9 @@ data class FlowResult(
     /** Resumen del crash de la app (la excepción), si hubo. */
     val crash: String? = null,
     val crashFile: Path? = null,
+    /** Por qué Android dijo que la app no respondía (ANR), si pasó. */
+    val anr: String? = null,
+    val anrFile: Path? = null,
     /** Red del flow; null si no se pidió. */
     val network: NetworkOutcome? = null,
     /** Lo que el leak scan encontró sin enmascarar en la evidencia del flow. */
@@ -267,7 +270,11 @@ class FlowExecutor(
                 }
                 freshDriver = result.timedOut || result.deviceNote != null
                 results += result
-                val crash = if (result.crash != null) " (crash de la app)" else ""
+                val crash = when {
+                    result.crash != null -> " (crash de la app)"
+                    result.anr != null -> " (la app dejó de responder)"
+                    else -> ""
+                }
                 val leaks = if (result.leaks.isNotEmpty()) " · datos sin enmascarar" else ""
                 val timedOut = if (result.timedOut) " · cortado por el tiempo máximo" else ""
                 progress("  ${result.status.symbol} ${result.status.label}$crash$timedOut · ${format(result.duration)}$leaks")
@@ -358,7 +365,7 @@ class FlowExecutor(
         val logOutcome = logCollector?.let { collector ->
             orNote({ note ->
                 collector.abort()
-                LogOutcome(null, null, null, "no se pudo guardar, ni revisar si la app se cerró por un error: $note")
+                LogOutcome(null, null, null, "no se pudo guardar, ni revisar si la app se cerró por un error o dejó de responder: $note")
             }) { collector.finish(dir, redactor) }
         }
         logOutcome?.note?.let { progress("  ! logcat: $it") }
@@ -384,15 +391,19 @@ class FlowExecutor(
             outcome.exitCode == 0 -> "Maestro terminó sin generar report.html"
             else -> lastLines(consoleText) ?: "Maestro terminó con código ${outcome.exitCode}"
         }
-        // Lo que explica un fallo de Maestro sin que sea de la app. Con un crash, la causa ya se sabe.
-        val unexplained = maestroReason != null && logOutcome?.crash == null
+        // Lo que explica un fallo de Maestro sin que sea de la app. Con un crash o un ANR, la causa ya se sabe.
+        val unexplained = maestroReason != null && logOutcome?.crash == null && logOutcome?.anr == null
         val deviceNote = listOfNotNull(
             "el dispositivo se reinició antes de este flow".takeIf { restartedBefore },
             "el dispositivo se reinició o dejó de responder durante este flow".takeIf { restartedDuring },
             "adb perdió la conexión con el dispositivo durante este flow".takeIf { unexplained && !restartedDuring && logOutcome?.disconnected == true },
         ).joinToString("; ").takeIf { it.isNotEmpty() }
-        // Un crash de la app es un fallo aunque Maestro haya terminado bien.
-        val failure = listOfNotNull(logOutcome?.crash?.let { "crash de la app: $it" }, maestroReason)
+        // Un crash o un ANR de la app es un fallo aunque Maestro haya terminado bien.
+        val failure = listOfNotNull(
+            logOutcome?.crash?.let { "crash de la app: $it" },
+            logOutcome?.anr?.let { "la app dejó de responder (ANR): $it" },
+            maestroReason,
+        )
         val reason = (listOfNotNull(deviceNote?.takeIf { failure.isNotEmpty() }?.let { "$it: no lo tomes como un defecto de la app" }) + failure)
             .takeIf { it.isNotEmpty() }
             ?.joinToString("\n")
@@ -411,6 +422,8 @@ class FlowExecutor(
             logcat = logOutcome?.logcat,
             crash = logOutcome?.crash,
             crashFile = logOutcome?.crashFile,
+            anr = logOutcome?.anr,
+            anrFile = logOutcome?.anrFile,
             network = networkOutcome?.copy(steps = stepsFile),
             leaks = scan?.leaks.orEmpty(),
             unscanned = scan?.unscanned.orEmpty(),

@@ -71,6 +71,7 @@ evidence/<fecha>_<ticket>_<commit>/
     ├── network-steps.txt  las llamadas de red agrupadas por el paso del flow
     ├── logcat.txt
     ├── crash.txt    solo si la app se cerró
+    ├── anr.txt      solo si la app dejó de responder (ANR)
     ├── timeout.png  solo si se agotó el tiempo: la pantalla de ese momento
     └── maestro/<flow>/takeScreenshot/<nombre>.png   las capturas del flow, y logs y comandos de Maestro
 ```
@@ -83,7 +84,7 @@ En este orden, y solo lo necesario:
 
 1. `summary.md`: completo. Dice qué flow falló, la primera línea del motivo y las alertas de red por endpoint.
 2. La salida de Maestro en la consola: el paso y el selector que fallaron.
-3. `crash.txt`, si existe: la traza del crash.
+3. `crash.txt`, si existe: la traza del crash. `anr.txt`, si existe: por qué Android dijo que la app no respondía.
 4. Errores del logcat, no el archivo entero:
 
    ```sh

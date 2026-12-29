@@ -145,7 +145,7 @@ Cada valor sale, en este orden, del flag, del perfil, de `testigo.yaml` o del va
 | `--video-bitrate` | 4 a 8 (Mbps) | `video.bitrate_mbps`; si no, 4 | Calidad del video. |
 | `--network` | `chucker`, `proxy`, `none` | según el perfil y `network.capture` | De dónde salen los requests y responses: de Chucker, o del proxy de `testigo`, sin librería en la app. |
 | `--network-format` | `txt`, `har`, `ambos` | `network.format`; si no, `txt` | `network.txt` legible, `network.har` para Chrome DevTools, o los dos. |
-| `--logs` / `--no-logs` | — | según el perfil | Guarda el logcat de la app y detecta crashes. |
+| `--logs` / `--no-logs` | — | según el perfil | Guarda el logcat de la app y detecta crashes y ANR. |
 | `--device` | serial de adb | `ANDROID_SERIAL`; si no, el único conectado | El dispositivo. Obligatorio si hay más de uno y no está la variable. |
 | `--env` | `CLAVE=VALOR`, repetible | — | Una variable para los flows (`${CLAVE}`). Gana sobre `.env.testigo`. |
 | `--env-file` | ruta | `.env.testigo`, si existe | El archivo de variables, como los usuarios de prueba. |
@@ -195,7 +195,8 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/    fecha, ticket del branch y commit
     ├── network-steps.txt  las llamadas agrupadas por el paso del flow que las disparó
     ├── logcat.txt     los logs de la app
     ├── timeout.png    solo si se agotó el tiempo: la pantalla de ese momento
-    └── crash.txt      solo si la app se cerró
+    ├── crash.txt      solo si la app se cerró
+    └── anr.txt        solo si la app dejó de responder (ANR)
 ```
 
 Con `--repeat 3`, cada flow tiene una carpeta por ronda (`login/1/`, `login/2/`, `login/3/`), y `summary.md` dice cuántas veces pasó cada uno.

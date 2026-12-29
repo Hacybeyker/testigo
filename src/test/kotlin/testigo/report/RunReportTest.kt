@@ -220,6 +220,9 @@ class RunReportTest {
         assertTrue(summary.contains("21091116AG · Android 13 (API 33) · perfil evidencia · 3 flows · 2 fallaron · 2 min 2 s"), summary)
         assertTrue(summary.contains("| actualizar_datos | ❌ | 52.0 s | 8 | PUT /profile → 500 |"), summary)
         assertTrue(summary.contains("| login | ❌ | 52.0 s | — | crash: IllegalStateException |"), summary)
+        val anr = result().copy(flows = listOf(flow("login", FlowStatus.FAILED).copy(anr = "Input dispatching timed out")))
+        assertTrue(RunReport.summary(anr, context(), tmp).contains("| login | ❌ | 52.0 s | — | ANR |"))
+        assertTrue(Json.write(RunReport.metadata(anr, context(), tmp)).contains("\"anr\": \"Input dispatching timed out\""))
         assertTrue(summary.contains("| registro | ✅ | 52.0 s | 11 | — |"), summary)
         assertTrue(
             summary.contains(

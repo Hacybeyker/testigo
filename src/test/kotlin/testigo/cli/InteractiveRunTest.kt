@@ -99,7 +99,7 @@ class InteractiveRunTest {
                         listOf(
                             "Video   graba la pantalla de cada flow",
                             "Red     requests y responses del backend, desde Chucker",
-                            "Logs    logcat de la app y crashes",
+                            "Logs    logcat de la app, crashes y ANR",
                         ),
                         choices.map { it.title },
                     )

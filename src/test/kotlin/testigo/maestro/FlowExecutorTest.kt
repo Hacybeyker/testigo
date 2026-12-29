@@ -289,6 +289,15 @@ class FlowExecutorTest {
             .run(listOf(flow(file, null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app").flows.single()
 
     @Test
+    fun `un ANR hace fallar el flow aunque Maestro haya pasado`() {
+        val flow = runWith(LogOutcome(null, null, null, anr = "Input dispatching timed out", anrFile = tmp.resolve("anr.txt")), file = "ok.yaml")
+
+        assertEquals(FlowStatus.FAILED, flow.status)
+        assertEquals("la app dejó de responder (ANR): Input dispatching timed out", flow.reason)
+        assertEquals(tmp.resolve("anr.txt"), flow.anrFile)
+    }
+
+    @Test
     fun `si adb pierde el dispositivo a mitad, el fallo no se toma como de la app`() {
         val cut = LogOutcome(null, null, null, note = "adb perdió la conexión", disconnected = true)
 

@@ -90,7 +90,7 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
         .enum<NetworkMode> { it.cliName }
     private val networkFormat by option("--network-format", help = "Formato de la red: txt, har o ambos. Por defecto, network.format o txt.")
         .enum<NetworkFormat> { it.cliName }
-    private val logs by option("--logs", help = "Captura logcat y crashes. Por defecto, según el perfil.")
+    private val logs by option("--logs", help = "Captura logcat, crashes y ANR. Por defecto, según el perfil.")
         .nullableFlag("--no-logs")
     private val device by option("--device", help = "Serial de adb del dispositivo. Por defecto, ANDROID_SERIAL o el único conectado.")
     private val env by option("--env", help = "Variable para los flows, KEY=VALOR; se puede repetir y gana sobre .env.testigo.")

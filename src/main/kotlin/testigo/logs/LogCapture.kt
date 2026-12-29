@@ -2,6 +2,7 @@ package testigo.logs
 
 import testigo.TestigoException
 import testigo.process.Cleanup
+import testigo.process.CommandResult
 import testigo.process.CommandRunner
 import testigo.redact.EvidenceFiles
 import testigo.redact.RawEvidence
@@ -27,6 +28,9 @@ data class LogOutcome(
     val note: String? = null,
     /** adb perdió el dispositivo mientras corría el flow: si el flow falló, puede ser por eso y no por la app. */
     val disconnected: Boolean = false,
+    /** Por qué Android dijo que la app no respondía (ANR), si pasó, y el archivo con su mensaje. */
+    val anr: String? = null,
+    val anrFile: Path? = null,
 )
 
 /** Captura de logs alrededor de un flow. Una interfaz para poder probar sin dispositivo. */
@@ -51,7 +55,8 @@ interface LogCollector {
  * - Durante el flow, un solo `logcat -v threadtime --uid=<uid de la app>` corriendo hacia `logcat.txt`: solo los logs de
  *   la app, no los de otras apps del dispositivo. Leer con `logcat -d` en un bucle pierde líneas; esto no. Android 11 o
  *   anterior no tiene `--uid`: ahí se guarda todo.
- * - Al final, `logcat -b crash -d`: si hay un crash de la app, va a `crash.txt` y el flow queda marcado.
+ * - Al final, `logcat -b crash -d`: si hay un crash de la app, va a `crash.txt` y el flow queda marcado. Un ANR, que está en
+ *   el buffer `system`, va a `anr.txt`.
  * - La corrida puede morir con los buffers agrandados y el `adb logcat` abierto. Para que eso no pase: [Cleanup] lo deshace
  *   si se corta con Ctrl+C, [abort] si Maestro falla, y [stateDir] guarda lo necesario para que la siguiente corrida lo
  *   deshaga si la anterior murió sin poder hacerlo (`kill -9`). Ver [StaleCapture].
@@ -85,8 +90,8 @@ class LogCapture(
     /** Para que logcat solo dé lo de la app; vacío si no se puede. */
     private val uidFilter = if (uid != null && (sdk ?: 0) >= UID_FILTER_MIN_SDK) listOf("--uid=$uid") else emptyList()
 
-    /** Lo que ya había en el buffer de crashes, si no se pudo limpiar: no es de este flow. */
-    private var earlierCrashes: Set<String> = emptySet()
+    /** Los crashes y ANR que ya estaban en los buffers, si no se pudieron limpiar: no son de este flow. */
+    private var earlier: Set<String> = emptySet()
 
     override fun start(dir: Path) {
         try {
@@ -102,7 +107,7 @@ class LogCapture(
         notes += closeStale()
         enlargeBuffer()
         if (!runner.run(adb(listOf("logcat", "-c")), 30.seconds).ok) {
-            earlierCrashes = crashBuffer().stdout.lines().toSet()
+            earlier = (crashBuffer().stdout.lines() + anrBuffer().stdout.lines()).toSet()
             notes += "el dispositivo no dejó limpiar logcat (logcat -c): logcat.txt puede traer líneas de antes del flow"
         }
         val _ = Cleanup.start(
@@ -142,30 +147,47 @@ class LogCapture(
         }
         raw?.let { RawEvidence.keepOrDelete(it, dir, "logcat.txt", keepRaw) }
 
-        // Primero se lee el buffer de crashes: devolver los buffers a un tamaño menor poda lo más viejo de cada uno.
-        val crash = try {
-            val buffer = crashBuffer()
-            // Solo stderr: en stdout puede haber parte del volcado, con datos de la app.
-            if (!buffer.ok) throw TestigoException(buffer.stderr.trim().lines().last().ifEmpty { "adb terminó con código ${buffer.exitCode}" })
-            // El uid es el mismo en todos los procesos de la app, también en uno con otro nombre.
-            val own = if (uidFilter.isEmpty()) emptyList() else crashBuffer(uidFilter).takeIf { it.ok }?.stdout.orEmpty().lines()
-            CrashLog.extract(
-                buffer.stdout.lines().filter { it !in earlierCrashes }.joinToString("\n"),
-                packageName,
-                CrashLog.pids(own.filter { it !in earlierCrashes }),
-            )
+        // Primero se leen los buffers: devolverlos a un tamaño menor poda lo más viejo de cada uno.
+        var crash: String? = null
+        var anr: String? = null
+        var checking = "si la app se cerró por un error, ni si dejó de responder"
+        try {
+            crash = readCrash()
+            checking = "si la app dejó de responder (ANR)"
+            anr = readAnr()
         } catch (e: TestigoException) {
-            notes += "no pude revisar si la app se cerró por un error: ${redactor.text(e.message.orEmpty())}"
-            null
+            notes += "no pude revisar $checking: ${redactor.text(e.message.orEmpty())}"
         } finally {
             if (!release()) notes += "no pude devolver los buffers de logcat a su tamaño (adb no lo hizo): la próxima corrida lo intenta"
             process?.let(Cleanup::unregister)
             Cleanup.unregister(this)
         }
-        val note = notes.takeIf { it.isNotEmpty() }?.joinToString(" · ")
-        if (crash == null) return LogOutcome(logcat, null, null, note, disconnected)
-        val crashFile = dir.resolve("crash.txt").also { it.writeText(redactor.text(crash)) }
-        return LogOutcome(logcat, crashFile, redactor.text(CrashLog.summary(crash)), note, disconnected)
+        fun write(name: String, text: String) = dir.resolve(name).also { it.writeText(redactor.text(text)) }
+        return LogOutcome(
+            logcat = logcat,
+            crashFile = crash?.let { write("crash.txt", it) },
+            crash = crash?.let { redactor.text(CrashLog.summary(it)) },
+            note = notes.takeIf { it.isNotEmpty() }?.joinToString(" · "),
+            disconnected = disconnected,
+            anr = anr?.let { redactor.text(AnrLog.summary(it)) },
+            anrFile = anr?.let { write("anr.txt", it) },
+        )
+    }
+
+    private fun readCrash(): String? {
+        val buffer = read(crashBuffer())
+        // El uid es el mismo en todos los procesos de la app, también en uno con otro nombre.
+        val own = if (uidFilter.isEmpty()) emptyList() else crashBuffer(uidFilter).takeIf { it.ok }?.stdout.orEmpty().lines()
+        return CrashLog.extract(buffer, packageName, CrashLog.pids(own.filter { it !in earlier }))
+    }
+
+    private fun readAnr(): String? = AnrLog.extract(read(anrBuffer()), packageName)
+
+    /** Lo de un volcado que es de este flow. */
+    private fun read(dump: CommandResult): String {
+        // Solo stderr: en stdout puede haber parte del volcado, con datos de la app.
+        if (!dump.ok) throw TestigoException(dump.stderr.trim().lines().last().ifEmpty { "adb terminó con código ${dump.exitCode}" })
+        return dump.stdout.lines().filter { it !in earlier }.joinToString("\n")
     }
 
     /**
@@ -178,6 +200,10 @@ class LogCapture(
 
     private fun crashBuffer(filter: List<String> = emptyList()) =
         runner.run(adb(listOf("logcat", "-b", "crash", "-d", "-v", "threadtime") + filter), 30.seconds)
+
+    /** Lo que el sistema dice de las apps que no responden. */
+    private fun anrBuffer() =
+        runner.run(adb(listOf("logcat", "-b", "system", "-d", "-v", "threadtime", "-s", "ActivityManager:E")), 30.seconds)
 
     override fun abort() {
         val _ = runCatching {

@@ -110,7 +110,7 @@ class InteractiveRun(
     private enum class Capture(val label: String, val detail: String) {
         VIDEO("Video", "graba la pantalla de cada flow"),
         NETWORK("Red", "requests y responses del backend"),
-        LOGS("Logs", "logcat de la app y crashes"),
+        LOGS("Logs", "logcat de la app, crashes y ANR"),
     }
 
     fun ask(options: RunOptions, project: LoadedProject): RunOptions? = try {
