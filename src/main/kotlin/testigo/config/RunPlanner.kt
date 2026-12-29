@@ -10,6 +10,7 @@ import testigo.util.readTextOrFail
 import testigo.util.resolvePath
 import java.nio.file.Path
 import kotlin.io.path.exists
+import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 
 /**
@@ -23,6 +24,8 @@ class RunPlanner(
     private val cwd: Path,
     private val headerReader: FlowHeaderReader,
 ) {
+    /** El plan se arma dos veces si el modo interactivo guarda, y un pipe de `--env-file` se lee una sola. */
+    private val envTexts = mutableMapOf<Path, String>()
 
     fun plan(options: RunOptions, project: LoadedProject): RunPlan {
         val config = project.config
@@ -190,14 +193,15 @@ class RunPlanner(
         if (options.envFile != null) {
             file = cwd.resolvePath(options.envFile)
             source = Source.FLAG
-            if (!file.isRegularFile()) throw TestigoException("No existe el archivo de variables: ${file.displayFrom(cwd)}")
+            if (!file.exists()) throw TestigoException("No existe el archivo de variables: ${file.displayFrom(cwd)}")
+            if (file.isDirectory()) throw TestigoException("--env-file espera un archivo, y ${file.displayFrom(cwd)} es una carpeta.")
         } else {
             val candidate = project.dir.resolve(DEFAULT_ENV_FILE)
             file = candidate.takeIf { it.isRegularFile() }
             source = if (file != null) Source.DEFAULT else null
         }
 
-        val text = file?.let { it.readTextOrFail(it.displayFrom(cwd)) }
+        val text = file?.let { envTexts.getOrPut(it) { it.readTextOrFail(it.displayFrom(cwd)) } }
         val fromFile = text?.let { EnvFile.parse(it, file.displayFrom(cwd)) }.orEmpty()
         text?.let { warnings += EnvFile.warnings(it, file.displayFrom(cwd)) }
         options.env.keys.firstOrNull { !EnvFile.isValidKey(it) }?.let {
@@ -211,6 +215,7 @@ class RunPlanner(
             fileSource = source,
             fileKeys = fromFile.keys.toList(),
             inlineKeys = options.env.keys.toList(),
+            piped = file != null && !file.isRegularFile(),
         )
     }
 

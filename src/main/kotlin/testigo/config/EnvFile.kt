@@ -14,6 +14,7 @@ object EnvFile {
     /** Lo que algunos editores de Windows ponen al principio de un archivo UTF-8. */
     internal const val BOM = "\uFEFF"
     private val KEY = Regex("[A-Za-z_][A-Za-z0-9_]*")
+    private val QUOTES = setOf('"', '\'')
     private val COMMENT = Regex("\\s#")
 
     /** `"` seguida de un comentario: la última comilla de la línea puede ser del comentario. */
@@ -22,36 +23,40 @@ object EnvFile {
 
     fun isValidKey(key: String): Boolean = KEY.matches(key)
 
-    fun parse(text: String, origin: String): Map<String, String> {
-        val result = linkedMapOf<String, String>()
-        text.removePrefix(BOM).lineSequence().forEachIndexed { index, rawLine ->
-            val line = rawLine.trim()
-            if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
-
-            val content = line.removePrefix("export ").trim()
-            val separator = content.indexOf('=')
-            val key = if (separator > 0) content.substring(0, separator).trim() else ""
-            if (!isValidKey(key)) {
-                throw TestigoException("$origin, línea ${index + 1}: se esperaba KEY=VALOR")
-            }
-            result[key] = unquote(content.substring(separator + 1).trim())
+    fun parse(text: String, origin: String): Map<String, String> =
+        assignments(text).associate { (line, key, raw) ->
+            if (!isValidKey(key)) throw TestigoException("$origin, línea $line: se esperaba KEY=VALOR")
+            key to unquote(raw.trim())
         }
-        return result
+
+    /** Lo que se lee, pero quizá no como se quiso escribir: un `#` o una comilla dentro del valor, o una variable repetida. */
+    fun warnings(text: String, origin: String): List<String> {
+        val seen = mutableMapOf<String, Int>()
+        return assignments(text).flatMap { (line, key, raw) ->
+            val value = raw.trim()
+            val quoted = value.firstOrNull() in QUOTES
+            val previous = seen.put(key, line)
+            listOfNotNull(
+                "el # y lo que sigue son parte del valor. Si era un comentario, pon el valor entre comillas o el comentario en otra línea."
+                    .takeIf { !quoted && COMMENT.containsMatchIn(raw) },
+                "las comillas quedan como parte del valor, porque no lo encierran entero. Ciérralas al final o quítalas."
+                    .takeIf { quoted && unquote(value) == value },
+                previous?.let { "$key ya estaba en la línea $it. Vale la de la línea $line." },
+            ).map { "$origin, línea $line: $it" }
+        }
     }
 
-    /** Líneas con un valor sin comillas seguido de algo que parece un comentario. */
-    fun warnings(text: String, origin: String): List<String> =
-        text.lineSequence().withIndex()
-            .filter { (_, raw) ->
-                val line = raw.trim()
-                val value = line.substringAfter('=', "")
-                !line.startsWith("#") && value.trimStart().firstOrNull() !in setOf('"', '\'') && COMMENT.containsMatchIn(value)
-            }
-            .map { (index, _) ->
-                "$origin, línea ${index + 1}: el # y lo que sigue son parte del valor. Si era un comentario, pon el valor entre comillas o " +
-                    "el comentario en otra línea."
-            }
-            .toList()
+    /** [raw]: lo que sigue al `=`, con sus espacios: ` # nota` es un comentario y `#fff`, un valor. */
+    private data class Assignment(val line: Int, val key: String, val raw: String)
+
+    /** Las líneas con contenido, con su número. Sin `=`, la clave queda vacía. */
+    private fun assignments(text: String): List<Assignment> =
+        text.removePrefix(BOM).lines().mapIndexedNotNull { index, raw ->
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) return@mapIndexedNotNull null
+            val content = line.removePrefix("export ").trim()
+            Assignment(index + 1, content.substringBefore('=', "").trim(), content.substringAfter('=', ""))
+        }
 
     /** Variables con un `${…}` en su valor: al flow no llega ese texto, sino el resultado. */
     fun evaluated(values: Map<String, String>): List<String> = values.filterValues { JsExpressions.extract(it).isNotEmpty() }.keys.map {
@@ -60,7 +65,7 @@ object EnvFile {
 
     /** El valor entre comillas, sin ellas ni el comentario que siga. Si no se entiende así, queda como está escrito. */
     private fun unquote(value: String): String {
-        val quote = value.firstOrNull()?.takeIf { it in "\"'" } ?: return value
+        val quote = value.firstOrNull()?.takeIf { it in QUOTES } ?: return value
         if (value.length >= 2 && value.last() == quote && !AFTER_QUOTE.containsMatchIn(value)) return value.substring(1, value.length - 1)
         val close = value.indexOf(quote, 1)
         return when {

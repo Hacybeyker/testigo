@@ -95,6 +95,7 @@ object RunPlanRenderer {
         appendLine()
         appendLine("Comando equivalente")
         appendLine("  ${EquivalentCommand.build(plan)}")
+        if (plan.env.piped) appendLine("  (no incluye --env-file: lo que llega por un pipe se lee una sola vez)")
         if (plan.env.inlineKeys.isNotEmpty()) {
             appendLine("  (no incluye las variables de --env: ${plan.env.inlineKeys.joinToString(", ")})")
         }

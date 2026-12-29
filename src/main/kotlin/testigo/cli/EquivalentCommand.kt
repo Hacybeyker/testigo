@@ -45,7 +45,7 @@ object EquivalentCommand {
         if (plan.logs.value != profile.logs) args += if (plan.logs.value) "--logs" else "--no-logs"
 
         plan.device.value?.let { args += listOf("--device", it) }
-        if (plan.env.fileSource == Source.FLAG) plan.env.file?.let { args += listOf("--env-file", it.displayFrom(cwd)) }
+        if (plan.env.fileSource == Source.FLAG && !plan.env.piped) plan.env.file?.let { args += listOf("--env-file", it.displayFrom(cwd)) }
         if (plan.out.source == Source.FLAG) args += listOf("--out", plan.out.value.displayFrom(cwd))
         if (plan.ci) args += "--ci"
         if (plan.keepRaw.source == Source.FLAG) args += "--keep-raw"

@@ -80,7 +80,7 @@ Lo que tiene una sola opción no se pregunta. Si la terminal no permite listas d
 | Opción | Valores | Por defecto | Qué hace |
 | --- | --- | --- | --- |
 | `--env` | `KEY=VALOR`, repetible | — | Variable para los flows (`${KEY}` en el YAML). Gana sobre el mismo nombre en `.env.testigo`. No aparece en el comando equivalente. |
-| `--env-file` | ruta | `.env.testigo` junto a `testigo.yaml`, si existe | Archivo de variables `KEY=VALOR`, por ejemplo los usuarios de prueba. |
+| `--env-file` | ruta | `.env.testigo` junto a `testigo.yaml`, si existe | Archivo de variables `KEY=VALOR`, por ejemplo los usuarios de prueba. También un pipe, para no dejar las claves en un archivo: `--env-file <(comando)`. |
 | `--out` | carpeta | `evidence.dir`; si no, `evidence/` junto a `testigo.yaml` | Dónde se escribe la evidencia. |
 | `--redact` / `--no-redact` | — | `redact.enabled`; si no, apagado | Enmascara tokens, claves y datos personales, y corre el leak scan (ver [Sanitización](#sanitización-y-leak-scan-opcional)). Apagado, la evidencia trae los datos exactos para replicar los requests en el backend. |
 | `--keep-raw` | — | `evidence.keep_raw`; si no, apagado | Deja en `raw/` de cada flow la base de Chucker, el logcat y la salida de Maestro sin procesar. Solo para depurar el runner. |
@@ -232,7 +232,7 @@ Qué revisa, y cuándo es un problema (✖) o un aviso (!):
 | | run-as | falla, adbd no corre como root y la red usa Chucker | falla con `network.capture: none` o `proxy` |
 | | Chucker | no se puede copiar, o la tabla `transactions` no tiene el esquema de Chucker 4.x | todavía no hay base: la app no hizo ninguna llamada, o no se abrió desde que se instaló |
 | | Proxy (en lugar de Chucker, con `network.capture: proxy`) | — | el build no acepta certificados del usuario, el de `testigo` todavía no se usó en ese dispositivo, o falta `network.hosts` en un teléfono |
-| | .env.testigo (solo si hay algo que decir) | una línea no es `CLAVE=valor`: `testigo run` termina con código 2 | un valor sin comillas tiene un `#` que parece un comentario, o trae un `${…}`, que Maestro ejecuta |
+| | .env.testigo (solo si hay algo que decir) | una línea no es `CLAVE=valor`: `testigo run` termina con código 2 | un valor sin comillas tiene un `#` que parece un comentario, una comilla no cierra, una variable está repetida o un valor trae un `${…}`, que Maestro ejecuta |
 | | .gitignore | — | la suite está en git y `.env.testigo` no está ignorado, o ya está versionado |
 
 Lo que depende de algo que falló queda sin revisar (`–`): sin dispositivo no se revisa la app instalada, y sin `run-as` no se revisa Chucker.

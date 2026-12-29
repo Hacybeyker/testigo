@@ -2,6 +2,7 @@ package testigo.config
 
 import testigo.TestigoException
 import testigo.artifact.ArtifactFormat
+import testigo.cli.EquivalentCommand
 import testigo.maestro.FlowHeader
 import testigo.maestro.FlowHeaderReader
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import kotlin.concurrent.thread
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createFile
 import kotlin.io.path.name
@@ -205,6 +207,29 @@ class RunPlannerTest {
     @Test
     fun `un --env-file inexistente es un error`() {
         assertThrows<TestigoException> { plan(RunOptions(envFile = Path.of("no-existe.env"))) }
+    }
+
+    @Test
+    fun `--env-file acepta un pipe, que se lee una sola vez, y no lo repite en el comando equivalente`() {
+        val pipe = suite.resolve("variables")
+        assertEquals(0, ProcessBuilder("mkfifo", pipe.toString()).start().waitFor())
+        val writer = thread { pipe.writeText("USER=qa\nPASSWORD=secreto\n") }
+        val planner = RunPlanner(suite, reader)
+
+        val first = planner.plan(RunOptions(envFile = pipe), project())
+        writer.join()
+        val second = planner.plan(RunOptions(envFile = pipe), project())
+
+        assertEquals(mapOf("USER" to "qa", "PASSWORD" to "secreto"), first.env.values)
+        assertEquals(first.env.values, second.env.values, "--save vuelve a armar el plan")
+        assertTrue(first.env.piped)
+        assertFalse(EquivalentCommand.build(first).contains("--env-file"), EquivalentCommand.build(first))
+    }
+
+    @Test
+    fun `una carpeta en --env-file es un error`() {
+        val error = assertThrows<TestigoException> { plan(RunOptions(envFile = Path.of("flows"))) }
+        assertEquals("--env-file espera un archivo, y flows es una carpeta.", error.message)
     }
 
     @Test

@@ -56,6 +56,8 @@ class EnvVars(
     val fileSource: Source?,
     val fileKeys: List<String>,
     val inlineKeys: List<String>,
+    /** [file] es un pipe, como el de `<(op read …)`: no se puede volver a leer. */
+    val piped: Boolean = false,
 ) {
     /** Con su origen, para revisarlas. `--env` gana sobre el archivo. */
     fun variables(cwd: Path): List<FlowVariable> = values.map { (name, value) ->
