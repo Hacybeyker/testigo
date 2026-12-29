@@ -92,11 +92,13 @@ class ChuckerCapture(
                 "o adbd correr como root (adb root en un emulador con imagen Google APIs)",
         )
         val listing = runner.run(adb("shell") + app.command("ls", app.path("databases")), 30.seconds)
-        if (!listing.ok) {
+        // Android crea databases/ con la primera base: si falta, la app todavía no guardó nada.
+        val noFolder = !listing.ok && "No such file" in listing.output
+        if (!listing.ok && !noFolder) {
             return NetworkOutcome(note = "no se pudo listar databases/ de $packageName con ${app.mode.label}: ${listing.output.lines().first()}")
         }
-        val files = listing.stdout.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        val name = databaseName(files, database) ?: return NetworkOutcome(note = "la app no tiene base de Chucker (¿este build trae Chucker?, ¿hizo alguna llamada?)")
+        val files = if (noFolder) emptyList() else listing.stdout.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val name = databaseName(files, database) ?: return NetworkOutcome(note = missingDatabase(files, database))
 
         waitUntilStable(app, name)
         val raw = Files.createTempDirectory("testigo-chucker-")
@@ -127,8 +129,8 @@ class ChuckerCapture(
             val summaryFile = dir.resolve("network-summary.json").also { it.writeText(Json.write(summary.toJson())) }
             val note = if (since == null) "no se pudo leer la hora del dispositivo: el HAR puede traer llamadas de flows anteriores" else null
             raw.listDirectoryEntries().forEach { RawEvidence.keepOrDelete(it, dir, it.fileName.toString(), keepRaw) }
-            val calls = transactions.mapNotNull { t ->
-                t.requestDate?.let { NetworkCall(t.id, t.method ?: "?", (t.path ?: "").substringBefore('?'), t.responseCode, t.durationMs, it, t.failed) }
+            val calls = transactions.mapIndexedNotNull { index, t ->
+                t.requestDate?.let { NetworkCall(index + 1, t.method ?: "?", (t.path ?: "").substringBefore('?'), t.responseCode, t.durationMs, it, t.failed) }
             }
             return NetworkOutcome(har, text, summaryFile, summary, note, summary.alertLines(), calls = calls, clock = clock)
         } catch (e: java.sql.SQLException) {
@@ -173,6 +175,15 @@ class ChuckerCapture(
         fun databaseName(files: List<String>, configured: String): String? = when (configured) {
             "auto" -> files.firstOrNull { CHUCKER_DB.matches(it) }
             else -> configured.takeIf { it in files }
+        }
+
+        private fun missingDatabase(files: List<String>, configured: String): String {
+            val found = files.filter { CHUCKER_DB.matches(it) }
+            return if (configured != "auto" && found.isNotEmpty()) {
+                "la app no tiene la base $configured (network.chucker_db); la de Chucker es ${found.joinToString(" o ")}: corrige la clave o déjala en auto"
+            } else {
+                "la app no tiene base de Chucker (¿este build trae Chucker?, ¿hizo alguna llamada?)"
+            }
         }
 
         /** `adb exec-out` es binario: la salida va directo al archivo, sin pasar por texto. */

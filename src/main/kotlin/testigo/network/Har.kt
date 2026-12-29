@@ -57,7 +57,7 @@ object Har {
                     "cookies" to emptyList<Any>(),
                     "headers" to headers(t.responseHeaders),
                     "content" to content(t),
-                    "redirectURL" to "",
+                    "redirectURL" to t.responseHeaders.firstOrNull { it.name.equals("Location", ignoreCase = true) }?.value.orEmpty(),
                     "headersSize" to (t.responseHeadersSize ?: -1),
                     "bodySize" to (t.responsePayloadSize ?: -1),
                 ),

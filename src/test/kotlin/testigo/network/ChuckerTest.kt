@@ -123,6 +123,7 @@ class ChuckerTest {
         private val files: String,
         private val runAsOk: Boolean = true,
         private val root: Boolean = false,
+        private val folder: Boolean = true,
     ) : CommandRunner {
         val commands = mutableListOf<List<String>>()
         val copies = mutableListOf<List<String>>()
@@ -136,7 +137,8 @@ class ChuckerTest {
                 "run-as" in args && !runAsOk -> CommandResult(1, "", "run-as: package not debuggable: com.empresa.app")
                 "run-as" !in args && !root -> CommandResult(1, "", "ls: Permission denied")
                 args.last() == "id" -> CommandResult(0, "uid=10123(u0_a123) gid=10123(u0_a123)\n", "")
-                args.last().endsWith("databases") -> CommandResult(0, files, "")
+                args.last().endsWith("databases") ->
+                    if (folder) CommandResult(0, files, "") else CommandResult(1, "", "ls: databases: No such file or directory")
                 else -> CommandResult(0, "-rw-rw---- 1 u0_a1 u0_a1 856064 2026-10-16 15:00 databases/chucker.db\n", "")
             }
         }
@@ -154,12 +156,13 @@ class ChuckerTest {
         device: FakeDevice,
         keepRaw: Boolean = false,
         format: NetworkFormat = NetworkFormat.TXT,
+        database: String = "auto",
         hostClock: () -> Long = System::currentTimeMillis,
     ) = ChuckerCapture(
         adb = Path.of("/sdk/platform-tools/adb"),
         serial = "emulator-5554",
         packageName = "com.empresa.app",
-        database = "auto",
+        database = database,
         hosts = emptyList(),
         slowMs = 3_000,
         keepRaw = keepRaw,
@@ -261,6 +264,26 @@ class ChuckerTest {
         assertTrue(notDebuggable.note!!.contains("debuggable"), notDebuggable.note)
         assertTrue(notDebuggable.note.contains("adb root"), notDebuggable.note)
         assertNull(noChucker.har)
+
+        // Lo que responde Android si la app todavía no creó ninguna base.
+        val noCalls = capture(FakeDevice(tmp, "", folder = false)).finish(flowDir, redactor)
+        assertTrue(noCalls.note!!.contains("¿hizo alguna llamada?"), noCalls.note)
+
+        val wrongName = capture(FakeDevice(tmp, "chucker.db\nroom.db\n"), database = "otra.db").finish(flowDir, redactor)
+        assertTrue(wrongName.note!!.contains("no tiene la base otra.db (network.chucker_db); la de Chucker es chucker.db"), wrongName.note)
+    }
+
+    @Test
+    fun `el numero de cada llamada es el de network txt, y el HAR trae el destino de una redireccion`() {
+        val db = chuckerDb()
+        val capture = capture(FakeDevice(db.parent, "chucker.db\n"))
+        capture.start()
+        val outcome = capture.finish(Files.createDirectories(tmp.resolve("evidence/flow")), redactor)
+        assertEquals(outcome.calls.indices.map { it + 1 }, outcome.calls.map { it.number })
+
+        val moved = ChuckerDatabase.read(db, since = 5_000).first().copy(responseCode = 302, responseHeaders = listOf(Header("location", "https://a.com/login")))
+        val entry = (((Json.parse(Json.write(Har.build(listOf(moved), "1"))) as Map<*, *>)["log"] as Map<*, *>)["entries"] as List<*>).single() as Map<*, *>
+        assertEquals("https://a.com/login", (entry["response"] as Map<*, *>)["redirectURL"])
     }
 
     @Test

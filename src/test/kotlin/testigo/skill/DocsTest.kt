@@ -31,7 +31,7 @@ class DocsTest {
             .single { it.startsWith("awk '") && it.contains("confirmar_pago") }
         // El flow del fixture, con el paso del tapOn etiquetado como en la receta. El reloj del dispositivo va 100 ms adelante.
         val steps = StepTimeline.parse(CommandsFixture.JSON).map { if (it.label == "confirmar") it.copy(label = "confirmar_pago") else it }
-        fun pago(id: Long, host: Long) = NetworkCall(id, "POST", "/pagos", 200, 120, requestMs = host + 100, failed = false)
+        fun pago(id: Int, host: Long) = NetworkCall(id, "POST", "/pagos", 200, 120, requestMs = host + 100, failed = false)
         val calls = listOf(
             pago(1, host = 1_500), // en launchApp, antes del paso etiquetado: no cuenta
             pago(2, host = 3_500), // dentro del paso etiquetado: cuenta
