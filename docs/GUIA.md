@@ -188,7 +188,7 @@ No. `testigo setup` nunca pide root ni usa `sudo`: todo queda dentro de tu carpe
 | Debug key | `~/.android/debug.keystore` |
 | Variables de la terminal | `~/.testigo/env.sh` y una línea en tu `~/.zshrc` (o `~/.bash_profile`, `~/.bashrc` o `~/.config/fish/conf.d/testigo.fish`, según tu terminal) |
 
-Tampoco corras `install.sh` con `sudo`: dejaría tu carpeta con archivos de root, y por eso se niega. Si ya pasó, el instalador muestra el `chown` que lo arregla.
+Tampoco corras `install.sh` con `sudo`: dejaría tu carpeta con archivos de root, y por eso se niega. Si ya pasó, el instalador muestra el `chown` que lo arregla. Solo lo acepta si `TESTIGO_HOME` y `TESTIGO_BIN_DIR` están fuera de ella, en una carpeta compartida.
 
 Para deshacerlo, `install.sh --uninstall` ([sección 2](#desinstalar)) quita testigo y muestra los comandos para quitar Java y el bloque entre `# >>> testigo >>>` y `# <<< testigo <<<` de tu perfil. Las demás carpetas de la tabla las borras tú.
 

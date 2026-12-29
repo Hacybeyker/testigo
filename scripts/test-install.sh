@@ -354,7 +354,12 @@ mkdir "$work/root"
 printf '#!/bin/sh\ncase "$1" in -un) echo root ;; *) echo 0 ;; esac\n' >"$work/root/id"
 chmod +x "$work/root/id"
 if [ "$(id -u)" != 0 ]; then
-    release PATH="$work/root:$work/fake:$PATH" SUDO_UID="$(id -u)" TESTIGO_VERSION=1.0.0; expect "con sudo" 2 "no uses sudo"
+    for home_dir in TESTIGO_HOME="$HOME/.testigo" TESTIGO_BIN_DIR="$HOME/bin"; do
+        release "$home_dir" PATH="$work/root:$work/fake:$PATH" SUDO_UID="$(id -u)" TESTIGO_VERSION=1.0.0; expect "con sudo" 2 "no uses sudo"
+        [ ! -e "${home_dir#*=}" ] || fail "con sudo creó ${home_dir#*=}"
+    done
+    # En una carpeta compartida, fuera de la personal, sí puede.
+    release PATH="$work/root:$work/fake:$PATH" SUDO_UID="$(id -u)" TESTIGO_VERSION=1.2.0; expect "con sudo, en una carpeta compartida" 0
     active "con sudo" 1.2.0 "1.0.0 1.2.0 current "
 fi
 release PATH="$work/root:$work/fake:$PATH" SUDO_UID= TESTIGO_VERSION=1.2.0; expect "como root, sin sudo" 0
@@ -426,6 +431,7 @@ rm "$TESTIGO_BIN_DIR/testigo"
 echo ajeno >"$TESTIGO_BIN_DIR/testigo"
 release; expect "archivo ajeno en el enlace" 0 "no lo toqué"
 run "--uninstall con cosas ajenas" sh "$installer" --uninstall
+if grep -qE '^    rm ' "$work/log"; then cat "$work/log" >&2; fail "--uninstall dice que borres un jdk o un env.sh que no son de testigo"; fi
 [ "$(cat "$TESTIGO_BIN_DIR/testigo")" = ajeno ] || fail "tocó un archivo ajeno en el lugar del enlace"
 [ "$(entries)" = "1.1.0 mi-proyecto " ] || fail "--uninstall no dejó solo lo ajeno: $(entries)"
 if [ ! -d "$cli/1.1.0/src" ] || [ ! -d "$TESTIGO_HOME/jdk" ] || [ ! -f "$TESTIGO_HOME/env.sh" ]; then fail "--uninstall borró algo ajeno"; fi
@@ -445,8 +451,9 @@ release; expect "instalar para desinstalar" 0
 run "--uninstall sin nada de setup" sh "$installer" --uninstall
 if grep -qE 'env\.sh|/jdk|sed -i' "$work/log"; then cat "$work/log" >&2; fail "--uninstall nombra lo que no hay"; fi
 release; expect "instalar para desinstalar" 0
-mkdir -p "$TESTIGO_HOME/jdk"
-echo x >"$TESTIGO_HOME/env.sh"
+mkdir -p "$TESTIGO_HOME/jdk/21"
+ln -s 21 "$TESTIGO_HOME/jdk/current"
+echo '# Lo genera testigo setup' >"$TESTIGO_HOME/env.sh"
 mkdir "$work/dotfiles"
 printf 'alias ll="ls -l"\n\n# >>> testigo >>>\n. env.sh\n# <<< testigo <<<\nalias la="ls -a"\n' >"$work/dotfiles/zshrc"
 ln -s "$work/dotfiles/zshrc" "$HOME/.zshrc"
@@ -490,7 +497,8 @@ mkdir "$other/cli/.install.cortada"
 mv "$other/cli/1.2.0" "$other/cli/.install.cortada/old"
 release TESTIGO_HOME= TESTIGO_VERSION=1.2.0 FAKE_DOWN=99; expect "cortada, sin TESTIGO_HOME" 0 "sigo ahí"
 [ "$("$TESTIGO_BIN_DIR/testigo" --version)" = "testigo version 1.2.0" ] || fail "sin TESTIGO_HOME no recuperó la versión apartada"
-mkdir "$other/jdk"
+mkdir -p "$other/jdk/21"
+ln -s 21 "$other/jdk/current"
 run "--uninstall sin TESTIGO_HOME" env TESTIGO_HOME= sh "$installer" --uninstall
 grep -q "$other/jdk" "$work/log" || { cat "$work/log" >&2; fail "--uninstall habla de otra carpeta"; }
 if [ -L "$TESTIGO_BIN_DIR/testigo" ] || [ -e "$other/cli" ]; then fail "--uninstall sin TESTIGO_HOME dejó algo"; fi

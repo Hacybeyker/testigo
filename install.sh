@@ -352,10 +352,11 @@ owner_of() {
 }
 
 # Con sudo, HOME suele seguir siendo el de la persona: lo instalado quedaría de root, y ni testigo setup ni la próxima
-# actualización podrían escribir ahí. root en un contenedor, sin sudo, sí puede instalar.
+# actualización podrían escribir ahí. root en un contenedor, sin sudo, sí puede instalar, y también en una carpeta compartida.
 refuse_sudo() {
     if [ "$(id -u 2>/dev/null)" != 0 ] || [ -z "${SUDO_UID:-}" ] || [ "$SUDO_UID" = 0 ]; then return 0; fi
     if [ "$(owner_of "$HOME")" != "$SUDO_UID" ]; then return 0; fi
+    case "$cli_dir:$bin_dir/" in "${HOME%/}"/*|*:"${HOME%/}"/*) ;; *) return 0 ;; esac
     fail_env "no uses sudo: testigo se instala en tu carpeta personal, y quedaría de root. Vuelve a ejecutar la misma línea sin sudo."
 }
 
@@ -489,8 +490,8 @@ remove_version() {
 }
 
 install_testigo() {
-    refuse_sudo
     resolve_paths
+    refuse_sudo
     detect_sha
     if [ -n "${TESTIGO_ARCHIVE:-}" ]; then
         check_archive "$TESTIGO_ARCHIVE"
@@ -626,12 +627,13 @@ report() {
 report_leftovers() {
     say "No toqué Maestro, el Android SDK ni tus suites."
     left_all=""
-    if [ -d "${1:?}/jdk" ]; then
+    # Con TESTIGO_HOME, la carpeta puede tener un jdk o un env.sh de otra herramienta. El JDK de testigo se usa por jdk/current.
+    if [ -L "${1:?}/jdk/current" ]; then
         left_all="$left_all
     rm -rf \"${1:?}/jdk\""
     fi
     for left_file in "${1:?}/env.sh" "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/testigo.fish"; do
-        if [ -f "$left_file" ]; then
+        if grep -qs 'testigo setup' "$left_file"; then
             left_all="$left_all
     rm \"$left_file\""
         fi
