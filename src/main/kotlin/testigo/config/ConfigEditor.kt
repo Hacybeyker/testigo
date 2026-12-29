@@ -271,6 +271,8 @@ object ConfigPaths {
         val relative = runCatching { base.relativize(absolute) }.getOrNull() ?: return absolute.toString().replace('\\', '/')
         val parents = relative.takeWhile { it.toString() == ".." }.count()
         if (parents > MAX_PARENTS) return absolute.toString().replace('\\', '/')
-        return relative.toString().replace('\\', '/').ifEmpty { "." }
+        val shown = relative.toString().replace('\\', '/').ifEmpty { "." }
+        // Una carpeta que se llama `~` no es la del usuario.
+        return if (shown.startsWith("~")) "./$shown" else shown
     }
 }

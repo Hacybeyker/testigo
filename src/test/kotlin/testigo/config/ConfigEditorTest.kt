@@ -1,6 +1,7 @@
 package testigo.config
 
 import testigo.TestigoException
+import testigo.util.displayFrom
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -113,6 +114,8 @@ class ConfigEditorTest {
         val suite = tmp.resolve("proyectos/MiApp-e2e")
         assertEquals("../MiApp/app/build/outputs/apk/debug/app-debug.apk", ConfigPaths.relative(suite, tmp.resolve("proyectos/MiApp/app/build/outputs/apk/debug/app-debug.apk")))
         assertEquals("flows", ConfigPaths.relative(suite, suite.resolve("flows")))
+        assertEquals("./~/a.apk", ConfigPaths.relative(suite, suite.resolve("~/a.apk")), "una carpeta que se llama así")
+        assertEquals("./~/a.apk", suite.resolve("~/a.apk").displayFrom(suite))
         assertEquals("/opt/builds/app.apk", ConfigPaths.relative(tmp.resolve("a/b/c/suite"), Path.of("/opt/builds/app.apk")))
     }
 
