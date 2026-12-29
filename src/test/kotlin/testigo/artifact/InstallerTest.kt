@@ -161,6 +161,21 @@ class InstallerTest {
     private fun keystore(content: String) = tmp.resolve("release.jks").also { it.writeText(content) }
 
     @Test
+    fun `con el mismo AAB reinstala si cambia la llave o el idioma del dispositivo`() {
+        fun run() = installer(signing = AabSigning(tmp.resolve("release.jks"), "upload", "x")).ensureInstalled(device, app(ArtifactFormat.AAB))
+        keystore("llave de Ana")
+        assertEquals(listOf(InstallOutcome.INSTALLED, InstallOutcome.UNCHANGED), listOf(run(), run()))
+
+        keystore("llave del equipo")
+        assertEquals(listOf(InstallOutcome.UPDATED, InstallOutcome.UNCHANGED), listOf(run(), run()), "otra llave en el mismo archivo")
+        tools.locale = "es-PE"
+        assertEquals(listOf(InstallOutcome.UPDATED, InstallOutcome.UNCHANGED), listOf(run(), run()), "el AAB trae textos por idioma")
+
+        assertEquals(3, tools.count("bundletool", "build-apks"))
+        assertTrue(tools.commands.filter { "install-apks" in it }.all { "--allow-test-only" in it }, "como adb install -t")
+    }
+
+    @Test
     fun `si bundletool falla dice la causa, no el final del stack trace`() {
         tools.buildApksError = """
             Picked up JAVA_TOOL_OPTIONS: -Dx=y

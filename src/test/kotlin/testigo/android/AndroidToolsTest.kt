@@ -60,6 +60,23 @@ class AndroidToolsTest {
     }
 
     @Test
+    fun `una app quitada solo del usuario principal cuenta como no instalada`() {
+        // Capturado de un emulador con Android 15 tras `pm uninstall --user 0`, con la app también en un perfil de trabajo.
+        val dumpsys = """
+            Packages:
+              Package [com.empresa.app] (7ca9787):
+                appId=10234
+                versionCode=70 minSdk=23 targetSdk=36
+                lastUpdateTime=2026-10-16 12:34:56
+                User 0: ceDataInode=-1 deDataInode=-1 installed=false hidden=false suspended=false stopped=true
+                User 11: ceDataInode=0 deDataInode=0 installed=true hidden=false suspended=false stopped=false
+        """.trimIndent()
+
+        assertNull(AdbParsers.installedPackage(dumpsys, "com.empresa.app"))
+        assertEquals(70L, AdbParsers.installedPackage(dumpsys.replace("installed=false", "installed=true"), "com.empresa.app")?.versionCode)
+    }
+
+    @Test
     fun `lee version y fecha de instalacion de dumpsys package`() {
         val dumpsys = """
             Packages:

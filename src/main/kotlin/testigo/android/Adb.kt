@@ -44,7 +44,7 @@ class Adb(private val adb: Path, private val runner: CommandRunner) {
         )
     }
 
-    /** null si la app no está instalada. */
+    /** null si la app no está instalada para el usuario principal, que es donde corren los flows. */
     fun installedPackage(serial: String, packageName: String): InstalledPackage? =
         AdbParsers.installedPackage(shell(serial, "dumpsys package $packageName").stdout, packageName)
 
@@ -85,6 +85,8 @@ internal object AdbParsers {
         val start = dumpsys.indexOf("Package [$packageName]")
         if (start < 0) return null
         val section = dumpsys.substring(start)
+        // Quitada solo del usuario principal (sigue en un perfil de trabajo, o se guardaron sus datos): está, pero no se puede abrir.
+        if (Regex("(?m)^\\s*User 0:.*?\\binstalled=(true|false)").find(section)?.groupValues?.get(1) == "false") return null
         fun value(key: String): String? =
             Regex("(?m)^\\s*$key=([^\\n]*?)(\\s+\\w+=.*)?$").find(section)?.groupValues?.get(1)?.trim()
         return InstalledPackage(
