@@ -347,6 +347,21 @@ class LogCaptureRecoveryTest {
     }
 
     @Test
+    fun `antes de devolver los buffers anota que se va`() {
+        val leaving = mutableListOf<Boolean>()
+        val logd = object : CommandRunner {
+            val inner = FakeLogd(original)
+            override fun run(command: List<String>, timeout: Duration): CommandResult {
+                if ("-b" in command && "-G" in command) leaving += store.entries().single().second!!.leaving
+                return inner.run(command, timeout)
+            }
+        }
+        capture(logd).also { it.start(tmp) }.finish(tmp, Redactor(RedactRules.NONE))
+
+        assertEquals(listOf(true), leaving)
+    }
+
+    @Test
     fun `si otra corrida agranda los buffers mientras se leen, vale lo que ella anoto`() {
         val other = sleeper()
         val logd = object : CommandRunner {

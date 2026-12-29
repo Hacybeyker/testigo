@@ -299,11 +299,12 @@ class ChuckerTest {
     }
 
     @Test
-    fun `una variable tambien se enmascara en el nombre de un header`() {
-        val call = ChuckerDatabase.read(chuckerDb(), since = 5_000).first().copy(requestHeaders = listOf(Header("x-acme-id", "1")), responseHeaders = listOf(Header("Acme", "2")))
+    fun `una variable tambien se enmascara en el host y en el nombre de un header`() {
+        val call = ChuckerDatabase.read(chuckerDb(), since = 5_000).first().copy(host = "acme.example.com", requestHeaders = listOf(Header("x-acme-id", "1")), responseHeaders = listOf(Header("Acme", "2")))
         val redacted = call.redacted(Redactor(RedactRules.NONE, mapOf("TENANT" to "acme", "OTRO" to "Acme")))
 
         assertEquals(listOf("x-****-id", "****"), (redacted.requestHeaders + redacted.responseHeaders).map { it.name })
+        assertEquals("****.example.com", redacted.host)
     }
 
     @Test

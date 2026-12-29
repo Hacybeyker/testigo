@@ -302,6 +302,16 @@ class RunReportTest {
     }
 
     @Test
+    fun `metadata dice que falto del logcat y del video, y una variable no cambia sus claves`() {
+        val partial = result().copy(flows = listOf(flow("login", FlowStatus.PASSED).copy(logsNote = "sin logcat", videoNote = "sin video")))
+
+        val files = RunReport.write(partial, context(), tmp, Redactor(RedactRules.DEFAULT, mapOf("SECCION" to "flows")))
+
+        val login = ((Json.parse(files.metadata.readText()) as Map<*, *>)["flows"] as List<*>).single() as Map<*, *>
+        assertEquals(listOf("sin logcat", "sin video"), listOf(login["logs_note"], login["video_note"]))
+    }
+
+    @Test
     fun `con --redact el resumen tambien sale sanitizado`() {
         val leaky = result().copy(flows = listOf(flow("login", FlowStatus.FAILED, reason = "token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJxYSJ9.c2lnbmF0dXJh")))
 
