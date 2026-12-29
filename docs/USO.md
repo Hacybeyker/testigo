@@ -30,7 +30,7 @@ Los dos terminan igual: muestran el plan con el **comando equivalente**, el que 
 
 Pregunta tres cosas, en este orden:
 
-1. **Qué capturar en cada flow:** video, red y logs. Vienen marcados según el perfil de `defaults.profile` (si no hay, `dev`: red y logs). Si `network.capture` es `none`, la red no aparece.
+1. **Qué capturar en cada flow:** video, red y logs. Vienen marcados según `--record`, `--network` y `--logs`, si los pasaste, y si no, según el perfil de `defaults.profile` (si no hay, `dev`: red y logs). Si `network.capture` es `none`, la red no aparece.
 2. **Flows a ejecutar:** los `.yaml` de la carpeta `flows` de `testigo.yaml`, todos marcados y agrupados por tag. Si los dejas todos, se usa la carpeta; si eliges algunos, van como `--flows`.
 3. **App (APK o AAB):** primero la de `app.artifact` de `testigo.yaml`; después, los demás APK y AAB que encuentra solos en el mismo `build/outputs` de Gradle (otras variantes o un build más nuevo), con antigüedad y tamaño. No se cargan a mano. Sin `app.artifact`, pide la ruta.
 
@@ -46,7 +46,7 @@ Las teclas también aparecen bajo cada pregunta. Los colores son negrita y los c
 
 Lo que tiene una sola opción no se pregunta. Si la terminal no permite listas de selección, avisa y sigue con lo de `testigo.yaml`.
 
-**Guardar lo elegido.** Si elegiste una app distinta de `app.artifact`, o una captura que es exactamente la de otro perfil, al final pregunta si la guarda en `testigo.yaml`. Escribe `app.artifact` (relativa a `testigo.yaml`) y `defaults.profile`, y nada más: conserva los comentarios, el orden y el resto del archivo. Antes de escribir, vuelve a leer el resultado con el mismo parser de `testigo run`; si no queda como se pidió, no cambia nada y dice qué editar a mano. Los flows elegidos no se guardan: `flows` es una carpeta, no una lista. Con `--save`, guarda sin preguntar.
+**Guardar lo elegido.** Si elegiste una app distinta de `app.artifact`, o una captura que es exactamente la de otro perfil, al final pregunta si la guarda en `testigo.yaml`. Escribe `app.artifact` (relativa a `testigo.yaml`) y `defaults.profile`, y nada más: conserva los comentarios, el orden y el resto del archivo. Antes de escribir, vuelve a leer el resultado con el mismo parser de `testigo run`; si no queda como se pidió, no cambia nada y dice qué editar a mano. Los flows elegidos no se guardan: `flows` es una carpeta, no una lista. Con `--save`, guarda sin preguntar, junto con los demás flags que tienen lugar ahí. Con `--dry-run` no pregunta ni guarda.
 
 ## Opciones de `testigo run`
 
@@ -90,7 +90,7 @@ Lo que tiene una sola opción no se pregunta. Si la terminal no permite listas d
 | `--flow-timeout` | 30 a 3600 (segundos) | `defaults.flow_timeout_s`; si no, 600 | Tiempo máximo de cada flow. Pasado ese tiempo, `testigo` corta Maestro y el flow falla, con la evidencia que alcanzó a dejar. Sin esto, un Maestro colgado detiene la corrida para siempre. Tras un corte, el flow siguiente reinstala el driver de Maestro. |
 | `--dry-run` | — | apagado | Muestra el plan y revisa la política local-only, sin tocar el dispositivo ni ejecutar nada. |
 | `--ci` | — | apagado | No pregunta nada (ni modo interactivo ni confirmaciones) y genera `junit.xml`. |
-| `--save` | — | apagado | Guarda en `testigo.yaml` lo que pasaste con `--app`, `--profile`, `--flows` (uno solo), `--video-bitrate`, `--network-format`, `--redact` / `--no-redact` u `--out`, con las mismas reglas que el modo interactivo. Con `--dry-run` no guarda nada. |
+| `--save` | — | apagado | Guarda en `testigo.yaml` lo que pasaste con `--app`, `--profile`, `--flows` (uno solo), `--video-bitrate`, `--network-format`, `--redact` / `--no-redact` u `--out`, con las mismas reglas que el modo interactivo. Guarda antes de tocar el dispositivo, y solo si hay flows que ejecutar y pasan la revisión. Con `--dry-run` no guarda nada. |
 
 `testigo --version` muestra la versión y `testigo run --help`, esta lista en la terminal.
 

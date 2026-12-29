@@ -165,6 +165,22 @@ class InteractiveRunTest {
     }
 
     @Test
+    fun `lo que se pide con flags viene marcado, por encima del perfil`() {
+        val asker = FakeAsker()
+
+        // evidencia graba, captura red y logs; los flags dicen lo contrario.
+        val options = InteractiveRun(asker, reader, tmp.resolve("suite"), now = { now })
+            .ask(RunOptions(record = false, network = NetworkMode.NONE, logs = false), project())!!
+
+        assertEquals("Captura" to "nada: solo el resultado y el reporte de Maestro", asker.shown[0])
+        assertEquals(listOf<Any?>(false, NetworkMode.NONE, false), listOf(options.record, options.network, options.logs))
+
+        val record = InteractiveRun(FakeAsker(), reader, tmp.resolve("suite"), now = { now })
+            .ask(RunOptions(record = true), project(profile = null))!!
+        assertEquals(listOf<Any?>(true, NetworkMode.CHUCKER, true), listOf(record.record, record.network, record.logs), "lo demás, del perfil")
+    }
+
+    @Test
     fun `con network capture none no ofrece la red`() {
         val asker = FakeAsker(many = { title, choices ->
             if (title.startsWith("Qué capturar")) assertEquals(listOf("Video", "Logs"), choices.map { it.title.substringBefore(' ') })

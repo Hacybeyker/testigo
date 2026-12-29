@@ -1,6 +1,8 @@
 package testigo.config
 
 import testigo.TestigoException
+import testigo.util.reason
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -58,10 +60,16 @@ object ConfigEditor {
         edits.firstOrNull { !it.applied(config) }?.let {
             throw TestigoException("No pude dejar ${it.key} en ${file.name}; no lo cambié. Edítalo a mano: ${it.key}: ${it.value}")
         }
-        val temp = Files.createTempFile(file.toAbsolutePath().parent, ".${file.name}.", ".tmp")
+        // El archivo real, si testigo.yaml es un enlace; con sus permisos: el temporal nace solo para su dueño.
+        val target = file.toRealPath()
+        val temp = Files.createTempFile(target.parent, ".${target.name}.", ".tmp")
         try {
             temp.writeText(updated)
-            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            runCatching { Files.setPosixFilePermissions(temp, Files.getPosixFilePermissions(target)) }
+                .onFailure { if (it !is UnsupportedOperationException) throw it }
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (e: IOException) {
+            throw TestigoException("No pude escribir ${target.name}: ${e.reason()}")
         } finally {
             Files.deleteIfExists(temp)
         }
