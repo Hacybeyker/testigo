@@ -588,14 +588,14 @@ examples/demo-suite/   suite de ejemplo para probar el CLI
 
 | Dependencia | Versión |
 | --- | --- |
-| Kotlin | 2.4.21 |
-| Gradle (wrapper) | 9.7.1, la más nueva soportada oficialmente por Kotlin 2.4.21 |
-| Clikt | 5.1.0 |
-| Mordant | 3.1.1, forzada: la 3.0.2 que trae Clikt falla en Java 21 |
+| Kotlin | 2.5.0 |
+| Gradle (wrapper) | 9.9.4, por seguridad: Kotlin 2.5.0 soporta oficialmente hasta 9.8.1, que tiene fallos críticos ya corregidos en 9.9.4 |
+| Clikt | 5.2.1 |
+| Mordant | 3.1.1, la misma que trae Clikt |
 | kaml | 0.104.0 |
-| kotlinx.serialization | 1.12.0 |
+| kotlinx.serialization | 1.13.0 |
 | JUnit | 6.1.3 |
 | bundletool | 1.18.3, jar oficial de GitHub verificado por SHA-256 |
-| sqlite-jdbc | 3.54.1.0 |
+| sqlite-jdbc | 3.55.0.0 |
 
 Están en `gradle/libs.versions.toml`.

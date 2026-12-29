@@ -4,6 +4,10 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 
 ## Sin publicar
 
+### Cambiado
+
+- Dependencias al día: Kotlin 2.5.0, Clikt 5.2.1, kotlinx.serialization 1.13.0 y sqlite-jdbc 3.55.0.0.
+
 ### Corregido
 
 - `install.sh` reintenta una descarga que se corta. Con el `curl` 8.14.1 de macOS no lo hacía: tomaba el archivo a medias por bueno y terminaba diciendo que el SHA-256 no coincidía, aunque lo que falló fue la conexión. Nunca llegó a instalarse un archivo incompleto.
