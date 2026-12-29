@@ -22,7 +22,7 @@ if "--mapa" in args:
 if not path.is_file():
     sys.exit(f"No encuentro {path}. Ejecuta el script desde la carpeta de la suite.")
 
-lines = path.read_text(encoding="utf-8").splitlines()
+lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
 TOP = re.compile(r"^[A-Za-z_][\w-]*:")
 # Una clave sin valor en la línea; puede ir entre comillas y con un comentario detrás.
 SCREEN = re.compile(r"""^  (["']?)([\w-]+)\1:\s*(?:#.*)?$""")

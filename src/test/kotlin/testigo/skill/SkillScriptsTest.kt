@@ -16,6 +16,7 @@ import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.readLines
 import kotlin.io.path.readText
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 /** `maestro-local.sh`, `pantalla.py` y `mapa.py` de la skill, contra un `maestro` y un `adb` falsos. */
@@ -36,20 +37,20 @@ class SkillScriptsTest {
         tmp.resolve("bin").createDirectories().resolve(name).also { it.writeText("#!/bin/sh\n$body\n") }.toFile().setExecutable(true)
     }
 
-    private fun run(command: List<String>, env: Map<String, String> = emptyMap()): Pair<Int, String> {
+    private fun run(command: List<String>, env: Map<String, String> = emptyMap(), path: String = System.getenv("PATH")): Pair<Int, String> {
         val output = tmp.resolve("salida.txt")
         val builder = ProcessBuilder(command).directory(tmp.toFile()).redirectErrorStream(true).redirectOutput(output.toFile())
-        builder.environment()["PATH"] = tmp.resolve("bin").toString() + ":" + System.getenv("PATH")
+        builder.environment()["PATH"] = tmp.resolve("bin").toString() + ":" + path
         builder.environment().putAll(env)
         val process = builder.start()
         assertTrue(process.waitFor(60, TimeUnit.SECONDS), "no terminó: $command")
         return process.exitValue() to output.readText()
     }
 
-    private fun python(script: String, vararg args: String): Pair<Int, String> {
+    private fun python(script: String, vararg args: String, path: String = System.getenv("PATH")): Pair<Int, String> {
         val python = Python.find()
         assumeTrue(python != null, "no hay python3 en esta máquina")
-        return run(listOf(python!!, "-I", scripts.resolve(script).toString()) + args)
+        return run(listOf(python!!, "-I", scripts.resolve(script).toString()) + args, path = path)
     }
 
     private fun maestro(vararg args: String): Pair<Int, String> {
@@ -183,5 +184,25 @@ class SkillScriptsTest {
         assertTrue("screens: 2\n  home: 2 elementos (1 confirmados) · 1 flows\n  detalle: 1 elementos (1 confirmados) · 2 flows · dialog\n" in index, index)
         assertTrue(python("mapa.py", "detalle").second.startsWith("  detalle:"))
         assertTrue("--mapa necesita un archivo" in python("mapa.py", "--mapa").second)
+    }
+
+    @Test
+    fun `pantalla sin adb en el PATH lo dice y termina con 2`() {
+        val (code, out) = python("pantalla.py", "com.demo", path = "/usr/bin:/bin")
+
+        assertEquals(2, code, out)
+        assertTrue("No encuentro adb" in out && "Traceback" !in out, out)
+    }
+
+    @Test
+    fun `mapa lee un archivo con BOM y uno que no es UTF-8`() {
+        val text = "app:\n  package: com.demo\nscreens:\n  home:\n    window: main # pantalla de sesi\u00f3n\n"
+        for (bytes in listOf("\uFEFF$text".toByteArray(), text.toByteArray(Charsets.ISO_8859_1))) {
+            tmp.resolve("app-map.yaml").writeBytes(bytes)
+            val (code, out) = python("mapa.py")
+
+            assertEquals(0, code, out)
+            assertTrue("com.demo" in out && "home" in out, out)
+        }
     }
 }

@@ -8,7 +8,7 @@ En un proyecto grande cada módulo puede estar distinto. Mide antes de escribir:
 
 ```sh
 # Por módulo: ids en layouts, testTag en Compose y si algo los expone
-for m in $(grep -E '^[[:space:]]*include' settings.gradle* | grep -oE "[\"']:[^\"']+[\"']" | tr -d "\"'" | tr ':' '/'); do
+for m in $(grep -ohE "[\"']:[^\"']+[\"']" settings.gradle* | tr -d "\"'" | tr ':' '/' | sort -u); do
   d=".${m}"
   echo "$m  ids=$(grep -rho 'android:id="@+id/' "$d"/src 2>/dev/null | wc -l)" \
        "testTag=$(grep -rho 'testTag(' "$d"/src 2>/dev/null | wc -l)" \

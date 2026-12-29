@@ -9,8 +9,8 @@ Verificado contra el CLI de Maestro 2.11.0 (sus clases, no solo la documentació
 appId: com.empresa.app.qa
 name: feature_caso          # testigo lo usa como carpeta de evidencia: sin tildes ni espacios
 tags: [smoke, feature]
-env:                      # opcional: valores por defecto; nunca secretos
-  MODO: normal
+env:                      # opcional; nunca secretos. Gana a --env y a .env.testigo:
+  MODO: ${MODO || 'normal'}   # así es un valor por defecto; `MODO: normal` lo deja fijo
 onFlowComplete:           # opcional: limpieza que corre aunque el flow falle
   - setAirplaneMode: disabled
 ---
@@ -19,6 +19,7 @@ onFlowComplete:           # opcional: limpieza que corre aunque el flow falle
 ```
 
 - Claves de configuración que acepta: `appId`, `name`, `tags`, `env`, `onFlowStart`, `onFlowComplete`, `properties` y `androidWebViewHierarchy: devtools` (lee el contenido de un WebView con las herramientas de Chrome; hace falta para `css`). `url` es de un flow web: testigo lo bloquea.
+- **`onFlowStart` en un subflow:** Maestro ejecuta los demás comandos del subflow solo si alguno de esos cambió algo en el dispositivo. Con un `assertVisible`, un comando `optional` que no se cumple o un `runFlow` cuyo `when` es falso, se los salta y sigue en verde. En un subflow, pon todo debajo del `---`.
 - Todos los comandos aceptan `label` (texto que aparece en el reporte en lugar del comando) y `optional`.
 
 ## Cómo encuentra un elemento
@@ -75,7 +76,7 @@ Opciones de los taps: `retryTapIfNoChange`, `waitUntilVisible`, `repeat`, `delay
 - copyTextFrom: { id: order_number }   # el valor queda en ${maestro.copiedText}
 - runFlow:
     file: ../subflows/login.yaml
-    env: { USUARIO: ${USUARIO_ADMIN} }
+    env: { USUARIO: "${USUARIO_ADMIN}" }   # dentro de { }, un ${…} va entre comillas
 - runFlow:
     when:
       visible: { text: "Califica la app" }

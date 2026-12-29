@@ -56,7 +56,7 @@ La salida es siempre la misma: el valor va en `.env.testigo` y el flow usa `${VA
 ## Variables
 
 - `.env.testigo`, junto a `testigo.yaml`, con `CLAVE=valor`. testigo pasa cada una a Maestro como `-e`.
-- En el flow: `${CLAVE}`. En un subflow, pásalas por `env` del `runFlow` o úsalas directo: Maestro las comparte.
+- En el flow: `${CLAVE}`. En un subflow, pásalas por `env` del `runFlow` o úsalas directo: Maestro las comparte. Si una no tiene valor, Maestro no falla: escribe `undefined`. `testigo run --dry-run` y `testigo list` lo avisan.
 - La skill nunca abre `.env.testigo`. Los nombres de las variables que existen van en `env:` de `app-map.yaml`.
 
 ## Qué deja cada corrida

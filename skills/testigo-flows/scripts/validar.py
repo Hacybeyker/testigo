@@ -5,7 +5,7 @@
 2. Sintaxis: maestro check-syntax del flow y de cada subflow que llama (runFlow), con el entorno local-only.
 
 Uso (desde la suite): python3 -I validar.py flows/x/caso.yaml [otro.yaml ...]
-Sale con 0 si todo pasa, con 1 si algo falla y con 2 si no encuentra testigo. Si algo falla, muestra solo la parte de la salida que explica el fallo.
+Sale con 0 si todo pasa, con 1 si algo falla y con 2 si no encuentra testigo o maestro. Si algo falla, muestra solo la parte de la salida que explica el fallo.
 """
 import re
 import shutil
@@ -73,10 +73,25 @@ files = []
 for f in flows:
     referenced(f, files)
 
+
+def shown(path):
+    """La ruta como la escribe testigo: relativa a la suite si está dentro."""
+    try:
+        return str(Path(path).relative_to(Path.cwd()))  # Path.is_relative_to es de Python 3.9
+    except ValueError:
+        return str(path)
+
+
+warnings = []
+if dry.returncode == 0:
+    # Los avisos del plan sobre estos archivos: una variable sin valor, un subflow que se puede saltar sus comandos…
+    names = tuple(shown(f) for f in files)
+    plan = (l[4:] for l in out.splitlines() if l.startswith("  ! "))
+    warnings += [l for l in plan if l.startswith(names) and any(l[len(n) : len(n) + 1] in (":", " ") for n in names if l.startswith(n))]
+
 # Asserts con selectores relativos: comparan un solo eje y pueden calzar con otra fila.
 ASSERT = re.compile(r"^(\s*)-\s*(assertVisible|assertNotVisible|extendedWaitUntil)\s*:(.*)$")
 RELATIVE = re.compile(r"\b(leftOf|rightOf|above|below)\s*:")
-warnings = []
 for f in files:
     lines = read(f).splitlines()
     for i, line in enumerate(lines):
@@ -178,10 +193,10 @@ for w in warnings:
     print(f"   aviso: {w}")
 for f in files:
     check = subprocess.run(["bash", str(maestro_local), "check-syntax", str(f)], capture_output=True, text=True)
-    try:
-        rel = Path(f).relative_to(Path.cwd())  # Path.is_relative_to es de Python 3.9
-    except ValueError:
-        rel = f
+    if check.returncode == 2 and check.stderr.startswith("No encuentro maestro"):
+        print(check.stderr.strip(), file=sys.stderr)
+        sys.exit(2)
+    rel = shown(f)
     if check.returncode == 0:
         print(f"2. sintaxis OK: {rel}")
     else:
