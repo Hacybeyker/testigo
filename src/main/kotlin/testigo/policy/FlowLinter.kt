@@ -35,7 +35,7 @@ data class LintResult(
 data class PolicyReport(val lint: LintResult, val removedEnv: List<String>)
 
 /**
- * Lint de la política local-only. Revisa cada flow, sus subflows (`runFlow`), sus scripts (`runScript`)
+ * Lint de la política local-only. Revisa cada flow, sus subflows (`runFlow` y `retry` con `file`), sus scripts (`runScript`)
  * y cada expresión `${…}`, y bloquea:
  * - los comandos de IA (`assertWithAI`, `assertNoDefectsWithAI`, `extractTextWithAI` y cualquier `*WithAI`);
  * - `http` en JavaScript hacia un host que no sea localhost;
@@ -167,6 +167,8 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
                 if (isAiCommand(name)) add(key, PolicyRule.AI_COMMAND, aiMessage(name))
                 when (name) {
                     "runFlow" -> reference(value, name) { yamlFile(it, appId) }
+                    // Sin forma corta: solo `retry: { file: … }` o con los comandos en línea.
+                    "retry" -> if (value is TreeMap) reference(value, name) { yamlFile(it, appId) }
                     "runScript" -> reference(value, name) { jsFile(it) }
                     "env" -> if (value is TreeMap) env(value)
                 }
@@ -219,7 +221,7 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
                 }
             }
 
-            /** `runFlow`/`runScript` con archivo: lo revisa también. Los comandos en línea los cubre [walk]. */
+            /** `runFlow`, `retry` o `runScript` con archivo: lo revisa también. Los comandos en línea los cubre [walk]. */
             private fun reference(value: TreeNode, command: String, next: (Path) -> Unit) {
                 val target = when (value) {
                     is TreeScalar -> value
