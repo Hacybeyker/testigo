@@ -6,6 +6,8 @@ import com.charleskorn.kaml.YamlException
 import testigo.TestigoException
 import testigo.util.readTextOrFail
 import testigo.util.resolvePath
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.MissingFieldException
 import kotlinx.serialization.SerializationException
 import java.nio.file.Path
 import kotlin.io.path.isRegularFile
@@ -32,14 +34,22 @@ object ConfigLoader {
         return LoadedProject(config, file, file.parent)
     }
 
+    @OptIn(ExperimentalSerializationApi::class) // MissingFieldException
     fun parse(text: String, origin: String): ProjectConfig {
-        if (text.isBlank()) return ProjectConfig()
+        val content = text.removePrefix(EnvFile.BOM)
+        if (content.lineSequence().all { it.isBlank() || it.trimStart().startsWith("#") }) return ProjectConfig()
         return try {
-            yaml.decodeFromString(ProjectConfig.serializer(), text)
+            yaml.decodeFromString(ProjectConfig.serializer(), content)
         } catch (e: YamlException) {
             throw TestigoException("$origin, línea ${e.line}, columna ${e.column}: ${ConfigErrors.explain(e)}")
+        } catch (e: MissingFieldException) {
+            // Las únicas claves obligatorias son las de la firma.
+            throw TestigoException("$origin: a app.signing le falta ${e.missingFields.joinToString(" y ")}")
         } catch (e: SerializationException) {
             throw TestigoException("$origin: ${e.message}")
+        } catch (e: RuntimeException) {
+            // Un carácter de control, o el archivo en UTF-16.
+            throw TestigoException("$origin no se puede leer: guárdalo como texto en UTF-8, sin caracteres de control. El detalle: ${e.message?.lineSequence()?.first()}")
         }
     }
 }

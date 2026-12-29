@@ -10,7 +10,8 @@ import testigo.TestigoException
  * de una contraseña, y cortarla en silencio sería peor. [warnings] lo avisa.
  */
 object EnvFile {
-    private const val BOM = "\uFEFF"
+    /** Lo que algunos editores de Windows ponen al principio de un archivo UTF-8. */
+    internal const val BOM = "\uFEFF"
     private val KEY = Regex("[A-Za-z_][A-Za-z0-9_]*")
     private val COMMENT = Regex("\\s#")
 
@@ -42,8 +43,8 @@ object EnvFile {
         text.lineSequence().withIndex()
             .filter { (_, raw) ->
                 val line = raw.trim()
-                val value = line.substringAfter('=', "").trim()
-                !line.startsWith("#") && value.isNotEmpty() && value.first() !in "\"'" && COMMENT.containsMatchIn(value)
+                val value = line.substringAfter('=', "")
+                !line.startsWith("#") && value.trimStart().firstOrNull() !in setOf('"', '\'') && COMMENT.containsMatchIn(value)
             }
             .map { (index, _) ->
                 "$origin, línea ${index + 1}: el # y lo que sigue son parte del valor. Si era un comentario, pon el valor entre comillas o " +
@@ -56,6 +57,11 @@ object EnvFile {
         val quote = value.firstOrNull()?.takeIf { it in "\"'" } ?: return value
         if (value.length >= 2 && value.last() == quote && !AFTER_QUOTE.containsMatchIn(value)) return value.substring(1, value.length - 1)
         val close = value.indexOf(quote, 1)
-        return if (close > 0 && REST.matches(value.substring(close + 1))) value.substring(1, close) else value
+        return when {
+            close > 0 && REST.matches(value.substring(close + 1)) -> value.substring(1, close)
+            // Con comillas adentro: valen las de los extremos.
+            value.length >= 2 && value.last() == quote -> value.substring(1, value.length - 1)
+            else -> value
+        }
     }
 }
