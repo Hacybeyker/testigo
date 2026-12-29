@@ -41,7 +41,7 @@ Antes de dar una tarea por terminada, desde la raíz del repo y en este orden:
 
 1. Tests y build: `./gradlew clean build`
 2. ShellCheck: `shellcheck -s sh install.sh scripts/test-*.sh && shellcheck -s bash install.sh scripts/test-*.sh && shellcheck -s sh -e SC2154 gradle/start-scripts/java-check.sh && shellcheck -S warning scripts/check-env.sh skills/testigo-flows/scripts/maestro-local.sh`
-3. Variables pegadas a caracteres no ASCII (el bash 3.2 de macOS los toma como parte del nombre; van con `${VAR}`): `perl -ne 'if (/\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV: $_"; $bad = 1 } END { exit $bad }' install.sh gradle/start-scripts/java-check.sh scripts/test-*.sh`
+3. Variables pegadas a caracteres no ASCII (el bash 3.2 de macOS los toma como parte del nombre; van con `${VAR}`): `perl -ne 'if (/\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV: $_"; $bad = 1 } END { exit $bad }' install.sh gradle/start-scripts/java-check.sh scripts/*.sh skills/testigo-flows/scripts/*.sh`
 4. El arranque y el instalador, con ese build: `sh scripts/test-java-check.sh && sh scripts/test-install.sh build/distributions`
 
 El CI repite el paso 4 en Linux x64 y arm64 y en macOS Apple Silicon e Intel. Los unit tests no cubren un dispositivo real: si el cambio toca `run`, pruébalo también en un emulador o di que quedó sin comprobar.

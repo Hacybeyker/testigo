@@ -60,7 +60,7 @@ jobs:
       # El bash 3.2 de macOS toma los bytes de una letra con tilde pegada a $VAR como parte del nombre: van con ${VAR}.
       - name: Variables pegadas a caracteres no ASCII
         run: |
-          if grep -nP '\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]' install.sh gradle/start-scripts/java-check.sh scripts/test-install.sh scripts/test-java-check.sh; then
+          if grep -nP '\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]' install.sh gradle/start-scripts/java-check.sh scripts/*.sh skills/testigo-flows/scripts/*.sh; then
             echo "::error::Usa \${VAR} cuando lo que sigue no es ASCII: bash 3.2 (macOS) lo lee como parte del nombre."
             exit 1
           fi
