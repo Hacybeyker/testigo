@@ -25,6 +25,8 @@ data class RedactRules(
     /** Claves de tarjeta: de su valor quedan los últimos 4 dígitos. */
     val lastFour: Set<String> = emptySet(),
     val patterns: Set<TextPattern> = emptySet(),
+    /** De dónde salen: los de `redact.presets`. */
+    val presets: Set<RedactPreset> = emptySet(),
 ) {
     companion object {
         /** Sin reglas: solo se enmascaran las variables de los flows. */
@@ -41,6 +43,7 @@ data class RedactRules(
                 keys = (presets.flatMap { it.keys } + config.jsonKeys).normalized() + headers,
                 lastFour = presets.flatMap { it.lastFour }.normalized(),
                 patterns = presets.flatMap { it.patterns }.toSet(),
+                presets = config.presets.toSet(),
             )
         }
 

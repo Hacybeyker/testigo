@@ -2,6 +2,7 @@ package testigo.maestro
 
 import testigo.ExitCode
 import testigo.android.DeviceGuard
+import testigo.config.RedactPreset
 import testigo.logs.LogCollector
 import testigo.logs.LogOutcome
 import testigo.network.NetworkCollector
@@ -12,6 +13,7 @@ import testigo.TestigoException
 import testigo.redact.EvidenceFiles
 import testigo.redact.EvidenceStatus
 import testigo.redact.Leak
+import testigo.redact.LeakAdvice
 import testigo.redact.LeakScanner
 import testigo.redact.RawEvidence
 import testigo.redact.RedactRules
@@ -82,6 +84,8 @@ data class RunResult(
     val keepRaw: Boolean = false,
     /** Con `--redact`: la evidencia se sanitizó y pasó el leak scan. */
     val sanitized: Boolean = false,
+    /** Con `--redact`: los de `redact.presets`. */
+    val presets: Set<RedactPreset> = emptySet(),
     val startedAt: ZonedDateTime = ZonedDateTime.now(),
     /** `--repeat`: cuántas rondas corrieron. [flows] trae una entrada por corrida, ronda tras ronda. */
     val repeat: Int = 1,
@@ -96,6 +100,7 @@ data class RunResult(
 
     val passed: Int get() = flows.count { it.status == FlowStatus.PASSED }
     val leaks: List<Leak> get() = flows.flatMap { it.leaks }
+    val leakAdvice: LeakAdvice get() = LeakAdvice.of(leaks, presets)
 
     /** Cada flow con sus corridas, en el orden de la primera ronda. */
     val stability: List<FlowStability> get() = flows.groupBy { it.name }.map { (name, runs) -> FlowStability(name, runs) }
@@ -263,6 +268,7 @@ class FlowExecutor(
             duration = (System.nanoTime() - started).nanoseconds,
             keepRaw = keepRaw,
             sanitized = rules != null,
+            presets = rules?.presets.orEmpty(),
             startedAt = startedAt.atZone(ZoneId.systemDefault()),
             repeat = repeat,
             aborted = aborted,
