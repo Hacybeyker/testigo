@@ -24,7 +24,7 @@ class StaleMaestroTest {
 
     private val orphan = ProcessBuilder("sleep", "60").start()
     private val deleted = mutableListOf<String>()
-    private val state get() = StaleMaestro.of(tmp, "emulator-5554") { deleted.add(it) }
+    private val state get() = StaleMaestro.of(tmp, "emulator-5554", home = tmp) { deleted.add(it) }
     private val folder get() = tmp.resolve("maestro-emulator-5554")
 
     @AfterEach
@@ -59,6 +59,21 @@ class StaleMaestroTest {
         assertFalse(tmp.resolve(".testigo-video-1-login.yaml").exists())
         assertEquals(emptyList<Path>(), folder.listDirectoryEntries())
         assertEquals(emptyList<String>(), state.close().notes, "la segunda vez no hay nada")
+    }
+
+    @Test
+    fun `si Maestro murio con su corrida, espera solo mientras su sesion siga anotada en este dispositivo`() {
+        fun session(serial: String, ageMs: Long) = tmp.resolve(".maestro").createDirectories().resolve("sessions")
+            .writeText("ANDROID_${serial}_5fdf6c8d-f3b7=${System.currentTimeMillis() - ageMs}\n")
+        orphan.destroyForcibly().waitFor()
+
+        for ((serial, age, held) in listOf(Triple("emulator-5554", 3_000L, true), Triple("emulator-5554", 60_000L, false), Triple("emulator-5556", 3_000L, false))) {
+            leftBehind()
+            session(serial, age)
+            assertEquals(held, state.close().forced, "$serial hace $age ms")
+        }
+        session("emulator-5554", 0)
+        assertFalse(state.close().forced, "sin una corrida que haya muerto, no se espera")
     }
 
     @Test

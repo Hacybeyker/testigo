@@ -12,7 +12,7 @@ import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
 
-/** Lo que limpió [StaleMaestro.close]: una nota por cada cosa, y si a algún Maestro hubo que matarlo. */
+/** Lo que limpió [StaleMaestro.close]: una nota por cada cosa, y si algún Maestro murió sin soltar su sesión del dispositivo. */
 internal data class ClosedMaestro(val notes: List<String>, val forced: Boolean)
 
 /**
@@ -23,7 +23,12 @@ internal data class ClosedMaestro(val notes: List<String>, val forced: Boolean)
  *
  * Un pid solo no identifica un proceso, porque el sistema lo reusa: se compara también cuándo arrancó. Ver [Identity].
  */
-class StaleMaestro(private val dir: Path, private val deleteVideo: (String) -> Boolean = { false }) {
+class StaleMaestro(
+    private val dir: Path,
+    /** Maestro todavía da por viva una sesión en este dispositivo. Ver [MaestroCli.SESSION_TTL]. */
+    private val heldSession: () -> Boolean = { false },
+    private val deleteVideo: (String) -> Boolean = { false },
+) {
     private val self = ProcessHandle.current()
     private val file = dir.resolve("${self.pid()}.maestro")
 
@@ -53,9 +58,13 @@ class StaleMaestro(private val dir: Path, private val deleteVideo: (String) -> B
                 .mapNotNull { line -> line.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
             val owner = values[OWNER]?.toLongOrNull()
             if (owner != null && Owner.alive(owner, values[OWNER_START]?.toLongOrNull())) return@forEach
-            orphan(values)?.let { handle ->
+            val handle = orphan(values)
+            if (handle != null) {
                 if (!MaestroCli.close(handle, MaestroCli.CLOSE_GRACE)) forced = true
                 notes += "cerré el Maestro de una corrida anterior que seguía usando el dispositivo (pid ${handle.pid()})"
+            } else if (heldSession()) {
+                // Murió junto con su corrida (`kill -9` al grupo, o la terminal cerrada de golpe).
+                forced = true
             }
             deleteWork(values[WORK])
             deleteWrapper(values[WRAPPER])
@@ -101,7 +110,22 @@ class StaleMaestro(private val dir: Path, private val deleteVideo: (String) -> B
         private const val WRAPPER = "wrapper"
 
         /** El de [serial] dentro de [stateDir] (`~/.testigo/run`). */
-        fun of(stateDir: Path, serial: String, deleteVideo: (String) -> Boolean = { false }) =
-            StaleMaestro(stateDir.resolve("maestro-" + serial.replace(Regex("[^A-Za-z0-9._-]"), "_")), deleteVideo)
+        fun of(
+            stateDir: Path,
+            serial: String,
+            home: Path = Path.of(System.getProperty("user.home")),
+            deleteVideo: (String) -> Boolean = { false },
+        ) = StaleMaestro(
+            stateDir.resolve("maestro-" + serial.replace(Regex("[^A-Za-z0-9._-]"), "_")),
+            { heldSession(home.resolve(".maestro/sessions"), serial) },
+            deleteVideo,
+        )
+
+        /** Maestro anota en [sessions] una línea por sesión, `ANDROID_<serial>_<id>=<último aviso, en ms>`. Solo se lee. */
+        private fun heldSession(sessions: Path, serial: String): Boolean {
+            val since = System.currentTimeMillis() - MaestroCli.SESSION_TTL.inWholeMilliseconds
+            return runCatching { sessions.readLines() }.getOrDefault(emptyList())
+                .any { it.startsWith("ANDROID_${serial}_") && (it.substringAfterLast('=').toLongOrNull() ?: 0) > since }
+        }
     }
 }
