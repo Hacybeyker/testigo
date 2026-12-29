@@ -68,7 +68,7 @@ mi-suite/
 
 ## Privacidad
 
-`testigo` y Maestro siguen corriendo en tu máquina y sin servicios externos: la skill llama a Maestro con el mismo entorno local-only. Pero **lo que la skill lee se envía al proveedor del modelo**: el código de la app y, si lo permites, la jerarquía de la pantalla. Antes de usarla en un proyecto, confirma que la política de tu empresa lo permite.
+`testigo` y Maestro siguen corriendo en tu máquina y sin servicios externos: la skill llama a Maestro con el mismo entorno local-only, y solo con los comandos que no envían datos. Pero **lo que la skill lee se envía al proveedor del modelo**: el código de la app y, si lo permites, la jerarquía de la pantalla. Antes de usarla en un proyecto, confirma que la política de tu empresa lo permite.
 
 Para limitar lo que ve:
 

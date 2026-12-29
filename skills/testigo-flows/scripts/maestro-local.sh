@@ -1,9 +1,43 @@
 #!/usr/bin/env bash
 # Ejecuta Maestro con el mismo entorno local-only que usa testigo:
 # sin analytics, sin consulta de versión y sin las claves de IA ni de Maestro Cloud.
+# Solo deja pasar lo que se queda en la máquina: cloud, record, login o test --analyze usan direcciones fijas de Maestro.
 # Uso: maestro-local.sh hierarchy --compact
 #      maestro-local.sh check-syntax flows/x/caso.yaml
+#      maestro-local.sh test flows/x/exploracion.yaml
+# Códigos de salida: el de Maestro; 2 si no está instalado o falta el comando; 3 si el comando no es local.
 set -euo pipefail
+
+blocked() {
+  echo "maestro-local.sh no ejecuta «$1»: puede enviar datos fuera de esta máquina." >&2
+  echo "Acepta hierarchy, check-syntax, test (sin --analyze) y --version." >&2
+  exit 3
+}
+
+command=""
+skip=""
+for arg in "$@"; do
+  if [ -n "$skip" ]; then
+    skip=""
+    continue
+  fi
+  case "$arg" in
+    # Un archivo de argumentos: Maestro lo abre y puede traer cualquier comando.
+    @*) blocked "$arg" ;;
+    --analyze* | --api-key* | --api-url*) blocked "$arg" ;;
+  esac
+  [ -z "$command" ] || continue
+  case "$arg" in
+    hierarchy | check-syntax | test | --version | -v | --help | -h) command="$arg" ;;
+    --device | --udid | --platform | -p) skip=1 ;;
+    --device=* | --udid=* | --platform=* | --verbose | --no-ansi) ;;
+    *) blocked "$arg" ;;
+  esac
+done
+if [ -z "$command" ]; then
+  echo "Falta el comando: hierarchy, check-syntax, test o --version." >&2
+  exit 2
+fi
 
 for var in $(env | sed -n 's/^\(MAESTRO_CLI_AI_[A-Za-z0-9_]*\)=.*/\1/p'); do
   unset "$var"
