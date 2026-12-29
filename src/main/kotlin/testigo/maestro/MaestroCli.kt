@@ -38,10 +38,11 @@ data class MaestroOutcome(val exitCode: Int, val timedOut: Boolean, val forced: 
 class MaestroCli(
     val executable: Path,
     /** Lo que se espera a que se cierre por las buenas, antes de matarlo. */
-    private val closeGrace: Duration = 10.seconds,
+    private val closeGrace: Duration = CLOSE_GRACE,
 ) {
 
-    fun test(test: MaestroTest): MaestroOutcome {
+    /** [onStart] recibe el proceso apenas arranca. */
+    fun test(test: MaestroTest, onStart: (ProcessHandle) -> Unit = {}): MaestroOutcome {
         val args = buildList {
             add("test")
             add("--device")
@@ -65,31 +66,16 @@ class MaestroCli(
             .redirectOutput(test.console.toFile())
             .start()
         // Un kill a testigo no le llega a Maestro (Ctrl+C en la terminal, sí): sin esto seguiría tocando el dispositivo.
-        Cleanup.register(process) { terminate(process) }
+        Cleanup.register(process) { close(process.toHandle(), closeGrace) }
+        onStart(process.toHandle())
         try {
             if (!process.waitFor(test.timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) {
-                return MaestroOutcome(exitCode = -1, timedOut = true, forced = !terminate(process))
+                return MaestroOutcome(exitCode = -1, timedOut = true, forced = !close(process.toHandle(), closeGrace))
             }
             return MaestroOutcome(process.exitValue(), timedOut = false)
         } finally {
             Cleanup.unregister(process)
         }
-    }
-
-    /**
-     * Le pide que se cierre: al hacerlo, Maestro suelta su driver y borra su sesión del dispositivo. Si se mata sin más, la
-     * sesión queda anotada y el Maestro siguiente falla ([SESSION_TTL]). false si no se cerró y hubo que matarlo.
-     */
-    private fun terminate(process: Process): Boolean {
-        // El script hace exec de la JVM, pero si algún día lanza procesos hijos no deben quedar huérfanos. La lista se toma
-        // antes: cuando el padre termina ya no se sabe cuáles eran.
-        val children = process.descendants().toList()
-        process.destroy()
-        val closed = process.waitFor(closeGrace.inWholeMilliseconds, TimeUnit.MILLISECONDS)
-        if (!closed) process.destroyForcibly()
-        children.forEach { it.destroyForcibly() }
-        process.waitFor(10, TimeUnit.SECONDS)
-        return closed
     }
 
     /** Versión instalada, por ejemplo `2.11.0`; null si no se pudo leer. */
@@ -116,6 +102,27 @@ class MaestroCli(
          * haya una viva, otro Maestro no abre su driver: supone que ya está abierto, y falla con `Device server died`.
          */
         val SESSION_TTL = 22.seconds
+
+        val CLOSE_GRACE = 10.seconds
+
+        /**
+         * Le pide a Maestro que se cierre: al hacerlo, suelta su driver y borra su sesión del dispositivo. Si se mata sin más,
+         * la sesión queda anotada y el Maestro siguiente falla ([SESSION_TTL]). false si no se cerró y hubo que matarlo.
+         */
+        internal fun close(maestro: ProcessHandle, grace: Duration): Boolean {
+            // El script hace exec de la JVM, pero si algún día lanza procesos hijos no deben quedar huérfanos. La lista se
+            // toma antes: cuando el padre termina ya no se sabe cuáles eran.
+            val children = maestro.descendants().toList()
+            maestro.destroy()
+            val closed = exits(maestro, grace)
+            if (!closed) maestro.destroyForcibly()
+            children.forEach { it.destroyForcibly() }
+            val _ = exits(maestro, 10.seconds)
+            return closed
+        }
+
+        private fun exits(process: ProcessHandle, limit: Duration): Boolean =
+            runCatching { process.onExit().get(limit.inWholeMilliseconds, TimeUnit.MILLISECONDS) }.isSuccess
 
         /**
          * Busca `maestro` en el PATH y, si no, donde lo dejan `testigo setup` y el instalador oficial: `MAESTRO_DIR/bin`

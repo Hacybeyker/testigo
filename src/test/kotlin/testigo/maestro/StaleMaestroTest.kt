@@ -1,0 +1,78 @@
+package testigo.maestro
+
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+/** Una corrida que murió con `kill -9` deja a Maestro corriendo: la siguiente lo cierra. */
+@DisabledOnOs(OS.WINDOWS)
+class StaleMaestroTest {
+
+    @TempDir
+    lateinit var tmp: Path
+
+    private val orphan = ProcessBuilder("sleep", "60").start()
+    private val state get() = StaleMaestro.of(tmp, "emulator-5554")
+    private val folder get() = tmp.resolve("maestro-emulator-5554")
+
+    @AfterEach
+    fun kill() {
+        orphan.destroyForcibly()
+    }
+
+    /** Anota [orphan] como lo haría una corrida cuyo dueño ya no existe. */
+    private fun leftBehind(edit: (String) -> String = { it }): Path {
+        val work = tmp.resolve("testigo-maestro-123").createDirectories()
+        work.resolve("console.txt").writeText("PASSWORD sin sanitizar")
+        state.record(orphan.toHandle(), work)
+        val dead = ProcessBuilder("true").start().also { it.waitFor() }.pid()
+        val file = folder.listDirectoryEntries().single()
+        file.writeText(edit(file.readText().replace(Regex("owner=\\d+"), "owner=$dead")))
+        return work
+    }
+
+    @Test
+    fun `cierra el Maestro que quedo sin dueño y borra lo que habia sin sanitizar`() {
+        val work = leftBehind()
+
+        val closed = state.close()
+
+        assertFalse(orphan.isAlive)
+        assertFalse(closed.forced)
+        assertTrue(closed.notes.single().contains("pid ${orphan.pid()}"), closed.notes.toString())
+        assertFalse(work.exists())
+        assertEquals(emptyList<Path>(), folder.listDirectoryEntries())
+        assertEquals(emptyList<String>(), state.close().notes, "la segunda vez no hay nada")
+    }
+
+    @Test
+    fun `no toca el de una corrida en marcha`() {
+        state.record(orphan.toHandle(), tmp.resolve("testigo-maestro-123").createDirectories())
+
+        assertEquals(emptyList<String>(), state.close().notes)
+        assertTrue(orphan.isAlive)
+        state.clear()
+        assertEquals(emptyList<Path>(), folder.listDirectoryEntries())
+    }
+
+    @Test
+    fun `un pid que ahora es de otro proceso no se cierra, ni se borra una carpeta que no es de testigo`() {
+        val other = tmp.resolve("documentos").createDirectories()
+        leftBehind { text -> text.replace(Regex("maestroStart=\\d+"), "maestroStart=1000").replace(Regex("work=.*"), "work=$other") }
+
+        assertEquals(emptyList<String>(), state.close().notes)
+        assertTrue(orphan.isAlive)
+        assertTrue(other.exists())
+    }
+}
