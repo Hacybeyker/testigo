@@ -1,6 +1,7 @@
 package testigo.cli
 
 import testigo.ExitCode
+import testigo.config.RedactPreset
 import testigo.maestro.FlowFile
 import testigo.maestro.FlowHeader
 import testigo.maestro.FlowResult
@@ -104,6 +105,26 @@ class RunResultRendererTest {
 
         assertTrue("1 de 1 corridas pasaron · 5 sin correr · " in text, text)
         assertTrue("× 2" !in text, text)
+    }
+
+    @Test
+    fun `dice la linea de redact que falta, y no la sugiere para lo que redact ya cubre`() {
+        fun render(vararg leaks: Leak, presets: Set<RedactPreset>) =
+            RunResultRenderer.render(RunResult(cwd.resolve("evidence/1"), listOf(flow(leaks.toList())), 13.seconds, sanitized = true, presets = presets), cwd)
+        val jwt = Leak(Path.of("logcat.txt"), 120, "jwt")
+        val bearer = Leak(Path.of("logcat.txt"), 121, "bearer")
+        val key = Leak(Path.of("maestro/console.txt"), 3, "clave password")
+
+        val missing = render(jwt, bearer, jwt, presets = setOf(RedactPreset.PII))
+        assertTrue("  Para enmascarar jwt y bearer, deja así esta línea de redact en testigo.yaml:\n    presets: [base, pii]" in missing, missing)
+        assertFalse("redact ya cubre" in missing, missing)
+
+        val covered = render(key, jwt, presets = RedactPreset.entries.toSet())
+        assertFalse("presets:" in covered, covered)
+        assertTrue("  redact ya cubre clave password y jwt, pero no lo reconoció ahí: bórralo a mano antes de compartir." in covered, covered)
+
+        val both = render(key, jwt, presets = emptySet())
+        assertTrue("    presets: [base]" in both && "redact ya cubre clave password, pero" in both, both)
     }
 
     @Test

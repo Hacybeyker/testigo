@@ -6,6 +6,7 @@ import testigo.maestro.FlowStatus
 import testigo.maestro.FlowStability
 import testigo.maestro.RunResult
 import testigo.redact.EvidenceStatus
+import testigo.redact.LeakAdvice
 import testigo.util.displayFrom
 import java.nio.file.Path
 
@@ -25,7 +26,8 @@ object RunResultRenderer {
         appendLine("Evidencia: ${result.dir.displayFrom(cwd)}")
         summary?.let { appendLine("Resumen:   ${it.displayFrom(cwd)}") }
         if (result.evidenceStatus == EvidenceStatus.NO_APTA) {
-            appendLine("! Evidencia NO APTA: el leak scan encontró datos sin enmascarar. No la compartas; revisa redact en testigo.yaml.")
+            appendLine("! Evidencia NO APTA: el leak scan encontró datos sin enmascarar. No la compartas.")
+            advice(result.leakAdvice)
         }
         if (result.keepRaw) appendLine("! raw/ de cada flow tiene datos sin sanitizar (--keep-raw): no compartas esas carpetas.")
     }.trimEnd()
@@ -114,6 +116,20 @@ object RunResultRenderer {
         }
         if (count > MAX_LEAKS) appendLine("$indent  … y ${count - MAX_LEAKS} más")
     }
+
+    private fun StringBuilder.advice(advice: LeakAdvice) {
+        advice.line?.let {
+            appendLine("  Para enmascarar ${and(advice.missing)}, deja así esta línea de redact en testigo.yaml:")
+            appendLine("    $it")
+        }
+        if (advice.covered.isNotEmpty()) {
+            appendLine("  redact ya cubre ${and(advice.covered)}, pero no lo reconoció ahí: bórralo a mano antes de compartir.")
+        }
+    }
+
+    /** `jwt`, `jwt y bearer`, `jwt, bearer y clave privada`. */
+    private fun and(items: List<String>): String =
+        if (items.size < 2) items.joinToString() else items.dropLast(1).joinToString() + " y " + items.last()
 
     private fun symbol(flow: FlowStability): String = when {
         flow.stable -> FlowStatus.PASSED.symbol

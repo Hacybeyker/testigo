@@ -139,7 +139,8 @@ object RunReport {
             when (result.evidenceStatus) {
                 EvidenceStatus.OK -> "Evidencia sanitizada (`--redact`), sin hallazgos en el leak scan."
                 EvidenceStatus.NO_APTA ->
-                    "**Evidencia NO APTA:** el leak scan encontró ${quantity(result.leaks.size, "dato", "datos")} sin enmascarar. No la compartas."
+                    "**Evidencia NO APTA:** el leak scan encontró ${quantity(result.leaks.size, "dato", "datos")} sin enmascarar. No la compartas." +
+                        result.leakAdvice.let { advice -> advice.line?.let { " Para enmascarar ${advice.missing.joinToString()}: `$it` en `redact`, en `testigo.yaml`." } }.orEmpty()
                 EvidenceStatus.SIN_SANITIZAR ->
                     "Evidencia sin sanitizar: trae tokens y datos tal cual. Para compartirla fuera del equipo, corre con `--redact`."
             },
