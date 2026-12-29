@@ -1,5 +1,7 @@
 package testigo.artifact
 
+import testigo.android.VersionOrder
+import testigo.util.Json
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -12,8 +14,8 @@ import java.util.zip.ZipFile
  * «Android App Compatibility» sobre la app al abrirla. Solo lee el archivo: nada sale de la máquina.
  *
  * Se revisan dos cosas, como Android: que los segmentos `LOAD` de cada ELF estén alineados a 16 KB y, si la lib va sin
- * comprimir en el APK (se carga desde ahí), que sus datos empiecen en un múltiplo de 16 KB dentro del zip. En un AAB solo
- * cuenta el ELF: el zip de los APKs lo arma bundletool.
+ * comprimir en el APK (se carga desde ahí), que sus datos empiecen en un múltiplo de 16 KB dentro del zip. En un AAB, lo
+ * segundo lo decide su configuración, con la que bundletool arma el zip de los APKs: ver [bundleAligned].
  */
 object NativeLibs {
     const val PAGE_16K = 16_384L
@@ -27,8 +29,11 @@ object NativeLibs {
         val aligned: Boolean get() = elfAligned != false && zipAligned != false
     }
 
-    /** Las libs de [abi] (la del dispositivo, `arm64-v8a`) o, si es null, las de 64 bits. */
-    fun scan(file: Path, format: ArtifactFormat, abi: String?): List<Lib> {
+    /**
+     * Las libs de [abi] (la del dispositivo, `arm64-v8a`) o, si es null, las de 64 bits. [bundleAligned]: en un AAB, lo que dice
+     * su configuración.
+     */
+    fun scan(file: Path, format: ArtifactFormat, abi: String?, bundleAligned: Boolean? = null): List<Lib> {
         val pattern = if (format == ArtifactFormat.APK) Regex("^lib/([^/]+)/[^/]+\\.so$") else Regex("^[^/]+/lib/([^/]+)/[^/]+\\.so$")
         val stored = if (format == ArtifactFormat.APK) storedDataOffsets(file) else emptyMap()
         return ZipFile(file.toFile()).use { zip ->
@@ -41,13 +46,29 @@ object NativeLibs {
                 .map { entry ->
                     val head = zip.getInputStream(entry).use { it.readNBytes(HEAD_BYTES) }
                     val zipAligned = when {
-                        format != ArtifactFormat.APK || entry.method != ZipEntry.STORED -> null
+                        format == ArtifactFormat.AAB -> bundleAligned
+                        entry.method != ZipEntry.STORED -> null
                         else -> stored[entry.name]?.let { it % PAGE_16K == 0L }
                     }
                     Lib(entry.name, elfAligned(head), zipAligned)
                 }
                 .toList()
         }
+    }
+
+    /**
+     * Si los APKs que bundletool saca de un AAB dejan las libs en múltiplos de 16 KB, según lo que imprime `bundletool dump config`.
+     * null si van comprimidas (no importa) o no se sabe. Sin `alignment`, bundletool 1.17.0 y posteriores usan 16 KB y los
+     * anteriores, 4 KB: cuenta la versión con la que se hizo el AAB, no la que lo convierte.
+     */
+    fun bundleAligned(config: String): Boolean? {
+        val root = runCatching { Json.parse(config) }.getOrNull() as? Map<*, *> ?: return null
+        val libs = (root["optimizations"] as? Map<*, *>)?.get("uncompressNativeLibraries") as? Map<*, *>
+        if (libs?.get("enabled") != true) return null
+        val alignment = libs["alignment"] as? String
+        if (alignment != null && alignment != "PAGE_ALIGNMENT_UNSPECIFIED") return alignment != "PAGE_ALIGNMENT_4K"
+        val version = (root["bundletool"] as? Map<*, *>)?.get("version") as? String ?: return null
+        return VersionOrder.compare(version, "1.17.0") >= 0
     }
 
     /** true si todos los segmentos `LOAD` piden 16 KB o más; null si no es un ELF que se pueda leer. */
