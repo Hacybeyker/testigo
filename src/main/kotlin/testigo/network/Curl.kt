@@ -13,19 +13,19 @@ object Curl {
     private val TOKEN = Regex("[!#$%&'*+.^_`|~0-9A-Za-z-]+")
     private val METHOD = Regex("[A-Za-z]+")
 
-    /** Los pone curl o son de la conexión, y Chucker guarda el body ya descomprimido: repetidos, el request saldría mal. */
+    /** Los pone curl o son de la conexión, y se guarda el body ya descomprimido: repetidos, el request saldría mal. */
     private val OWN_HEADERS = setOf("host", "content-length", "connection", "transfer-encoding", "accept-encoding", "content-encoding")
     private val WITH_BODY = setOf("POST", "PUT", "PATCH")
 
     /** Linux no acepta un argumento de más de 128 KB, y Chucker guarda hasta 250 000 caracteres. */
     private const val MAX_BODY = 100_000
 
-    /** Lo que Chucker agrega al final de un body que no guardó entero. */
+    /** Lo que Chucker, o el proxy de testigo, agrega al final de un body que no guardó entero. */
     private val TRUNCATED = Regex("""\n\n--- [^\n]+ ---\s*$""")
 
     /** null si no hay con qué armarlo: sin URL, o con un método que no es de HTTP. */
-    fun of(t: ChuckerTransaction): CurlCommand? {
-        val url = t.url?.takeIf { it.isNotEmpty() && printable(it) } ?: return null
+    fun of(t: NetworkTransaction): CurlCommand? {
+        if (t.url.isNullOrEmpty() || !printable(t.url)) return null
         val method = (t.method ?: "GET").uppercase()
         if (!METHOD.matches(method)) return null
 
@@ -44,7 +44,7 @@ object Curl {
             if (headers.any { it.name.equals("Accept-Encoding", ignoreCase = true) }) add("--compressed")
         }
         val arguments = buildList {
-            add(quote(ChuckerUrl.encoded(url)))
+            add(quote(t.sentUrl))
             headers.filter { it.name.lowercase() !in OWN_HEADERS }.forEach { add("-H " + quote(header(it))) }
             // OkHttp guarda el tipo con el body, no entre los headers. Sin ninguno, curl diría que es un formulario.
             if (headers.none { it.name.equals("Content-Type", ignoreCase = true) }) {
@@ -57,9 +57,9 @@ object Curl {
         return CurlCommand(options.joinToString(" ") + arguments.joinToString("") { " \\\n  $it" }, missing)
     }
 
-    private fun missing(t: ChuckerTransaction, body: String): String? = when {
-        t.requestBodyEncoded -> "es binario y Chucker no lo guarda"
-        TRUNCATED.containsMatchIn(body) -> "Chucker lo guardó cortado"
+    private fun missing(t: NetworkTransaction, body: String): String? = when {
+        t.requestBodyEncoded -> "es binario"
+        TRUNCATED.containsMatchIn(body) -> "se guardó cortado"
         body.length > MAX_BODY -> "es muy largo para pegarlo"
         // Un multipart separa sus líneas con CRLF, y al pegarlo la terminal lo cambia.
         body.any { it.isISOControl() && it != '\n' && it != '\t' } -> "tiene caracteres que la terminal cambia"

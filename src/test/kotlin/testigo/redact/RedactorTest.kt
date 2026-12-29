@@ -307,8 +307,8 @@ class RedactorTest {
             assertEquals(1, redactor.leaks(text.replace("hola", "hola $word")).size, word)
             assertEquals(1, redactor.leaks(har.replace("a.b/c", "a.b/$word")).size, word)
         }
-        val notes = "Request headers\n  (ninguno registrado)\n\nResponse body (image/png)\n  (imagen: no se incluye)\n\nRequest body\n  (binario: Chucker no lo guarda como texto)\n\nResponse body\n  (vacío)\n"
-        val comments = """{"content":{"comment":"imagen: no se incluye en el HAR"},"postData":{"comment":"cuerpo binario: Chucker no lo guarda como texto"}}"""
+        val notes = "Request headers\n  (ninguno registrado)\n\nResponse body (image/png)\n  (imagen: no se incluye)\n\nRequest body\n  (binario: no se guarda como texto)\n\nResponse body\n  (vacío)\n"
+        val comments = """{"content":{"comment":"imagen: no se incluye en el HAR"},"postData":{"comment":"cuerpo binario: no se incluye como texto"}}"""
         for (word in listOf("vacío", "ninguno", "imagen", "binario", "texto", "incluye")) {
             val redactor = Redactor(RedactRules.NONE, mapOf("TIPO" to word))
             assertEquals(emptyList<Finding>(), redactor.leaks(notes) + redactor.leaks(comments), word)

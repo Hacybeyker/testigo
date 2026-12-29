@@ -50,7 +50,7 @@ class InitCommand : CliktCommand(name = "init") {
         .path()
     private val app by option("--app", help = "APK o AAB de la app. Sin esto, lo pregunta; sin terminal, queda pendiente.")
         .path()
-    private val network by option("--network", help = "Si la app trae Chucker: chucker o none. Por defecto se detecta en el build.")
+    private val network by option("--network", help = "De dónde sale la red: chucker, proxy (la lee testigo, sin librería en la app) o none. Por defecto se detecta en el build.")
         .enum<NetworkMode> { it.cliName }
 
     override fun run() {
@@ -139,15 +139,11 @@ class InitFlow(
             else -> asker?.answered("App", "${ConfigPaths.relative(cwd, app)} · no pude leer su package (¿falta aapt2? testigo setup lo instala)")
         }
         val packageName = info?.packageName ?: if (demoFolder == null || FlowDiscovery.hasFlows(demoFolder)) null else askPackage()
-        val withChucker = if (existing) {
-            false
-        } else {
-            network?.let { it == NetworkMode.CHUCKER } ?: detectChucker(app)
-        }
+        val capture = if (existing) NetworkMode.NONE else network ?: askNetwork(app)
         val answers = SuiteAnswers(
             artifact = app?.takeIf { !existing }?.let { ConfigPaths.relative(dir, it) },
             packageName = packageName,
-            chucker = withChucker,
+            network = capture,
             maestroVersion = maestroVersion()?.takeIf { MaestroRelease.isVersion(it) } ?: MaestroRelease.DEFAULT_VERSION,
         )
         val results = Scaffold.write(dir, answers, demoFolder)
@@ -217,19 +213,31 @@ class InitFlow(
             ?: text?.takeIf { it.isNotEmpty() }?.let { out("! \"$it\" no parece un package: lo dejo pendiente."); null }
     }
 
-    /** En el build, si hay uno; si no, se pregunta; sin terminal, sin Chucker. */
-    private fun detectChucker(app: Path?): Boolean {
+    /** Chucker, si el build lo trae; si no, se pregunta; sin terminal, sin red. */
+    private fun askNetwork(app: Path?): NetworkMode {
         val detected = app?.let(chucker)
-        if (detected != null) {
-            asker?.answered("Red", if (detected) "con Chucker: lo encontré en el build" else "sin captura: el build no trae Chucker")
-            return detected
+        if (detected == true) {
+            asker?.answered("Red", "con Chucker: lo encontré en el build")
+            return NetworkMode.CHUCKER
         }
-        val asker = asker ?: return false
-        val index = asker.one(
-            "¿La app trae Chucker para capturar la red?",
-            listOf(Choice("Sí: network.capture: chucker"), Choice("No o no sé: network.capture: none (se cambia después)")),
-        ) ?: throw Cancelled()
-        asker.answered("Red", if (index == 0) "con Chucker" else "sin captura")
-        return index == 0
+        val asker = asker ?: return NetworkMode.NONE
+        val proxy = Choice("Con el proxy de testigo, sin librería en la app: network.capture: proxy")
+        val none = Choice("Sin red: network.capture: none (se cambia después)")
+        val (question, choices) = if (detected == false) {
+            "El build no trae Chucker. ¿Cómo capturo la red?" to listOf(NetworkMode.PROXY to proxy, NetworkMode.NONE to none)
+        } else {
+            "¿Cómo capturo la red?" to listOf(NetworkMode.CHUCKER to Choice("La app trae Chucker: network.capture: chucker"), NetworkMode.PROXY to proxy, NetworkMode.NONE to none)
+        }
+        val index = asker.one(question, choices.map { it.second }) ?: throw Cancelled()
+        return choices[index].first.also {
+            asker.answered(
+                "Red",
+                when (it) {
+                    NetworkMode.CHUCKER -> "con Chucker"
+                    NetworkMode.PROXY -> "con el proxy de testigo; testigo doctor dice qué le falta al dispositivo"
+                    NetworkMode.NONE -> "sin captura"
+                },
+            )
+        }
     }
 }

@@ -1,5 +1,6 @@
 package testigo.scaffold
 
+import testigo.config.NetworkMode
 import testigo.config.YamlScalar
 import testigo.maestro.FlowDiscovery
 import testigo.util.ensureDirectory
@@ -14,7 +15,7 @@ data class SuiteAnswers(
     /** Relativa a la carpeta de la suite. */
     val artifact: String?,
     val packageName: String?,
-    val chucker: Boolean,
+    val network: NetworkMode,
     val maestroVersion: String,
 )
 
@@ -103,11 +104,12 @@ object Scaffold {
         appendLine(line("  profile: dev", "qué capturar sin flags: smoke, dev o evidencia"))
         appendLine()
         appendLine("network:")
-        if (answers.chucker) {
-            appendLine(line("  capture: chucker", "la red sale de Chucker; none si la app no lo trae"))
-        } else {
-            appendLine(line("  capture: none", "chucker si la app trae Chucker"))
+        val about = when (answers.network) {
+            NetworkMode.CHUCKER -> "la red sale de Chucker; proxy la lee testigo, sin Chucker; none, sin red"
+            NetworkMode.PROXY -> "la lee testigo, sin librería en la app; chucker si la app lo trae; none, sin red"
+            NetworkMode.NONE -> "chucker si la app trae Chucker; proxy para que la lea testigo sin él"
         }
+        appendLine(line("  capture: ${answers.network.cliName}", about))
         appendLine(line("  format: txt", "txt, har o ambos"))
         appendLine(line("  hosts: []", "tu backend de QA, por ejemplo [api.qa.miempresa.com]"))
         appendLine()

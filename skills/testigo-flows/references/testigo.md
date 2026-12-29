@@ -112,7 +112,7 @@ Maestro no corre un comando de shell a mitad de un flow, así que «cuántas vec
        label: confirmar_pago
    ```
 
-2. Corre el flow con red (perfil `dev` o `evidencia`; la app debe traer Chucker).
+2. Corre el flow con red (perfil `dev` o `evidencia`; la app debe traer Chucker, o la suite usar `network.capture: proxy`).
 3. Lee solo ese tramo, con método, status y ruta (sin bodies ni query):
 
    ```sh
@@ -124,9 +124,9 @@ Maestro no corre un comando de shell a mitad de un flow, así que «cuántas vec
 Cómo leerlo:
 
 - La llamada cae en el paso que corría cuando **salió**. Un toque que dispara un request lo hace durante el propio paso, porque Maestro espera a que la pantalla se asiente. Un request diferido (un polling, un reintento) cae en el paso que corra entonces.
-- La tercera línea del archivo dice el desfase entre el reloj del dispositivo y el de la máquina, con su incertidumbre. Una llamada pegada al borde de un paso puede caer en el vecino: si el conteo importa, deja un `waitForAnimationToEnd` o un `assertVisible` entre el paso y lo siguiente.
+- Con Chucker, la tercera línea del archivo dice el desfase entre el reloj del dispositivo y el de la máquina, con su incertidumbre. Una llamada pegada al borde de un paso puede caer en el vecino: si el conteo importa, deja un `waitForAnimationToEnd` o un `assertVisible` entre el paso y lo siguiente.
 - *Fuera de los pasos* son las llamadas que no caben en ninguno (antes de empezar o mucho después de terminar).
-- Sin Chucker, o con `--network none`, no hay archivo. Si la app escribe cada llamada en logcat, `logcat.txt` sirve, con la hora del dispositivo; la hora de cada paso está en `maestro/<flow>/commands.json` (`timestamp`, en milisegundos y hora de la máquina).
+- Sin Chucker ni proxy, o con `--network none`, no hay archivo. Si la app escribe cada llamada en logcat, `logcat.txt` sirve, con la hora del dispositivo; la hora de cada paso está en `maestro/<flow>/commands.json` (`timestamp`, en milisegundos y hora de la máquina).
 
 ## Problemas del dispositivo
 

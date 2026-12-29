@@ -12,7 +12,7 @@ Lo que el proyecto tiene hoy. Los agentes trabajan con este stack; ver `## Moder
 - CLI y terminal: Clikt 5.2 y Mordant 3.1; la persona siempre lee español
 - Asincronía: hilos y procesos externos (`process/`); sin corrutinas
 - DI: manual, por constructor; los tests pasan versiones falsas
-- Red: ninguna dentro del runner; `testigo setup` descarga con el `curl` del sistema
+- Red: `testigo setup` descarga con el `curl` del sistema; `--network proxy` (`network/proxy/`) reenvía el tráfico del dispositivo con los sockets y el TLS del JDK. El runner no llama a nadie por su cuenta
 - Persistencia y serialización: sqlite-jdbc (solo lee una copia de la base de Chucker), kaml y kotlinx.serialization para `testigo.yaml`; el JSON de salida, con `util/Json.kt`
 - Shell: `install.sh`, `gradle/start-scripts/java-check.sh` y sus tests (`scripts/test-*.sh`) en POSIX sh; `scripts/check-env.sh` y `skills/testigo-flows/scripts/maestro-local.sh` en Bash 3.2
 - Python: los scripts de `skills/testigo-flows/scripts/`, con 3.8 y sin dependencias
@@ -74,7 +74,7 @@ Ninguna: el build deja un solo artefacto, en `.zip` y `.tar.gz`. `examples/demo-
 
 ### Cliente HTTP
 
-- Ninguno: `src/main/kotlin/testigo/setup/Downloads.kt` (unidad `testigo`) llama a `curl`, solo por HTTPS y con el SHA-256 verificado.
+- Ninguno: el proxy de `network/proxy/` solo repite lo que manda la app; `src/main/kotlin/testigo/setup/Downloads.kt` (unidad `testigo`) llama a `curl`, solo por HTTPS y con el SHA-256 verificado.
 
 ### Documentos
 

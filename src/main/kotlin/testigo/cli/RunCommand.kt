@@ -36,6 +36,8 @@ import testigo.maestro.StaleMaestro
 import testigo.maestro.YamlFlowHeaderReader
 import testigo.network.ChuckerCapture
 import testigo.network.NetworkCollector
+import testigo.network.proxy.ProxyCapture
+import testigo.network.proxy.ProxySession
 import testigo.policy.FlowLinter
 import testigo.policy.FlowVariable
 import testigo.policy.MaestroEnvironment
@@ -80,7 +82,8 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
         .nullableFlag("--no-record")
     private val videoBitrate by option("--video-bitrate", help = "Calidad del video en Mbps, de 4 a 8. Por defecto, video.bitrate_mbps o 4.")
         .int()
-    private val network by option("--network", help = "Captura de red desde Chucker: chucker o none. Por defecto, según el perfil y network.capture.")
+    private val network by option("--network", help = "Captura de red: chucker (la base de Chucker de la app), proxy (la lee testigo, sin librería en la app) o none. " +
+        "Por defecto, según el perfil y network.capture.")
         .enum<NetworkMode> { it.cliName }
     private val networkFormat by option("--network-format", help = "Formato de la red: txt, har o ambos. Por defecto, network.format o txt.")
         .enum<NetworkFormat> { it.cliName }
@@ -231,7 +234,20 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
         val installed = maestro.version()
         echo("  Maestro        ${installed ?: "versión desconocida"}")
         val pinned = plan.project.config.maestro.version
-        val warnings = preflight.warnings +
+        val proxy = if (plan.network.value == NetworkMode.PROXY) {
+            try {
+                ProxySession.prepare(
+                    Adb(preflight.adb, ProcessCommandRunner()), preflight.device.serial, preflight.device.sdk, preflight.app,
+                    plan.project.config.network.hosts, TestigoHome.dir(),
+                )
+            } catch (e: TestigoException) {
+                echo("Error: ${e.message}", err = true)
+                throw ProgramResult(e.exitCode.code)
+            }
+        } else {
+            null
+        }
+        val warnings = preflight.warnings + proxy?.warnings.orEmpty() +
             listOfNotNull(pinned?.takeIf { installed != null && it != installed }?.let { "Maestro $installed instalado, pero testigo.yaml fija $it." })
         val config = plan.project.config
         // El repo del artefacto (la app, con el branch del ticket) y, si no, el de la suite. Solo lectura local.
@@ -261,8 +277,8 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
                 stateDir = TestigoHome.dir().resolve("run"),
             )
         }
-        val networkCapture: ((String) -> NetworkCollector)? = if (plan.network.value == NetworkMode.CHUCKER) {
-            { serial ->
+        val networkCapture: ((String) -> NetworkCollector)? = when (plan.network.value) {
+            NetworkMode.CHUCKER -> { serial ->
                 ChuckerCapture(
                     adb = preflight.adb,
                     serial = serial,
@@ -275,8 +291,19 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
                     runner = ProcessCommandRunner(),
                 )
             }
-        } else {
-            null
+            NetworkMode.PROXY -> { serial ->
+                ProxyCapture(
+                    adb = preflight.adb,
+                    serial = serial,
+                    hosts = config.network.hosts,
+                    slowMs = config.alerts.slowMs,
+                    format = plan.networkFormat.value,
+                    session = requireNotNull(proxy),
+                    runner = ProcessCommandRunner(),
+                    keepRaw = plan.keepRaw.value,
+                )
+            }
+            NetworkMode.NONE -> null
         }
         val rules = if (plan.redact.value) RedactRules.of(config.redact) else null
         val terminalEnv = MaestroEnvironment.toMask(System.getenv())

@@ -1,70 +1,9 @@
 package testigo.network
 
-import testigo.redact.Redactor
 import testigo.util.Json
 import java.nio.file.Path
 import java.sql.DriverManager
 import java.sql.ResultSet
-
-data class Header(val name: String, val value: String)
-
-/** Una fila de la tabla `transactions` de Chucker 4.x. Los campos que una versión no tenga quedan en null. */
-data class ChuckerTransaction(
-    val id: Long,
-    val requestDate: Long?,
-    val responseDate: Long?,
-    val tookMs: Long?,
-    val protocol: String?,
-    val method: String?,
-    val url: String?,
-    val host: String?,
-    val path: String?,
-    val requestHeaders: List<Header>,
-    val requestHeadersSize: Long?,
-    val requestContentType: String?,
-    val requestBody: String?,
-    val requestBodyEncoded: Boolean,
-    val requestPayloadSize: Long?,
-    val responseCode: Int?,
-    val responseMessage: String?,
-    val error: String?,
-    val responseHeaders: List<Header>,
-    val responseHeadersSize: Long?,
-    val responseContentType: String?,
-    val responseBody: String?,
-    val responseBodyEncoded: Boolean,
-    val responsePayloadSize: Long?,
-    val responseHasImage: Boolean,
-    val graphQlOperationName: String?,
-) {
-    /** Seguía en curso cuando terminó el flow: ni respuesta ni error. No se sabe cómo iba a terminar. */
-    val pending: Boolean get() = error == null && responseCode == null
-
-    /** Con error de red o con status de error. */
-    val failed: Boolean get() = error != null || (responseCode ?: 0) >= 400
-
-    /** Duración en ms: la que midió Chucker o, si no, la diferencia entre request y response. */
-    val durationMs: Long? get() = tookMs ?: responseDate?.let { end -> requestDate?.let { end - it } }
-
-    /**
-     * La transacción sanitizada: URL, headers, bodies y error. Todo lo que se escribe de la red (texto, HAR y
-     * resumen) sale de aquí. Los bodies binarios no se escriben, así que se descartan.
-     */
-    fun redacted(redactor: Redactor): ChuckerTransaction = copy(
-        url = url?.let(redactor::url),
-        host = host?.let(redactor::text),
-        path = path?.let(redactor::url),
-        requestHeaders = requestHeaders.map { Header(redactor.text(it.name), redactor.header(it.name, it.value)) },
-        requestContentType = requestContentType?.let(redactor::text),
-        requestBody = if (requestBodyEncoded) null else requestBody?.let(redactor::text),
-        responseMessage = responseMessage?.let(redactor::text),
-        error = error?.let(redactor::text),
-        responseHeaders = responseHeaders.map { Header(redactor.text(it.name), redactor.header(it.name, it.value)) },
-        responseContentType = responseContentType?.let(redactor::text),
-        responseBody = if (responseBodyEncoded) null else responseBody?.let(redactor::text),
-        graphQlOperationName = graphQlOperationName?.let(redactor::text),
-    )
-}
 
 /** Columnas de la tabla `transactions` (en minúsculas) y cuántas filas tiene. */
 data class ChuckerSchema(val columns: Set<String>, val transactions: Long) {
@@ -96,7 +35,7 @@ object ChuckerDatabase {
         }
 
     /** Transacciones con `requestDate >= since`, en orden. Con [since] null, todas. */
-    fun read(db: Path, since: Long?): List<ChuckerTransaction> =
+    fun read(db: Path, since: Long?): List<NetworkTransaction> =
         DriverManager.getConnection("jdbc:sqlite:${db.toAbsolutePath()}").use { connection ->
             val sql = "SELECT * FROM transactions" + (if (since != null) " WHERE requestDate >= ?" else "") +
                 " ORDER BY requestDate, id"
@@ -116,7 +55,7 @@ object ChuckerDatabase {
         fun bool(name: String): Boolean = (long(name) ?: 0L) != 0L
         fun hasBlob(name: String): Boolean = name.lowercase() in columns && rows.getBytes(name) != null
 
-        fun toTransaction() = ChuckerTransaction(
+        fun toTransaction() = NetworkTransaction(
             id = long("id") ?: 0,
             requestDate = long("requestDate"),
             responseDate = long("responseDate"),

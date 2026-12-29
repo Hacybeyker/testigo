@@ -3,12 +3,12 @@ package testigo.network
 import java.time.Instant
 
 /**
- * Convierte transacciones de Chucker a HAR 1.2, el formato que importan Chrome DevTools, Charles o Proxyman.
- * Recibe las transacciones ya sanitizadas ([ChuckerTransaction.redacted]).
+ * Convierte las llamadas de un flow a HAR 1.2, el formato que importan Chrome DevTools, Charles o Proxyman.
+ * Recibe las transacciones ya sanitizadas ([NetworkTransaction.redacted]).
  */
 object Har {
 
-    fun build(transactions: List<ChuckerTransaction>, creatorVersion: String): Map<String, Any?> =
+    fun build(transactions: List<NetworkTransaction>, creatorVersion: String): Map<String, Any?> =
         mapOf(
             "log" to mapOf(
                 "version" to "1.2",
@@ -17,10 +17,9 @@ object Har {
             ),
         )
 
-    private fun entry(t: ChuckerTransaction): Map<String, Any?> {
+    private fun entry(t: NetworkTransaction): Map<String, Any?> {
         val wait = (t.durationMs ?: 0).coerceAtLeast(0)
         val httpVersion = httpVersion(t.protocol)
-        val url = t.url.orEmpty()
         return buildMap {
             put("startedDateTime", Instant.ofEpochMilli(t.requestDate ?: 0).toString())
             put("time", wait)
@@ -28,18 +27,18 @@ object Har {
                 "request",
                 buildMap {
                     put("method", t.method ?: "GET")
-                    put("url", ChuckerUrl.encoded(url))
+                    put("url", t.sentUrl)
                     put("httpVersion", httpVersion)
                     put("cookies", emptyList<Any>())
                     put("headers", headers(t.requestHeaders))
-                    put("queryString", ChuckerUrl.parameters(url).map { (name, value) -> mapOf("name" to name, "value" to value) })
+                    put("queryString", t.parameters.map { (name, value) -> mapOf("name" to name, "value" to value) })
                     if (t.requestBody != null || t.requestContentType != null) {
                         put(
                             "postData",
                             buildMap {
                                 put("mimeType", t.requestContentType.orEmpty())
                                 put("text", if (t.requestBodyEncoded) "" else t.requestBody.orEmpty())
-                                if (t.requestBodyEncoded) put("comment", "cuerpo binario: Chucker no lo guarda como texto")
+                                if (t.requestBodyEncoded) put("comment", "cuerpo binario: no se incluye como texto")
                             },
                         )
                     }
@@ -68,12 +67,12 @@ object Har {
         }
     }
 
-    private fun content(t: ChuckerTransaction): Map<String, Any?> = buildMap {
+    private fun content(t: NetworkTransaction): Map<String, Any?> = buildMap {
         put("size", t.responsePayloadSize ?: 0)
         put("mimeType", t.responseContentType.orEmpty())
         when {
             t.responseHasImage -> put("comment", "imagen: no se incluye en el HAR")
-            t.responseBodyEncoded -> put("comment", "cuerpo binario: Chucker no lo guarda como texto")
+            t.responseBodyEncoded -> put("comment", "cuerpo binario: no se incluye como texto")
             t.responseBody != null -> put("text", t.responseBody)
         }
     }

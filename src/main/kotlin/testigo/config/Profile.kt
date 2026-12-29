@@ -54,11 +54,15 @@ enum class NetworkFormat(val cliName: String, val label: String) {
     }
 }
 
-/** Cómo se captura el tráfico de red. `mitm` llega en v2. */
+/** Cómo se captura el tráfico de red. */
 @Serializable
 enum class NetworkMode(val cliName: String) {
     @SerialName("chucker")
     CHUCKER("chucker"),
+
+    /** testigo lee el tráfico del dispositivo con un proxy en esta máquina: la app no necesita ninguna librería. */
+    @SerialName("proxy")
+    PROXY("proxy"),
 
     @SerialName("none")
     NONE("none"),

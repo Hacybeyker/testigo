@@ -1,5 +1,7 @@
 package testigo.network
 
+import java.net.URLDecoder
+
 /**
  * La URL de una llamada tal como la guarda Chucker: decodificada. Escrita tal cual, un cliente HTTP la rechazaría o mandaría
  * otra cosa. OkHttp lee un `+` de la query como espacio, así que uno que quedó era `%2B`, y un `%` era `%25`. Lo único que no
@@ -19,9 +21,16 @@ internal object ChuckerUrl {
         return origin + percent(path, PATH_ENCODED) + if (query.isEmpty()) "" else "?" + percent(query, QUERY_ENCODED)
     }
 
-    /** Los parámetros de la query, en orden. Ya vienen decodificados: hacerlo otra vez cambiaría un `+` o un `%`. */
-    fun parameters(url: String): List<Pair<String, String>> =
-        url.substringAfter('?', "").split('&').filter { it.isNotEmpty() }.map { it.substringBefore('=') to it.substringAfter('=', "") }
+    /**
+     * Los parámetros de la query, en orden. Los de Chucker ya vienen decodificados: hacerlo otra vez cambiaría un `+` o un `%`.
+     * [decode]: para una URL tal como viajó.
+     */
+    fun parameters(url: String, decode: Boolean = false): List<Pair<String, String>> =
+        url.substringAfter('?', "").let { if (decode) it.substringBefore('#') else it }.split('&').filter { it.isNotEmpty() }
+            .map { it.substringBefore('=') to it.substringAfter('=', "") }
+            .map { (name, value) -> if (decode) decoded(name) to decoded(value) else name to value }
+
+    private fun decoded(text: String): String = runCatching { URLDecoder.decode(text, Charsets.UTF_8) }.getOrDefault(text)
 
     private fun percent(text: String, encoded: String): String = buildString {
         text.toByteArray().forEach { byte ->

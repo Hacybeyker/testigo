@@ -14,6 +14,8 @@ data class NetworkSummary(
     val alerts: List<Alert> = emptyList(),
     /** Las que seguían en curso cuando terminó el flow. */
     val pending: Int = 0,
+    /** Con el proxy: a dónde llamó la app sin que se pudiera leer. */
+    val unread: List<UnreadHost> = emptyList(),
 ) {
     /** Una llamada con error (status ≥ 400 o error de red), lenta o sin terminar. Path sin query. */
     data class Alert(
@@ -92,6 +94,7 @@ data class NetworkSummary(
                 "pending" to it.pending,
             )
         },
+        "unread" to unread.map { mapOf("host" to it.host, "connections" to it.connections, "reason" to it.reason) },
     )
 
     companion object {
@@ -106,10 +109,9 @@ data class NetworkSummary(
          * Con [hosts] vacío entran todas las llamadas; si no, solo las de esos dominios y sus subdominios.
          * Falla: error de red o status ≥ 400. Lenta: dura [slowMs] o más.
          */
-        fun of(transactions: List<ChuckerTransaction>, hosts: List<String>, slowMs: Long): NetworkSummary {
-            val selected = transactions.filter { t ->
-                hosts.isEmpty() || hosts.any { h -> t.host.equals(h, ignoreCase = true) || t.host?.endsWith(".$h", ignoreCase = true) == true }
-            }
+        fun of(transactions: List<NetworkTransaction>, hosts: List<String>, slowMs: Long): NetworkSummary {
+            val filter = HostFilter(hosts)
+            val selected = transactions.filter { filter.accepts(it.host) }
             val endpoints = selected
                 .groupBy { Triple(it.method ?: "GET", it.host.orEmpty(), (it.path ?: "").substringBefore('?')) }
                 .map { (key, calls) ->

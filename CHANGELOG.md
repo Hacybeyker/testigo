@@ -6,6 +6,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 
 ### Agregado
 
+- La red sin Chucker: con `--network proxy`, o `network.capture: proxy` en `testigo.yaml`, `testigo` lee las llamadas él mismo, con un proxy local, y la app no necesita ninguna librería. En un emulador con `adb root` sirve cualquier build; en un teléfono, el build de debug tiene que aceptar certificados del usuario. Lo que no se pudo leer, por ejemplo por certificate pinning, queda dicho con su motivo. `testigo init` lo ofrece si el build no trae Chucker, y `testigo doctor` dice qué falta.
 - Si un flow supera el tiempo máximo, `timeout.png` muestra la pantalla de ese momento, en cualquier perfil. Antes, sin video, no quedaba ninguna imagen. En `metadata.json` es `timeout_screenshot`.
 - En `network.txt`, cada llamada que falló termina con un `curl` listo para pegar en la terminal, con su método, headers y body. Con `--redact` sale enmascarado.
 - Cuando el leak scan encuentra algo (código 4), la consola y `summary.md` dicen la línea exacta de `redact` que falta en `testigo.yaml`. Si `redact` ya lo cubría y no lo reconoció ahí, la consola lo dice en vez de mandarte a cambiar la configuración.

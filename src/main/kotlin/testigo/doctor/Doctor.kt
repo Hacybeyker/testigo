@@ -18,7 +18,11 @@ import testigo.artifact.DebugKeystore
 import testigo.artifact.NativeLibs
 import testigo.config.EnvFile
 import testigo.config.LoadedProject
+import testigo.artifact.UserCertificates
 import testigo.config.NetworkMode
+import testigo.network.proxy.ProxyDevice
+import testigo.network.proxy.ProxySession
+import testigo.preflight.TestigoHome
 import testigo.config.ProjectConfig
 import testigo.config.ProjectLocator
 import testigo.maestro.FlowDiscovery
@@ -324,7 +328,7 @@ class Doctor(
             )
         }
         val config = project.config
-        val chucker = config.network.capture != NetworkMode.NONE
+        val chucker = config.network.capture == null || config.network.capture == NetworkMode.CHUCKER
         val checks = mutableListOf<Check>()
         checks += flows(project)
         val (buildCheck, app) = build(project)
@@ -335,7 +339,7 @@ class Doctor(
         val packageName = app?.packageName ?: config.app.packageName.takeIf { it != "auto" }
         val installed = installed(packageName, app).also { checks += it.first }.second
         val files = runAs(packageName, installed, chucker).also { checks += it.first }.second
-        checks += chuckerDb(packageName, files, chucker, config.network.chuckerDb)
+        checks += if (config.network.capture == NetworkMode.PROXY) proxy(app, config.network.hosts) else chuckerDb(packageName, files, chucker, config.network.chuckerDb)
         envCheck?.let { checks += it }
         gitignore(project)?.let { checks += it }
         return DoctorSection("Proyecto · ${project.file.displayFrom(cwd)}", checks)
@@ -410,12 +414,12 @@ class Doctor(
                 "Corrige app.package o app.artifact.",
             ) to app
         }
-        if (!app.debuggable && project.config.network.capture != NetworkMode.NONE) {
+        if (!app.debuggable && (project.config.network.capture ?: NetworkMode.CHUCKER) == NetworkMode.CHUCKER) {
             return Check(
                 "Build",
                 CheckStatus.WARN,
                 "${app.label} · no es debuggable",
-                "Sin run-as, la red solo se lee con adb root (emulador sin Play Store). Para la red, usa un build debuggable, de cualquier build type.",
+                "Sin run-as, la base de Chucker solo se lee con adb root (emulador sin Play Store). Para la red, usa un build debuggable, de cualquier build type.",
             ) to app
         }
         val debuggable = if (app.debuggable) "debuggable" else "no debuggable"
@@ -557,6 +561,52 @@ class Doctor(
         }
         val status = if (chucker) CheckStatus.FAIL else CheckStatus.WARN
         return Check("run-as", status, "falla: $reason", fix + if (chucker) "" else " Solo hace falta para la red con Chucker.") to null
+    }
+
+    /** `network.capture: proxy`: si la app le va a creer al certificado de testigo en este dispositivo. */
+    private fun proxy(app: ArtifactInfo?, hosts: List<String>): Check {
+        val adb = adb
+        val serial = deviceInfo?.serial
+        if (adb == null || serial == null) return Check("Proxy", CheckStatus.SKIP, "sin revisar: no hay dispositivo")
+        val (root, emulator) = try {
+            ProxyDevice.of(adb, serial)
+        } catch (e: TestigoException) {
+            return Check("Proxy", CheckStatus.WARN, "no pude consultar el dispositivo: ${e.message}")
+        }
+        if (!emulator && hosts.isEmpty()) {
+            return Check(
+                "Proxy",
+                CheckStatus.WARN,
+                "falta network.hosts: en un teléfono solo se leen esos dominios",
+                "Escribe en $configName los dominios de tu backend, por ejemplo hosts: [api.qa.miempresa.com].",
+            )
+        }
+        if (root) return Check("Proxy", CheckStatus.OK, "adbd corre como root: lee HTTPS de cualquier build")
+        val rootHint = if (emulator) " O, en un emulador sin Play Store, ejecuta adb -s $serial root." else ""
+        if (app != null && UserCertificates.accepted(app.artifact.path) == false) {
+            return Check(
+                "Proxy",
+                CheckStatus.WARN,
+                "el build no acepta certificados instalados por el usuario: de HTTPS solo se ven los dominios",
+                "Agrega network_security_config al build de debug (docs/USO.md, «Red sin Chucker»).$rootHint",
+            )
+        }
+        val testigoHome = TestigoHome.dir(env, home)
+        return when (ProxySession.knownDevice(testigoHome, serial)) {
+            true -> Check("Proxy", CheckStatus.OK, "ya leyó HTTPS en este dispositivo")
+            false -> Check(
+                "Proxy",
+                CheckStatus.WARN,
+                "todavía no leyó HTTPS en este dispositivo: hace falta instalarle el certificado de testigo, una vez",
+                "adb -s $serial push ${tilde(ProxySession.certificate(testigoHome))} /sdcard/Download/ y, en Ajustes, Instalar un certificado → Certificado CA (docs/USO.md, «Red sin Chucker»).$rootHint",
+            )
+            null -> Check(
+                "Proxy",
+                CheckStatus.WARN,
+                "el certificado de testigo se crea en la primera corrida con red",
+                "Después hay que instalarlo en el dispositivo, una vez: testigo run dice cómo.$rootHint",
+            )
+        }
     }
 
     private fun chuckerDb(packageName: String?, app: AppFiles?, chucker: Boolean, configured: String): Check {

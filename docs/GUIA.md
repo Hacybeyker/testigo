@@ -38,7 +38,7 @@ Cuando ejecutas `testigo run` desde la carpeta de la suite:
 1. Lee `testigo.yaml` y revisa que los flows cumplan la política local-only.
 2. Instala el build en el dispositivo, solo si cambió.
 3. Ejecuta cada flow con Maestro, uno por uno, mientras graba la pantalla y el logcat.
-4. Al terminar cada flow, copia la base de Chucker de la app para sacar los requests y responses.
+4. Al terminar cada flow, saca los requests y responses de la base de Chucker de la app, o del proxy de `testigo` si la app no trae Chucker.
 5. Escribe todo en `evidence/` y un `summary.md` para pegar en el PR o el ticket.
 
 Nada de tu app sale de tu máquina: el runner solo habla con el dispositivo por adb y con `localhost`. Solo usan internet el instalador, para bajar `testigo` de sus releases en GitHub, y `testigo setup`, para descargar herramientas oficiales cuando lo confirmas.
@@ -243,7 +243,8 @@ testigo setup --check    # todo en ✔
 | Para | Qué necesita el build |
 | --- | --- |
 | Instalarlo y correr los flows | Un APK firmado, o un AAB: `testigo` lo convierte y lo firma con `app.signing` o con tu debug key. |
-| Capturar la red | La librería de Chucker (no `library-no-op`) en el `OkHttpClient` de la app, y que el build sea *debuggable*, para leer su base con `run-as`. Sin *debuggable*, solo en un emulador sin Play Store y con `adb root`. |
+| Capturar la red con Chucker | La librería de Chucker (no `library-no-op`) en el `OkHttpClient` de la app, y que el build sea *debuggable*, para leer su base con `run-as`. Sin *debuggable*, solo en un emulador sin Play Store y con `adb root`. |
+| Capturar la red sin Chucker | En un emulador sin Play Store, con `adb root`, nada. En un teléfono, un archivo XML en el build de debug ([abajo](#capturar-la-red-sin-chucker)). |
 | Que el video y las capturas no salgan en negro | Pantallas sin `FLAG_SECURE`: Android las oculta en cualquier grabación. El flow igual corre. |
 | Seleccionar por `id` en Compose | `Modifier.semantics { testTagsAsResourceId = true }` en la raíz, para que Maestro vea los `testTag` como ids. |
 | Correr en un emulador | Que la app no se cierre al detectar un emulador, root o la depuración. |
@@ -284,7 +285,20 @@ val client = OkHttpClient.Builder()
 
 Con `addInterceptor`, Chucker ve el request tal como lo arma la app hasta ese punto: si va antes del interceptor de autenticación, el header `Authorization` no aparece. Con `addNetworkInterceptor` ve lo que realmente sale por la red.
 
-Si la app no usa OkHttp (por ejemplo Flutter) o no puede llevar Chucker, igual tienes video, logs y el reporte de Maestro: pon `network.capture: none` en `testigo.yaml`.
+### Capturar la red sin Chucker
+
+Si la app no usa OkHttp, o el equipo no quiere sumarle una librería, `testigo` puede leer la red por su cuenta: el tráfico del dispositivo pasa por un proxy que abre en tu máquina durante cada flow. En `testigo.yaml`:
+
+```yaml
+network:
+  capture: proxy
+  hosts: [api.qa.miempresa.com]   # en un teléfono es obligatorio: solo se leen estos dominios
+```
+
+- **En un emulador sin Play Store** (imagen *Google APIs*), corre `adb root` después de arrancarlo. No hay que cambiar nada en la app.
+- **En un teléfono**, el build de debug tiene que aceptar certificados instalados por el usuario, con un XML y sin dependencias, y el certificado de `testigo` se instala una vez en el dispositivo.
+
+Los dos archivos, los pasos y lo que no se puede leer (certificate pinning, Flutter por defecto) están en la [guía de uso](USO.md#red-sin-chucker). `testigo doctor` dice qué falta. Sin red, con `network.capture: none`, igual tienes video, logs y el reporte de Maestro.
 
 ### Generar el APK o el AAB
 
@@ -326,7 +340,7 @@ cd ~/proyectos/MiApp-e2e
 testigo init
 ```
 
-`testigo init` busca los builds de Gradle que hay cerca (en esta carpeta y en las carpetas de al lado, como `../MiApp/app/build/outputs`) y pregunta cuál vas a probar. También puedes escribir otra ruta, o dejarla pendiente: `testigo run` la pide después. Del build lee el package de la app y si trae Chucker.
+`testigo init` busca los builds de Gradle que hay cerca (en esta carpeta y en las carpetas de al lado, como `../MiApp/app/build/outputs`) y pregunta cuál vas a probar. También puedes escribir otra ruta, o dejarla pendiente: `testigo run` la pide después. Del build lee el package de la app y si trae Chucker; si no lo trae, pregunta si capturas la red con el proxy de `testigo` o sin red.
 
 ```
 App que vas a probar (APK o AAB) · builds encontrados cerca de esta carpeta
@@ -373,7 +387,7 @@ defaults:
   profile: dev                    # qué capturar sin flags: smoke, dev o evidencia
 
 network:
-  capture: chucker                # la red sale de Chucker; none si la app no lo trae
+  capture: chucker                # la red sale de Chucker; proxy la lee testigo, sin Chucker; none, sin red
   format: txt                     # txt, har o ambos
   hosts: []                       # tu backend de QA, por ejemplo [api.qa.miempresa.com]
 
@@ -629,7 +643,7 @@ testigo doctor && testigo run --ci --profile smoke
 
 **¿Puedo probar varias apps?** Sí: una suite, con su `testigo.yaml`, por app. El mismo CLI sirve para todas.
 
-**¿Funciona sin Chucker?** Sí, con `network.capture: none`: tienes video, logs y el reporte de Maestro, pero no los requests.
+**¿Funciona sin Chucker?** Sí. Con `network.capture: proxy`, `testigo` lee la red sin ninguna librería en la app ([sección 4](#capturar-la-red-sin-chucker)). Con `none`, tienes video, logs y el reporte de Maestro, pero no los requests.
 
 **¿Se pierde algo si un flow falla?** No. La evidencia se guarda igual, y los demás flows siguen corriendo.
 
@@ -654,7 +668,9 @@ testigo doctor && testigo run --ci --profile smoke
 | `No pude modificar ~/.zshrc` | Carga el entorno a mano con `. ~/.testigo/env.sh` ([sección 3](#si-tu-empresa-restringe-la-máquina)). |
 | `La app no existe` | Genera el build con Gradle o corrige `app.artifact`. |
 | `run-as … not debuggable` | Usa un build *debuggable*, de cualquier build type. En un emulador sin Play Store también sirve `adb root`. |
-| `la app no tiene base de Chucker` | Revisa que el build traiga Chucker y que la app haya hecho alguna llamada. |
+| `la app no tiene base de Chucker` | Revisa que el build traiga Chucker y que la app haya hecho alguna llamada. Si no lo trae, usa `--network proxy`. |
+| `la app no aceptó el certificado de testigo` | Falta instalarlo en el dispositivo, o la app usa certificate pinning: [Red sin Chucker](USO.md#red-sin-chucker). |
+| `ninguna llamada pasó por el proxy` | La app no llamó a nada, o no usa el proxy del sistema (Flutter por defecto). |
 | `tiene otra firma` | La app instalada se firmó con otra llave: confirma la desinstalación (borra sus datos), o define `app.signing` con la llave del equipo. |
 | `No hay con qué firmar los APKs … AAB` | Crea la debug key con `testigo setup`, o define `app.signing`. |
 | `la política local-only bloqueó la corrida` | `testigo run --dry-run` dice qué flow, en qué línea y qué regla. |

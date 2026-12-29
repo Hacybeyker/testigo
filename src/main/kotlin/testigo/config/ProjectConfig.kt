@@ -61,7 +61,7 @@ data class DefaultsConfig(
 
 @Serializable
 data class NetworkConfig(
-    /** Cómo capturar la red cuando el perfil la pide. `none` = la app no trae Chucker. */
+    /** Cómo capturar la red cuando el perfil la pide: desde Chucker, con el proxy de testigo o nada. */
     val capture: NetworkMode? = null,
     /** `txt` (por defecto), `har` o `ambos`. */
     val format: NetworkFormat? = null,

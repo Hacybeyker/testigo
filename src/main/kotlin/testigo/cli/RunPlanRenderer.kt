@@ -132,7 +132,7 @@ object RunPlanRenderer {
         if (detail.source == row.source || detail.source == Source.DEFAULT) "" else " (${detail.source.label})"
 
     private fun networkLabel(plan: RunPlan): String = when (plan.network.value) {
-        NetworkMode.CHUCKER -> "chucker · ${plan.networkFormat.value.label}${ownSource(plan.networkFormat, plan.network)}"
+        NetworkMode.CHUCKER, NetworkMode.PROXY -> "${plan.network.value.cliName} · ${plan.networkFormat.value.label}${ownSource(plan.networkFormat, plan.network)}"
         NetworkMode.NONE -> "no"
     }
 

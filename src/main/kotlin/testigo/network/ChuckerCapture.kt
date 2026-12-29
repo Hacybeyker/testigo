@@ -1,6 +1,5 @@
 package testigo.network
 
-import testigo.BuildInfo
 import testigo.android.AppFiles
 import testigo.config.NetworkFormat
 import testigo.process.BinaryOutput
@@ -8,13 +7,11 @@ import testigo.process.Cleanup
 import testigo.process.CommandRunner
 import testigo.redact.RawEvidence
 import testigo.redact.Redactor
-import testigo.util.Json
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.listDirectoryEntries
-import kotlin.io.path.writeText
 import kotlin.time.Duration.Companion.seconds
 
 /** Lo que quedó de la red de un flow. [note] explica por qué no hay HAR, si no lo hay. */
@@ -58,17 +55,18 @@ class ChuckerCapture(
     private val packageName: String,
     /** `auto` o el nombre del archivo, como `chucker.db`. */
     private val database: String,
-    private val hosts: List<String>,
-    private val slowMs: Long,
+    hosts: List<String>,
+    slowMs: Long,
     private val keepRaw: Boolean,
     private val runner: CommandRunner,
-    private val format: NetworkFormat = NetworkFormat.DEFAULT,
+    format: NetworkFormat = NetworkFormat.DEFAULT,
     /** Ejecuta un comando y guarda su salida binaria en el archivo. true si terminó bien. */
     private val copy: (List<String>, Path) -> Boolean = { command, target -> BinaryOutput.save(command, target) },
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
     /** La hora de esta máquina, para medir el desfase con el reloj del dispositivo. */
     private val hostClock: () -> Long = System::currentTimeMillis,
 ) : NetworkCollector {
+    private val files = NetworkFiles(hosts, slowMs, format)
     private var since: Long? = null
     private var clock: ClockOffset? = null
 
@@ -96,8 +94,8 @@ class ChuckerCapture(
         if (!listing.ok && !noFolder) {
             return NetworkOutcome(note = "no se pudo listar databases/ de $packageName con ${app.mode.label}: ${listing.output.lines().first()}")
         }
-        val files = if (noFolder) emptyList() else listing.stdout.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        val name = databaseName(files, database) ?: return NetworkOutcome(note = missingDatabase(files, database))
+        val found = if (noFolder) emptyList() else listing.stdout.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val name = databaseName(found, database) ?: return NetworkOutcome(note = missingDatabase(found, database))
 
         waitUntilStable(app, name)
         val raw = Files.createTempDirectory("testigo-chucker-")
@@ -107,31 +105,17 @@ class ChuckerCapture(
             raw.deleteIfExists()
         }
         try {
-            listOf(name, "$name-wal", "$name-shm").filter { it in files }.forEach { file ->
+            listOf(name, "$name-wal", "$name-shm").filter { it in found }.forEach { file ->
                 val target = raw.resolve(file)
                 if (!copy(adb("exec-out") + app.command("cat", app.path("databases/$file")), target)) target.deleteIfExists()
             }
             if (!raw.resolve(name).isRegularFile()) return NetworkOutcome(note = "no se pudo copiar la base de Chucker con ${app.mode.label}")
 
-            val transactions = ChuckerDatabase.read(raw.resolve(name), since).map { it.redacted(redactor) }
-            val summary = NetworkSummary.of(transactions, hosts.map(redactor::text), slowMs)
-            val har = if (format.har) {
-                dir.resolve("network.har").also { it.writeText(Json.write(Har.build(transactions, BuildInfo.VERSION))) }
-            } else {
-                null
+            val transactions = ChuckerDatabase.read(raw.resolve(name), since)
+            val note = if (since == null) "no se pudo leer la hora del dispositivo: puede haber llamadas de flows anteriores" else null
+            return files.write(dir, transactions, redactor, NetworkSource.CHUCKER, clock, note).also {
+                raw.listDirectoryEntries().forEach { RawEvidence.keepOrDelete(it, dir, it.fileName.toString(), keepRaw) }
             }
-            val text = if (format.text) {
-                dir.resolve("network.txt").also { it.writeText(NetworkText.render(transactions, summary, redactor)) }
-            } else {
-                null
-            }
-            val summaryFile = dir.resolve("network-summary.json").also { it.writeText(Json.write(summary.toJson())) }
-            val note = if (since == null) "no se pudo leer la hora del dispositivo: el HAR puede traer llamadas de flows anteriores" else null
-            raw.listDirectoryEntries().forEach { RawEvidence.keepOrDelete(it, dir, it.fileName.toString(), keepRaw) }
-            val calls = transactions.mapIndexedNotNull { index, t ->
-                t.requestDate?.let { NetworkCall(index + 1, t.method ?: "?", (t.path ?: "").substringBefore('?'), t.responseCode, t.durationMs, it, t.failed, t.pending) }
-            }
-            return NetworkOutcome(har, text, summaryFile, summary, note, summary.alertLines(), calls = calls, clock = clock)
         } catch (e: java.sql.SQLException) {
             return NetworkOutcome(note = "no se pudo leer la base de Chucker: ${e.message}")
         } finally {
@@ -181,7 +165,7 @@ class ChuckerCapture(
             return if (configured != "auto" && found.isNotEmpty()) {
                 "la app no tiene la base $configured (network.chucker_db); la de Chucker es ${found.joinToString(" o ")}: corrige la clave o déjala en auto"
             } else {
-                "la app no tiene base de Chucker (¿este build trae Chucker?, ¿hizo alguna llamada?)"
+                "la app no tiene base de Chucker (¿hizo alguna llamada? Si este build no trae Chucker, captura la red con --network proxy)"
             }
         }
     }

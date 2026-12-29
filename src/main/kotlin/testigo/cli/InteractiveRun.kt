@@ -117,7 +117,7 @@ class InteractiveRun(
 
     private enum class Capture(val label: String, val detail: String) {
         VIDEO("Video", "graba la pantalla de cada flow"),
-        NETWORK("Red", "requests y responses del backend, desde Chucker"),
+        NETWORK("Red", "requests y responses del backend"),
         LOGS("Logs", "logcat de la app y crashes"),
     }
 
@@ -128,7 +128,7 @@ class InteractiveRun(
         options.copy(
             record = Capture.VIDEO in captured,
             network = if (networkAvailable(project)) {
-                if (Capture.NETWORK in captured) NetworkMode.CHUCKER else NetworkMode.NONE
+                if (Capture.NETWORK in captured) mode(options, project) else NetworkMode.NONE
             } else {
                 options.network
             },
@@ -171,13 +171,17 @@ class InteractiveRun(
     private fun profileOf(answers: RunOptions, project: LoadedProject): Profile? {
         val record = answers.record ?: return null
         val logs = answers.logs ?: return null
-        val network = answers.network == NetworkMode.CHUCKER
+        val network = answers.network != null && answers.network != NetworkMode.NONE
         return Profile.entries.firstOrNull { profile ->
             profile.record == record && profile.logs == logs && (!networkAvailable(project) || profile.captureNetwork == network)
         }
     }
 
-    /** `network.capture: none` en `testigo.yaml`: la app no trae Chucker, así que la red no se ofrece. */
+    /** De dónde sale la red si se elige: lo que diga `--network`, `testigo.yaml` o, sin nada, Chucker. */
+    private fun mode(options: RunOptions, project: LoadedProject): NetworkMode =
+        listOf(options.network, project.config.network.capture).firstOrNull { it != null && it != NetworkMode.NONE } ?: NetworkMode.CHUCKER
+
+    /** `network.capture: none` en `testigo.yaml`: la red no se ofrece. */
     private fun networkAvailable(project: LoadedProject) = project.config.network.capture != NetworkMode.NONE
 
     /** Parte de lo que piden los flags y, si no, el perfil de `testigo.yaml` (o `dev`). */
@@ -185,13 +189,14 @@ class InteractiveRun(
         val profile = project.config.defaults.profile ?: Profile.DEFAULT
         val offered = Capture.entries.filter { it != Capture.NETWORK || networkAvailable(project) }
         val width = offered.maxOf { it.label.length } + 3
+        val source = if (mode(options, project) == NetworkMode.PROXY) ", con el proxy de testigo" else ", desde Chucker"
         val choices = offered.map { capture ->
             val selected = when (capture) {
                 Capture.VIDEO -> options.record ?: profile.record
-                Capture.NETWORK -> options.network?.let { it == NetworkMode.CHUCKER } ?: profile.captureNetwork
+                Capture.NETWORK -> options.network?.let { it != NetworkMode.NONE } ?: profile.captureNetwork
                 Capture.LOGS -> options.logs ?: profile.logs
             }
-            Choice(capture.label.padEnd(width) + capture.detail, selected)
+            Choice(capture.label.padEnd(width) + capture.detail + if (capture == Capture.NETWORK) source else "", selected)
         }
         val picked = asker.many("Qué capturar en cada flow", choices) ?: throw Cancelled()
         val captured = picked.map { offered[it] }.toSet()

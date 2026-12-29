@@ -17,19 +17,20 @@ object NetworkText {
     private const val SEPARATOR = "────────────────────────────────────────────────────────────"
 
     fun render(
-        transactions: List<ChuckerTransaction>,
+        transactions: List<NetworkTransaction>,
         summary: NetworkSummary,
         /** El que sanitizó [transactions]. */
         redactor: Redactor,
         zone: ZoneId = ZoneId.systemDefault(),
+        source: NetworkSource = NetworkSource.CHUCKER,
     ): String = buildString {
         appendLine("${transactions.size} llamadas · ${summary.failed} con error · ${summary.slow} lentas (≥ ${summary.slowMs} ms)" + summary.pendingNote())
         if (summary.hosts.isNotEmpty()) appendLine("Resumen de: ${summary.hosts.joinToString(", ")}")
         appendLine(
             if (redactor.active) {
-                "Hora del dispositivo. Datos sensibles como *** y valores de las variables de los flows como ****."
+                "${source.clock} Datos sensibles como *** y valores de las variables de los flows como ****."
             } else {
-                "Hora del dispositivo. Sin sanitizar: headers y bodies tal como los guardó Chucker."
+                "${source.clock} Sin sanitizar: headers y bodies ${source.raw}."
             },
         )
         transactions.forEachIndexed { index, t ->
@@ -54,6 +55,11 @@ object NetworkText {
             )
             // Con un body raro, el leak scan puede ver algo en el curl que arriba no: un extra no debe dejar la evidencia no apta.
             if (t.failed || t.pending) Curl.of(t)?.takeIf { !redactor.active || redactor.leaks(it.command).isEmpty() }?.let { curl(it, redactor.active) }
+        }
+        if (summary.unread.isNotEmpty()) {
+            appendLine()
+            appendLine(SEPARATOR)
+            summary.unread.forEach { appendLine("Sin leer: ${it.connections} ${if (it.connections == 1L) "conexión" else "conexiones"} a ${it.host} · ${it.reason}") }
         }
     }.trimEnd() + "\n"
 
@@ -80,7 +86,7 @@ object NetworkText {
     private fun body(text: String?, contentType: String?, encoded: Boolean, image: Boolean): List<String> =
         when {
             image -> listOf("(imagen: no se incluye)")
-            encoded -> listOf("(binario: Chucker no lo guarda como texto)")
+            encoded -> listOf("(binario: no se guarda como texto)")
             text.isNullOrEmpty() -> listOf("(vacío)")
             else -> {
                 val looksJson = contentType?.contains("json", ignoreCase = true) == true || text.trimStart().firstOrNull() in setOf('{', '[')

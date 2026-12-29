@@ -68,7 +68,7 @@ Lo que tiene una sola opción no se pregunta. Si la terminal no permite listas d
 | --- | --- | --- | --- |
 | `--record` / `--no-record` | — | según el perfil | Graba un video por flow con `screenrecord`, desde que empieza el flow hasta que termina, también si falla. |
 | `--video-bitrate` | 4 a 8 (Mbps) | `video.bitrate_mbps`; si no, 4 | Calidad del video. A 4 se lee bien; 8 es más nítido y pesa el doble. |
-| `--network` | `chucker`, `none` | según el perfil y `network.capture` | Captura las llamadas al backend leyendo la base de Chucker de la app. `none` si la app no trae Chucker. |
+| `--network` | `chucker`, `proxy`, `none` | según el perfil y `network.capture`; si no, `chucker` | De dónde salen las llamadas al backend. `chucker`: de la base de Chucker de la app. `proxy`: las lee `testigo`, sin ninguna librería en la app (ver [Red sin Chucker](#red-sin-chucker)). `none`: sin red. |
 | `--network-format` | `txt`, `har`, `ambos` | `network.format`; si no, `txt` | `txt`: `network.txt`, legible con cualquier editor. `har`: `network.har` para Chrome DevTools, Charles o Proxyman. |
 | `--logs` / `--no-logs` | — | según el perfil | Guarda el logcat de la app y detecta crashes. Un crash hace fallar el flow. |
 
@@ -184,7 +184,7 @@ testigo init --app ../MiApp/app/build/outputs/apk/debug/app-debug.apk --network 
 | --- | --- | --- | --- |
 | `--dir` | carpeta | la actual | Dónde crear la suite. Se crea si no existe. |
 | `--app` | ruta a `.apk` o `.aab` | lo pregunta; sin terminal, queda pendiente | El build que va en `app.artifact`, relativo a `testigo.yaml`. Si está más de 3 carpetas hacia arriba, queda la ruta completa: cámbiala si compartes la suite. |
-| `--network` | `chucker`, `none` | se detecta en el build | `network.capture`. Sin build, lo pregunta; sin terminal, `none`. |
+| `--network` | `chucker`, `proxy`, `none` | `chucker` si el build lo trae; si no, lo pregunta | `network.capture`. Sin terminal y sin Chucker en el build, `none`. |
 
 | Archivo | Contenido |
 | --- | --- |
@@ -222,12 +222,13 @@ Qué revisa, y cuándo es un problema (✖) o un aviso (!):
 | Dispositivo | Conectado | no hay, no autorizó la depuración, está offline o hay varios sin `--device` | — |
 | | Xiaomi (solo MIUI o HyperOS) | — | «Instalar vía USB» está apagado o no se pudo leer: el teléfono pide confirmar cada instalación, también la del driver de Maestro en cada corrida, y sin confirmar falla con `INSTALL_FAILED_USER_RESTRICTED` |
 | Proyecto | Flows | no existe la carpeta de `flows`, un flow viola la política local-only o un archivo no tiene la forma que Maestro exige | no hay flows o un header no se puede leer |
-| | Build | `app.artifact` no existe o no se puede leer, o el package no coincide con `app.package` | `testigo.yaml` no define `app.artifact`, o el build no es debuggable y se usa la red |
+| | Build | `app.artifact` no existe o no se puede leer, o el package no coincide con `app.package` | `testigo.yaml` no define `app.artifact`, o el build no es debuggable y la red sale de Chucker |
 | | Firma (solo AAB) | no hay `app.signing` ni `~/.android/debug.keystore`, o no existe el keystore de `app.signing` | la variable de `app.signing.password_env` no está en `.env.testigo` ni en el entorno |
 | | 16 KB (solo si el dispositivo usa páginas de 16 KB) | — | alguna lib nativa (`.so`) de la ABI del dispositivo no está alineada a 16 KB: Android muestra «Android App Compatibility» sobre la app y `clearState` lo vuelve a mostrar en cada flow. Revisa los segmentos `LOAD` del ELF y, con la lib sin comprimir, dónde empieza dentro del APK; en un AAB, la alineación que pide su configuración |
 | | Instalada | — | la app todavía no está en el dispositivo (`testigo run` la instala) |
-| | run-as | falla, adbd no corre como root y la red usa Chucker | falla con `network.capture: none` |
+| | run-as | falla, adbd no corre como root y la red usa Chucker | falla con `network.capture: none` o `proxy` |
 | | Chucker | no se puede copiar, o la tabla `transactions` no tiene el esquema de Chucker 4.x | todavía no hay base: la app no hizo ninguna llamada, o no se abrió desde que se instaló |
+| | Proxy (en lugar de Chucker, con `network.capture: proxy`) | — | el build no acepta certificados del usuario, el de `testigo` todavía no se usó en ese dispositivo, o falta `network.hosts` en un teléfono |
 | | .env.testigo (solo si hay algo que decir) | una línea no es `CLAVE=valor`: `testigo run` termina con código 2 | un valor sin comillas tiene un `#` que parece un comentario, o trae un `${…}`, que Maestro ejecuta |
 | | .gitignore | — | la suite está en git y `.env.testigo` no está ignorado, o ya está versionado |
 
@@ -315,7 +316,7 @@ video:
   bitrate_mbps: 4                # de 4 a 8
 
 network:
-  capture: chucker               # chucker | none (la app no trae Chucker)
+  capture: chucker               # chucker | proxy (la lee testigo, sin librería en la app) | none
   format: txt                    # txt | har | ambos
   chucker_db: auto               # auto: se detecta; o el nombre del archivo, como chucker.db
   hosts:                         # dominios del backend que entran al resumen y a las alertas
@@ -347,10 +348,10 @@ evidence:
 | `defaults.profile` | `dev` | Perfil por defecto. |
 | `defaults.flow_timeout_s` | 600 | Tiempo máximo de cada flow, de 30 a 3600 segundos. |
 | `video.bitrate_mbps` | 4 | Calidad del video, de 4 a 8 Mbps. |
-| `network.capture` | según el perfil | `none` apaga la red aunque el perfil la pida. |
+| `network.capture` | `chucker` | De dónde sale la red cuando el perfil la pide: `chucker`, `proxy` o `none`, que la apaga. |
 | `network.format` | `txt` | Formato de la red: `txt`, `har` o `ambos`. |
 | `network.chucker_db` | `auto` | Nombre de la base de Chucker en `databases/` de la app. |
-| `network.hosts` | todos | Dominios del backend que cuentan para el resumen y las alertas; incluye subdominios. |
+| `network.hosts` | todos | Dominios del backend que cuentan para el resumen y las alertas; incluye subdominios. Con `proxy`, además, los únicos que se leen. |
 | `alerts.slow_ms` | 3000 | Desde cuántos ms una llamada es lenta. |
 | `redact.enabled` | `false` | Sanitización y leak scan en cada corrida. |
 | `redact.presets` | los tres | Reglas genéricas: `base`, `pii`, `payments`. |
@@ -395,9 +396,11 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
 
 **Red (Chucker).** Al empezar cada flow se guarda la hora del dispositivo. Al terminar, el runner espera a que la base de Chucker deje de crecer, la copia con `adb exec-out run-as <pkg> cat` y toma solo las llamadas desde el inicio del flow, aunque el flow no use `clearState`. `run-as` necesita un build debuggable. Si no lo es, la base se puede leer igual cuando adbd ya corre como root: en un emulador con imagen Google APIs, ejecuta `adb root` antes de la corrida. El runner nunca lo ejecuta por su cuenta, porque reinicia adbd y cortaría la conexión.
 
-**Repetir una llamada.** En `network.txt`, cada llamada que falló (status ≥ 400 o sin respuesta), o que seguía en curso al terminar el flow, termina con un `curl` para pegarlo en la terminal y verla fuera de la app. Lleva el método, la URL, los headers y el body que guardó Chucker, menos los headers que calcula `curl` (`Host`, `Content-Length`). Chucker guarda la URL decodificada (así se lee en `network.txt`) y `testigo` la vuelve a codificar en el `curl` y en `network.har`; si un valor traía un `&` o un `/` codificado, revísalo: ahí ya no se distingue. `testigo` solo lo escribe, nunca lo ejecuta: al pegarlo, el request sale otra vez, así que piénsalo antes de repetir un `POST` que crea o paga algo. Si el body es binario, multipart, muy largo o Chucker lo guardó cortado, el título dice que falta. Con `--redact` sale enmascarado y hay que completar cada `***` y `****`; si el leak scan encontrara algo en el comando, no se escribe. `network.har` no lo lleva.
+**Red (proxy).** Con `--network proxy`, las llamadas las lee `testigo` mientras pasan. Ver [Red sin Chucker](#red-sin-chucker).
 
-**Red por paso.** Para saber qué llamadas disparó cada paso (por ejemplo, cuántas veces salió un `POST` desde un toque) sin partir el flow, `network-steps.txt` cruza los dos relojes. Maestro deja en `commands.json` la hora (de esta máquina) y la duración de cada paso; Chucker, la hora (del dispositivo) de cada request. Al empezar el flow, `testigo` mide el desfase entre los dos relojes con la hora de la máquina antes y después de preguntarle la suya al dispositivo, y lo resta. Cada llamada queda bajo el paso más profundo que corría cuando salió (el del subflow, no su `runFlow`); una que sale entre dos pasos, o pegada al borde por el error de los relojes, va al más cercano, y las que no caben en ninguno quedan en *Fuera de los pasos*. El archivo dice el desfase y su incertidumbre, no lleva headers, bodies ni query strings, y un `label` en el paso (`- tapOn: { text: "Confirmar", label: confirmar_pago }`) aparece entre corchetes para encontrarlo. Necesita Chucker y Maestro 2.x; sin alguno de los dos, el flow queda sin este archivo.
+**Repetir una llamada.** En `network.txt`, cada llamada que falló (status ≥ 400 o sin respuesta), o que seguía en curso al terminar el flow, termina con un `curl` para pegarlo en la terminal y verla fuera de la app. Lleva el método, la URL, los headers y el body que quedaron guardados, menos los headers que calcula `curl` (`Host`, `Content-Length`). Chucker guarda la URL decodificada (así se lee en `network.txt`) y `testigo` la vuelve a codificar en el `curl` y en `network.har`; si un valor traía un `&` o un `/` codificado, revísalo: ahí ya no se distingue. `testigo` solo lo escribe, nunca lo ejecuta: al pegarlo, el request sale otra vez, así que piénsalo antes de repetir un `POST` que crea o paga algo. Si el body es binario, multipart, muy largo o se guardó cortado, el título dice que falta. Con `--redact` sale enmascarado y hay que completar cada `***` y `****`; si el leak scan encontrara algo en el comando, no se escribe. `network.har` no lo lleva.
+
+**Red por paso.** Para saber qué llamadas disparó cada paso (por ejemplo, cuántas veces salió un `POST` desde un toque) sin partir el flow, `network-steps.txt` cruza los dos relojes. Maestro deja en `commands.json` la hora (de esta máquina) y la duración de cada paso; Chucker, la hora (del dispositivo) de cada request. Al empezar el flow, `testigo` mide el desfase entre los dos relojes con la hora de la máquina antes y después de preguntarle la suya al dispositivo, y lo resta. Cada llamada queda bajo el paso más profundo que corría cuando salió (el del subflow, no su `runFlow`); una que sale entre dos pasos, o pegada al borde por el error de los relojes, va al más cercano, y las que no caben en ninguno quedan en *Fuera de los pasos*. El archivo dice el desfase y su incertidumbre, no lleva headers, bodies ni query strings, y un `label` en el paso (`- tapOn: { text: "Confirmar", label: confirmar_pago }`) aparece entre corchetes para encontrarlo. Con `--network proxy` las dos horas son de esta máquina y no hay desfase. Necesita la red y Maestro 2.x; sin alguno de los dos, el flow queda sin este archivo.
 
 **`metadata.json`.** La salida para scripts. Los campos que hay siempre, salvo donde dice otra cosa; en una versión nueva se pueden sumar otros, no cambian estos:
 
@@ -422,6 +425,69 @@ Cada entrada de `flows`: `name`, `file`, `status` (`passed` o `failed`), `durati
 **Resumen.** Las alertas son las llamadas a `network.hosts` con status ≥ 400, sin respuesta (error de red), más lentas que `alerts.slow_ms` o que seguían en curso cuando terminó el flow, más los crashes. Las que seguían en curso salen como `sin terminar` y no cuentan como error: no se sabe cómo iban a terminar. Las iguales se agrupan con su cantidad. `summary.md` no lleva bodies ni query strings. El branch y el commit salen del repo de git del artefacto (el de la app) o, si no está en uno, del de la suite; solo se lee git local (`rev-parse` y `status`).
 
 El primer flow instala el driver de Maestro y los siguientes lo reutilizan. Si un flow falla, los demás igual se ejecutan.
+
+### Red sin Chucker
+
+`--network proxy`, o `network.capture: proxy` en `testigo.yaml`, captura la red sin ninguna librería en la app. Durante cada flow, el tráfico HTTP del dispositivo pasa por un proxy que `testigo` abre en esta máquina y sigue hacia el mismo servidor. Deja los mismos archivos que con Chucker: `network.txt`, `network.har`, `network-summary.json` y `network-steps.txt`, con la hora de esta máquina.
+
+**Para leer HTTPS, la app tiene que aceptar el certificado de `testigo`.** Hay dos formas:
+
+| | Emulador sin Play Store | Teléfono, o emulador con Play Store |
+| --- | --- | --- |
+| Cambios en la app | ninguno: sirve cualquier build, también `release` | un XML en el build de debug |
+| Qué se hace | `adb -s <serial> root`, después de cada arranque del emulador | instalar el certificado en el dispositivo, una sola vez |
+
+En el segundo caso, el build de debug lleva este archivo, que no agrega dependencias ni afecta al `release`:
+
+```xml
+<!-- app/src/debug/res/xml/network_security_config.xml -->
+<network-security-config>
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>
+```
+
+```xml
+<!-- app/src/debug/AndroidManifest.xml -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:networkSecurityConfig="@xml/network_security_config" />
+</manifest>
+```
+
+`debug-overrides` solo vale en un build debuggable. En Android 6 o anterior no hace falta. Después, instala el certificado:
+
+1. `adb -s <serial> push ~/.testigo/proxy/testigo-ca.crt /sdcard/Download/`. El archivo se crea en la primera corrida con `--network proxy`.
+2. En el dispositivo: Ajustes → Seguridad y privacidad → Más ajustes de seguridad y privacidad → Cifrado y credenciales → Instalar un certificado → Certificado CA → Instalar de todas formas, y elige `testigo-ca.crt` en Descargas. Los nombres cambian según la marca: busca «certificado CA» en Ajustes. Android puede pedir un bloqueo de pantalla.
+
+`testigo doctor` dice cuál de los dos pasos falta. Para quitarlo: en ese mismo menú, Credenciales de confianza → Usuario.
+
+**Qué se lee.** El proxy es de todo el dispositivo, no de una app:
+
+- Con `network.hosts`, solo esos dominios y sus subdominios. El resto pasa sin abrirse.
+- Sin `network.hosts`, en un emulador se lee todo menos los servicios de Google, que llaman todo el tiempo. En un teléfono no se lee nada, para no tocar tus otras apps: hay que escribir los dominios.
+
+**Qué no se puede leer.** Queda como `Sin leer` en `network.txt`, con su motivo, y en `unread` de `network-summary.json`:
+
+- Una app con certificate pinning, o a la que le falta uno de los pasos de arriba. La primera llamada a cada dominio falla, `testigo` deja de intentarlo con ese dominio en toda la corrida y las siguientes pasan sin leerse. Un cliente que no reintenta puede mostrar ese primer error en pantalla: con pinning, usa un build sin él.
+- Un build que no acepta certificados del usuario, sin root: no se intenta, para no romper ninguna llamada.
+- Una conexión que solo habla HTTP/2, como gRPC, o que pide un certificado de cliente.
+- Un servidor con un certificado que esta máquina no reconoce, como el de una CA interna. `testigo` siempre valida el del servidor.
+
+Y no pasa por el proxy, así que `testigo` no se entera: lo que ignora el proxy del sistema (Flutter por defecto, algunos SDK con sockets propios) y HTTP/3. Los mensajes de un WebSocket tampoco se guardan, solo su apertura.
+
+La app habla HTTP/1.1 con el proxy aunque el servidor ofrezca HTTP/2: los tiempos pueden variar un poco. Un servidor que no existe o no contesta le llega a la app como un error del proxy (`502` al conectar), no como `UnknownHostException`. Cada body se guarda hasta 250 000 caracteres.
+
+**Qué cambia en el dispositivo y en la máquina.**
+
+- El ajuste global `http_proxy` durante cada flow. Al terminar vuelve al valor que tenía. Lo devuelve el propio dispositivo cuando se cierra la conexión con `testigo`, así que también vuelve si la corrida se corta, con `kill -9` o si se desconecta el cable. Si el dispositivo se apaga a mitad de un flow, corre `adb shell settings put global http_proxy :0`.
+- Con adbd como root, el certificado se suma a los del sistema solo durante el flow, en memoria.
+- El certificado y su clave se crean en cada máquina, en `~/.testigo/proxy/`, con permisos solo para tu usuario. La clave nunca sale de ahí: no la compartas, porque con ella se puede leer el tráfico de un dispositivo que confíe en ese certificado. Para empezar de cero, borra la carpeta y vuelve a instalar el nuevo.
+- El proxy solo escucha en `127.0.0.1` y el dispositivo llega por `adb`: no abre nada hacia tu red.
+
+Si tu máquina sale a internet por un proxy, el de `HTTPS_PROXY`, `HTTP_PROXY` y `NO_PROXY` también se usa aquí.
 
 ### Repeticiones
 
@@ -471,7 +537,7 @@ Lo que no puede reconocer, y por eso tampoco avisa:
 ## Preflight: dispositivo y app
 
 - **Dispositivo:** el de `--device`, o el único conectado. Con más de uno, pide `--device` en vez de adivinar.
-- **App:** lee package, versión y si es debuggable con `aapt2` (APK) o con el `bundletool` incluido (AAB). Avisa si no es debuggable: sin eso no hay red.
+- **App:** lee package, versión y si es debuggable con `aapt2` (APK) o con el `bundletool` incluido (AAB). Avisa si no es debuggable: sin eso no se puede leer la base de Chucker.
 - **Instalación:** solo si cambió. Compara el SHA-256 del archivo con el que instaló el runner y con el `lastUpdateTime` del dispositivo, así que detecta builds con el mismo `versionCode` y apps instaladas a mano. Un AAB pasa por `bundletool build-apks` una sola vez por dispositivo y firma; el set de APKs queda en caché. Si cambia la llave, o el idioma o la pantalla del dispositivo, el mismo AAB se vuelve a instalar. Si el dispositivo todavía está arrancando, espera hasta 3 minutos antes de instalar.
 - **Firma de un AAB:** los APKs que genera `bundletool` se firman con `app.signing` o, sin eso, con la debug key de Android Studio (`~/.android/debug.keystore`). En una máquina que nunca compiló una app esa clave no existe: el runner lo dice antes de generar nada, y `testigo setup` la crea (o el comando `keytool` que muestra el mensaje).
 - **Firma distinta:** desinstalar borra los datos de la app, así que pregunta antes. Con `--ci` no pregunta y termina con código 2.
@@ -487,9 +553,9 @@ Un emulador que se reinicia solo, una pantalla que se apaga o un Maestro que se 
 - **Maestro de una corrida anterior:** si `testigo` murió sin poder limpiar (`kill -9`), su Maestro sigue tocando el dispositivo. La corrida siguiente lo cierra antes de empezar, lo dice, y borra la carpeta temporal con lo que esa corrida no llegó a sanitizar y el video que dejó en el dispositivo. El de una corrida que sigue en marcha no se toca.
 - **Logcat:** el buffer del dispositivo sube a 16 MiB mientras corre el flow y vuelve a su tamaño al terminar (cada buffer al suyo), para que una ráfaga de `adb shell input` no se coma líneas. Si la corrida se corta, los devuelve también: con Ctrl+C o si Maestro falla, al momento; si murió sin poder limpiar (`kill -9`), la corrida siguiente lo hace antes de empezar, junto con cerrar el `adb logcat` que quedó abierto. El de otra corrida en marcha sobre el mismo dispositivo no se toca, y los buffers los devuelve la última en salir. Solo se cierra el `adb -s <serial> logcat` que esa corrida lanzó, reconocido por cuándo arrancó y no solo por su pid, que el sistema reusa; y se borra el logcat crudo que esa corrida dejó en la carpeta temporal.
 
-`testigo` no cambia ajustes del dispositivo (no activa «mantener pantalla encendida» ni toca el tiempo de apagado). Si un flow espera mucho sin tocar la pantalla, el equipo puede apagarla: en un emulador, `adb shell svc power stayon true` y, si el emulador reporta que no está cargando, `adb shell dumpsys battery set ac 1` (se deshace con `dumpsys battery reset`).
+Fuera del proxy de [`--network proxy`](#red-sin-chucker), que vuelve a su valor, `testigo` no cambia ajustes del dispositivo (no activa «mantener pantalla encendida» ni toca el tiempo de apagado). Si un flow espera mucho sin tocar la pantalla, el equipo puede apagarla: en un emulador, `adb shell svc power stayon true` y, si el emulador reporta que no está cargando, `adb shell dumpsys battery set ac 1` (se deshace con `dumpsys battery reset`).
 
-El runner guarda su estado en `~/.testigo/`: `installs.properties` (qué build instaló en cada dispositivo), `cache/` (los APKs que salen de un AAB) y `run/` (una anotación por cada captura de logcat y cada Maestro en curso). Esos tres se pueden borrar sin problema cuando no hay una corrida: la siguiente reinstala. El resto de la carpeta no: ahí están también el propio CLI (`cli/`), el Java que descargó `testigo setup` (`jdk/`) y `env.sh`, que carga tu terminal.
+El runner guarda su estado en `~/.testigo/`: `installs.properties` (qué build instaló en cada dispositivo), `cache/` (los APKs que salen de un AAB) y `run/` (una anotación por cada captura de logcat y cada Maestro en curso). Esos tres se pueden borrar sin problema cuando no hay una corrida: la siguiente reinstala. El resto de la carpeta no: ahí están también el propio CLI (`cli/`), el Java que descargó `testigo setup` (`jdk/`), el certificado de `--network proxy` (`proxy/`) y `env.sh`, que carga tu terminal.
 
 `bundletool` no es una dependencia Maven: `./gradlew build` descarga una vez el jar oficial de GitHub, verifica su SHA-256 y lo deja en `.gradle/downloads/`. La distribución lo lleva en `tools/`, fuera del classpath, porque el jar trae su propia versión de Kotlin.
 
@@ -620,7 +686,7 @@ src/main/kotlin/testigo/
 ├── scaffold/   testigo init: los archivos de una suite nueva
 ├── video/      screenrecord por segmentos y hooks del wrapper
 ├── logs/       logcat de la app (buffer grande, que se devuelve aunque la corrida se corte, y cierre de capturas viejas) y crashes
-├── network/    Chucker → texto, HAR 1.2, resumen por endpoint, alertas y llamadas por paso
+├── network/    Chucker o proxy/ → texto, HAR 1.2, resumen por endpoint, alertas y llamadas por paso
 ├── redact/     presets, sanitización y leak scan
 ├── report/     reporte de Maestro autocontenido, git, summary.md, metadata.json y junit.xml
 ├── android/    adb, SDK, elección de dispositivo, acceso a los archivos de la app (run-as o root) y el guardián del dispositivo (listo, pantalla, reinicios), y la captura

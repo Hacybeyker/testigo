@@ -51,6 +51,7 @@ class DoctorTest {
         var databases = "chucker.db\nchucker.db-shm\nchucker.db-wal\n"
         var databasesError = ""
         var root = false
+        var qemu = ""
         var envIgnored = true
         var envTracked = false
         var miui = ""
@@ -93,6 +94,7 @@ class DoctorTest {
                     ok("Unable to find package: $pkg\n")
                 }
                 "run-as $pkg id" -> runAs
+                "id -u; getprop ro.kernel.qemu; getprop ro.boot.qemu; getprop ro.hardware" -> ok((if (root) "0" else "2000") + "\n\n$qemu\nqcom\n")
                 "id -u" -> ok(if (root) "0\n" else "2000\n")
                 "getprop ro.miui.ui.version.name; getprop ro.mi.os.version.name; getprop persist.security.adbinstall" ->
                     ok("$miui\n$hyperOs\n$adbInstall\n")
@@ -119,6 +121,7 @@ class DoctorTest {
     private fun project(
         maestro: String? = "2.11.0",
         capture: NetworkMode? = null,
+        hosts: List<String> = emptyList(),
         artifact: String = "../app/build/outputs/apk/qa/app-qa.apk",
     ): LoadedProject {
         file("suite/flows/home.yaml")
@@ -127,7 +130,7 @@ class DoctorTest {
         val config = ProjectConfig(
             app = AppConfig(artifact = artifact),
             maestro = MaestroConfig(version = maestro),
-            network = NetworkConfig(capture = capture),
+            network = NetworkConfig(capture = capture, hosts = hosts),
         )
         return LoadedProject(config, tmp.resolve("suite/testigo.yaml"), tmp.resolve("suite"))
     }
@@ -349,6 +352,22 @@ class DoctorTest {
         assertEquals(CheckStatus.WARN, sinRed.check("run-as").status)
         assertEquals("network.capture: none", sinRed.check("Chucker").detail)
         assertEquals(ExitCode.OK, sinRed.exitCode)
+    }
+
+    @Test
+    fun `con el proxy dice que le falta al dispositivo o al build, y no pide Chucker`() {
+        fun proxy(hosts: List<String> = listOf("api.example.com"), tools: FakeTools = FakeTools()) =
+            doctor(tools, load = { project(capture = NetworkMode.PROXY, hosts = hosts) }, db = null).also { report ->
+                assertTrue(report.sections.flatMap { it.checks }.none { it.name == "Chucker" || it.status == CheckStatus.FAIL })
+            }.check("Proxy")
+
+        assertEquals("falta network.hosts: en un teléfono solo se leen esos dominios", proxy(hosts = emptyList()).detail)
+        assertEquals("el certificado de testigo se crea en la primera corrida con red", proxy(hosts = emptyList(), tools = FakeTools().apply { qemu = "1" }).detail)
+        assertEquals(CheckStatus.OK, proxy(tools = FakeTools().apply { root = true }).status)
+
+        testigo.network.proxy.CertificateAuthority.load(tmp.resolve("home/.testigo/proxy"))
+        val missing = proxy()
+        assertTrue("todavía no leyó HTTPS" in missing.detail && "push ~/.testigo/proxy/testigo-ca.crt" in missing.fix.orEmpty(), missing.toString())
     }
 
     @Test
