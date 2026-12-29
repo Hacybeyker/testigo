@@ -114,45 +114,84 @@ internal object JsPolicy {
     private val AUTHORITY = Regex("""^\s*(https?://[^/?#\\\s]+)/""", RegexOption.IGNORE_CASE)
 
     /**
-     * Las `const NOMBRE = '…'` de todo el script, para seguir `http.get(BASE + '/x')`. Solo si el nombre se usa para sumar, en una
-     * plantilla o como URL: en otro lugar podría ser un parámetro o una variable distinta que se llama igual.
+     * Las `const NOMBRE = '…'` del script, para seguir `http.get(BASE + '/x')`. Solo las de fuera de toda función y todo bloque, y
+     * solo si el nombre no se define otra vez en ningún lugar: con un parámetro que se llame igual, la URL sería otra.
      */
     private fun constants(tokens: List<JsToken>): Map<String, String> {
+        // Dentro de un `with`, un nombre puede ser la propiedad de un objeto.
+        if (tokens.indices.any { tokens[it].isName("with") && !tokens.isSymbol(it - 1, ".") }) return emptyMap()
         var depth = 0
         val declared = mutableMapOf<String, Pair<Int, String>>()
         for ((i, token) in tokens.withIndex()) {
             if (token.kind == JsToken.Kind.PUNCT && token.text in OPENING) depth++
             if (token.kind == JsToken.Kind.PUNCT && token.text in CLOSING) depth--
-            if (depth != 0 || token.kind != JsToken.Kind.IDENT || token.text != "const" || tokens.isSymbol(i - 1, ".")) continue
+            if (depth != 0 || !token.isName("const") || tokens.isSymbol(i - 1, ".")) continue
             val name = tokens.getOrNull(i + 1)?.takeIf { it.kind == JsToken.Kind.IDENT } ?: continue
             val value = tokens.getOrNull(i + 3)?.takeIf { it.kind == JsToken.Kind.STRING && it.template == null } ?: continue
             val next = tokens.getOrNull(i + 4)
             // En la línea que sigue, un símbolo seguiría la expresión: `'http://localhost'` y debajo `+ x`.
-            val ends = next == null || tokens.isSymbol(i + 4, ";") || (next.kind == JsToken.Kind.IDENT && next.startsLine && next.text !in setOf("in", "instanceof"))
+            val ends = next == null || tokens.isSymbol(i + 4, ";") ||
+                (next.kind == JsToken.Kind.IDENT && next.startsLine && next.text !in setOf("in", "instanceof"))
             if (tokens.isSymbol(i + 2, "=") && ends) declared[name.text] = i + 1 to value.text
         }
         return declared.filter { (name, declaration) ->
-            tokens.indices.all { i ->
-                i == declaration.first || tokens[i].kind != JsToken.Kind.IDENT || tokens[i].text != name || tokens.isSymbol(i - 1, ".") ||
-                    tokens.isSymbol(i + 1, "+") || isHttpArgument(tokens, i) || (tokens.getOrNull(i - 1)?.template != null && !tokens.isSymbol(i + 1, "="))
-            }
+            tokens.indices.all { it == declaration.first || !tokens[it].isName(name) || tokens.isSymbol(it - 1, ".") || isRead(tokens, it) }
         }.mapValues { it.value.second }
     }
 
-    private fun isHttpArgument(tokens: List<JsToken>, i: Int): Boolean =
-        tokens.isSymbol(i - 1, "(") && tokens.isSymbol(i - 3, ".") && tokens.getOrNull(i - 4)?.text == "http"
+    /**
+     * El nombre de [i] solo se lee: se suma, es la URL de `http` o empieza el primer `${…}` de una plantilla. En cualquier otro
+     * lugar podría ser donde se define (un parámetro, un `catch`, una desestructuración), y no se adivina.
+     */
+    private fun isRead(tokens: List<JsToken>, i: Int): Boolean {
+        val before = tokens.getOrNull(i - 1)
+        // `let B` y, en la línea siguiente, `+1`, son dos sentencias.
+        if (before?.kind == JsToken.Kind.IDENT && before.text in DECLARING) return false
+        val added = tokens.isSymbol(i + 1, "+") && !tokens.isSymbol(i + 2, "=")
+        val url = tokens.isSymbol(i - 1, "(") && tokens.isSymbol(i - 3, ".") && tokens.getOrNull(i - 4)?.isName("http") == true &&
+            !isPropertyOfAnotherObject(tokens, i - 4) && (added || tokens.isSymbol(i + 1, ")") || tokens.isSymbol(i + 1, ","))
+        val interpolated = before?.template?.expressions?.first()?.let { it.size == 1 || added } == true
+        return added || url || interpolated
+    }
 
-    /** `load() {` en una clase o en un objeto. En la misma línea: con un salto, sería una llamada y un bloque aparte. */
+    /**
+     * `load() {` en una clase o en un objeto. Un nombre, sus paréntesis y una `{` en la misma línea también son
+     * `class A extends load(…) {`, que es una llamada: antes tiene que haber terminado otro miembro, o empezar las llaves.
+     */
     private fun isMethodDefinition(tokens: List<JsToken>, i: Int): Boolean {
-        if (!tokens.isSymbol(i + 1, "(")) return false
+        var before = i - 1
+        while (tokens.getOrNull(before)?.let { it.kind == JsToken.Kind.IDENT && it.text in MODIFIERS } == true || tokens.isSymbol(before, "*")) before--
+        if (tokens.getOrNull(before)?.let { it.kind == JsToken.Kind.PUNCT && it.text in MEMBER_START } != true) return false
+        if (enclosing(tokens, i) != "{" || !tokens.isSymbol(i + 1, "(") || isInTemplate(tokens, i)) return false
         var depth = 0
         for (index in i + 1 until tokens.size) {
             if (tokens.isSymbol(index, "(")) depth++
+            // Con un salto de línea antes de la `{`, sería una llamada y un bloque aparte.
             if (tokens.isSymbol(index, ")") && --depth == 0) return tokens.isSymbol(index + 1, "{") && !tokens[index + 1].startsLine
         }
         return false
     }
 
+    /** [i] está en un `${…}` de una plantilla: la lista no marca dónde termina, y la `{` que sigue puede ser de afuera. */
+    private fun isInTemplate(tokens: List<JsToken>, i: Int): Boolean =
+        (0 until i).any { start -> tokens[start].template?.let { i <= start + it.size } == true }
+
+    /** El paréntesis, corchete o llave que sigue abierto en [i]. */
+    private fun enclosing(tokens: List<JsToken>, i: Int): String? {
+        var depth = 0
+        for (index in i - 1 downTo 0) {
+            if (tokens[index].kind != JsToken.Kind.PUNCT) continue
+            if (tokens[index].text in CLOSING) depth++
+            if (tokens[index].text in OPENING && --depth < 0) return tokens[index].text
+        }
+        return null
+    }
+
+    private fun JsToken.isName(name: String): Boolean = kind == JsToken.Kind.IDENT && text == name
+
+    private val MODIFIERS = setOf("async", "get", "set", "static")
+    private val MEMBER_START = setOf("{", "}", ",", ";")
+    private val DECLARING = setOf("let", "var", "const", "function", "class", "import", "async", "static", "get", "set")
     private val OPENING = setOf("(", "[", "{")
     private val CLOSING = setOf(")", "]", "}")
 
