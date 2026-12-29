@@ -162,11 +162,10 @@ class RunPlannerTest {
     }
 
     @Test
-    fun `una app que todavia no existe es un aviso`() {
+    fun `una app que todavia no existe no detiene el plan`() {
         val plan = plan(RunOptions(app = Path.of("build/otra.apk")))
 
         assertEquals(ArtifactFormat.APK, plan.artifact.value.format)
-        assertTrue(plan.warnings.any { it.contains("todavía no existe") })
     }
 
     @Test
@@ -191,6 +190,70 @@ class RunPlannerTest {
     }
 
     @Test
+    fun `si ningun flow tiene el tag pedido, dice los que hay`() {
+        assertEquals(
+            listOf("Ningún flow tiene el tag smok. Tags de la suite: onboarding 1 · perfil 1 · smoke 1."),
+            plan(RunOptions(tags = listOf("smok"))).warnings.filter { "tag" in it },
+        )
+        // Uno bueno y uno mal escrito: corre con el bueno, pero lo dice.
+        val both = plan(RunOptions(tags = listOf("smoke", "perfl", "pago")))
+        assertEquals(1, both.flows.size)
+        assertTrue(both.warnings.any { it.startsWith("Ningún flow tiene los tags perfl, pago.") }, both.warnings.toString())
+        assertTrue(plan(RunOptions(tags = listOf("smoke"))).warnings.none { "tag" in it })
+
+        val untagged = RunPlanner(suite, { FlowHeader(appId = "com.empresa.app") }).plan(RunOptions(tags = listOf("smoke")), project())
+        assertTrue(untagged.warnings.any { it == "Ningún flow tiene el tag smoke: ninguno de la suite tiene tags." }, untagged.warnings.toString())
+    }
+
+    @Test
+    fun `avisa de un flag que no tiene efecto en esta corrida`() {
+        fun effectless(options: RunOptions) = plan(options).warnings.filter { "no tiene efecto" in it }
+
+        assertEquals(
+            listOf("--video-bitrate no tiene efecto en esta corrida, que no graba video: agrega --record."),
+            effectless(RunOptions(videoBitrate = 8)),
+        )
+        assertEquals(
+            listOf("--network-format no tiene efecto en esta corrida, que no captura la red: agrega --network chucker o --network proxy."),
+            effectless(RunOptions(profile = Profile.SMOKE, networkFormat = NetworkFormat.HAR)),
+        )
+        assertEquals(emptyList<String>(), effectless(RunOptions(profile = Profile.EVIDENCIA, videoBitrate = 8, networkFormat = NetworkFormat.HAR)))
+        val config = ProjectConfig(app = AppConfig(artifact = "build/app.aab"), video = VideoConfig(bitrateMbps = 6))
+        assertEquals(emptyList<String>(), plan(project = project(config)).warnings.filter { "no tiene efecto" in it }, "en testigo.yaml es para las corridas que sí graban")
+    }
+
+    @Test
+    fun `sin --device usa ANDROID_SERIAL y dice que salio de ahi`() {
+        fun device(options: RunOptions, vararg env: Pair<String, String>) =
+            RunPlanner(suite, reader, mapOf(*env)).plan(options, project()).device
+
+        assertEquals(Resolved("emulator-5556", Source.ANDROID_SERIAL), device(RunOptions(), "ANDROID_SERIAL" to "emulator-5556"))
+        assertEquals(Resolved("abc", Source.FLAG), device(RunOptions(device = "abc"), "ANDROID_SERIAL" to "emulator-5556"))
+        assertEquals(Resolved<String?>(null, Source.DEFAULT), device(RunOptions(), "ANDROID_SERIAL" to " "))
+    }
+
+    @Test
+    fun `--no-keep-raw gana sobre evidence keep_raw`() {
+        val config = ProjectConfig(app = AppConfig(artifact = "build/app.aab"), evidence = EvidenceConfig(keepRaw = true))
+
+        assertEquals(Resolved(true, Source.PROJECT), plan(project = project(config)).keepRaw)
+        val off = plan(RunOptions(keepRaw = false), project(config))
+        assertEquals(Resolved(false, Source.FLAG), off.keepRaw)
+        assertTrue(EquivalentCommand.build(off).endsWith(" --no-keep-raw"), EquivalentCommand.build(off))
+    }
+
+    @Test
+    fun `lo elegido en el modo interactivo no dice que vino de un flag`() {
+        val plan = plan(RunOptions(record = true, logs = false, network = NetworkMode.NONE, app = Path.of("build/app.aab"), chosen = true, videoBitrate = 8))
+
+        assertEquals(Resolved(true, Source.CHOSEN), plan.record)
+        assertEquals(Resolved(false, Source.CHOSEN), plan.logs)
+        assertEquals(Resolved(NetworkMode.NONE, Source.CHOSEN), plan.network)
+        assertEquals(Source.CHOSEN, plan.artifact.source)
+        assertEquals(Source.FLAG, plan.videoBitrate.source, "esto sí vino de un flag")
+    }
+
+    @Test
     fun `lee env testigo por defecto y --env lo sobrescribe sin perder claves`() {
         suite.resolve(".env.testigo").writeText("# usuarios de prueba\nUSER=qa@example.com\nexport PASSWORD=\"secreto\"\n")
 
@@ -206,7 +269,8 @@ class RunPlannerTest {
 
     @Test
     fun `un --env-file inexistente es un error`() {
-        assertThrows<TestigoException> { plan(RunOptions(envFile = Path.of("no-existe.env"))) }
+        val error = assertThrows<TestigoException> { plan(RunOptions(envFile = Path.of("no-existe.env"))) }
+        assertEquals("No existe el archivo de variables: no-existe.env", error.message)
     }
 
     @Test

@@ -42,7 +42,7 @@ internal data class SaveRequest(val edits: List<ConfigEdit>, val skipped: List<S
                 // Tienen su clave, pero cambian lo que hace cada perfil: se escriben a mano.
                 given.network?.takeIf { it != project.config.network.capture }?.let { skipped += "--network: escríbelo en network.capture" }
                 given.flowTimeout?.takeIf { it != project.config.defaults.flowTimeoutS }?.let { skipped += "--flow-timeout: escríbelo en defaults.flow_timeout_s" }
-                if (given.keepRaw && !project.config.evidence.keepRaw) skipped += "--keep-raw: escríbelo en evidence.keep_raw"
+                given.keepRaw?.takeIf { it != project.config.evidence.keepRaw }?.let { skipped += "${if (it) "--keep-raw" else "--no-keep-raw"}: escríbelo en evidence.keep_raw" }
                 given.redact?.let { add(ConfigEdit.redact(it)) }
                 given.out?.let { add(ConfigEdit.evidenceDir(ConfigPaths.relative(project.dir, cwd.resolvePath(it)))) }
             }

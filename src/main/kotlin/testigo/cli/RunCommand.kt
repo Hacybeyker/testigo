@@ -26,6 +26,8 @@ import testigo.config.LoadedProject
 import testigo.config.NetworkFormat
 import testigo.config.NetworkMode
 import testigo.config.Profile
+import testigo.config.ProjectConfig
+import testigo.config.ProjectLocator
 import testigo.config.RunOptions
 import testigo.config.RunPlan
 import testigo.config.RunPlanner
@@ -54,6 +56,7 @@ import testigo.video.Recorder
 import testigo.video.ScreenRecorder
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
+import kotlin.io.path.exists
 import kotlin.io.path.name
 
 /** [asker]: quién hace las preguntas del modo interactivo, o null si la terminal no puede; los tests pasan uno que responde solo. */
@@ -89,7 +92,7 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
         .enum<NetworkFormat> { it.cliName }
     private val logs by option("--logs", help = "Captura logcat y crashes. Por defecto, según el perfil.")
         .nullableFlag("--no-logs")
-    private val device by option("--device", help = "Serial de adb del dispositivo. Por defecto, el único conectado.")
+    private val device by option("--device", help = "Serial de adb del dispositivo. Por defecto, ANDROID_SERIAL o el único conectado.")
     private val env by option("--env", help = "Variable para los flows, KEY=VALOR; se puede repetir y gana sobre .env.testigo.")
         .convert { entry ->
             // Sin el valor en el mensaje: puede ser una credencial.
@@ -106,7 +109,7 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
     private val dryRun by option("--dry-run", help = "Muestra el plan y revisa la política, sin tocar el dispositivo ni ejecutar nada.")
         .flag()
     private val keepRaw by option("--keep-raw", help = "Deja en raw/ los datos sin procesar. Solo para depurar. Por defecto, evidence.keep_raw.")
-        .flag()
+        .nullableFlag("--no-keep-raw")
     private val redact by option(
         "--redact",
         help = "Enmascara tokens, claves y datos personales y corre el leak scan. Por defecto, redact.enabled o no.",
@@ -128,8 +131,7 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
 
     override fun run() {
         val cwd = Path.of("").toAbsolutePath().normalize()
-        // Sin tags no filtra: --tags "$TAGS" con la variable vacía ejecutaría toda la suite sin que se note.
-        if (tags.isNotEmpty() && tags.cleanedTags().isEmpty()) echo("! --tags está vacío: no filtra, van todos los flows.")
+        if (tags.isNotEmpty() && tags.cleanedTags().isEmpty()) echo(EMPTY_TAGS)
         val given = RunOptions(
             config = config,
             profile = profile,
@@ -162,7 +164,7 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
                 save -> Answers(given, SaveRequest.fromFlags(given, project, cwd))
                 else -> Answers(given, save = null)
             }
-            val planner = RunPlanner(cwd, YamlFlowHeaderReader())
+            val planner = RunPlanner(cwd, YamlFlowHeaderReader(), System.getenv())
             val plan = planner.plan(answers.options, project)
             // La política y la forma de los flows se revisan siempre, también en --dry-run, y antes de tocar el dispositivo o Maestro.
             val policy = PolicyReport(
@@ -208,14 +210,6 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
             throw ProgramResult(ExitCode.ENVIRONMENT.code)
         }
 
-        if (dryRun) return
-
-        if (plan.flows.isEmpty()) {
-            echo("\nError: no hay flows que ejecutar: revisa --flows, --tags y --exclude-tags.", err = true)
-            throw ProgramResult(ExitCode.ENVIRONMENT.code)
-        }
-
-        echo("\nPreflight")
         val preflightStep = Preflight(
             runner = ProcessCommandRunner(),
             sdk = { AndroidSdk.locate() },
@@ -223,6 +217,24 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
             confirm = ::confirm,
             progress = { echo("  $it") },
         )
+        val noFlows = "No hay flows que ejecutar: revisa --flows, --tags y --exclude-tags.".takeIf { plan.flows.isEmpty() }
+        val noEvidence = EvidenceFolder.problem(plan.out.value, cwd)
+        if (dryRun) {
+            val noApp = try {
+                preflightStep.checkArtifact(plan).let { null }
+            } catch (e: TestigoException) {
+                e.message
+            }
+            val reasons = listOfNotNull(noApp, noFlows, noEvidence)
+            if (reasons.isNotEmpty()) echo(reasons.joinToString("\n", prefix = "\nAsí no correría\n") { "  ✖ $it" })
+            return
+        }
+        listOfNotNull(noFlows, noEvidence).firstOrNull()?.let {
+            echo("\nError: $it", err = true)
+            throw ProgramResult(ExitCode.ENVIRONMENT.code)
+        }
+
+        echo("\nPreflight")
         val (maestro, preflight) = try {
             preflightStep.checkArtifact(plan)
             val maestro = MaestroCli.locate()
@@ -368,6 +380,8 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
             echo("! Esta terminal no deja mostrar las listas: sigo con lo de testigo.yaml. Para elegir, usa --profile, --flows y --app.", err = true)
             return Answers(given, flags)
         }
+        // Sin suite no hay qué elegir: mejor decirlo antes de la primera pregunta.
+        if (project.file == null && !project.dir.resolve(ProjectConfig.DEFAULT_FLOWS).exists()) throw TestigoException(ProjectLocator.NOT_FOUND)
         val questions = InteractiveRun(asker, YamlFlowHeaderReader(), cwd)
         val answers = questions.ask(given, project) ?: cancelled()
         val edits = questions.saveable(answers, project)
@@ -448,6 +462,9 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
         return readlnOrNull()?.trim()?.lowercase() in setOf("s", "si", "sí", "y", "yes")
     }
 }
+
+/** Sin tags no filtra: con `--tags "$TAGS"` y la variable vacía, va toda la suite. */
+internal const val EMPTY_TAGS = "! --tags está vacío: no filtra, van todos los flows."
 
 /** Los tags de una opción que se puede repetir: `--tags a,b --tags c` son los tres. */
 internal fun List<List<String>>.cleanedTags(): List<String> = flatten().map { it.trim() }.filter { it.isNotEmpty() }.distinct()

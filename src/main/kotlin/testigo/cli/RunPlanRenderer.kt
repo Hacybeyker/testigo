@@ -1,5 +1,6 @@
 package testigo.cli
 
+import testigo.config.ConfigPaths
 import testigo.config.NetworkMode
 import testigo.config.Profile
 import testigo.config.RedactConfig
@@ -7,7 +8,6 @@ import testigo.config.Resolved
 import testigo.config.RunPlan
 import testigo.config.Source
 import testigo.policy.PolicyReport
-import testigo.util.displayFrom
 
 /** Texto que imprime `testigo run --dry-run`. Nunca muestra valores de variables, solo sus nombres. */
 object RunPlanRenderer {
@@ -24,11 +24,11 @@ object RunPlanRenderer {
         appendLine()
 
         val rows = listOf(
-            Row("Configuración", plan.project.file?.displayFrom(cwd) ?: "sin testigo.yaml (valores por defecto)", null),
+            Row("Configuración", plan.project.file?.let { ConfigPaths.relative(cwd, it) } ?: "sin testigo.yaml (valores por defecto)", null),
             Row("Perfil", "${profile.cliName}: ${profile.purpose}", plan.profile.source),
             Row(
                 "App",
-                "${plan.artifact.value.path.displayFrom(cwd)} (${plan.artifact.value.format.label})",
+                "${ConfigPaths.relative(cwd, plan.artifact.value.path)} (${plan.artifact.value.format.label})",
                 plan.artifact.source,
             ),
             Row("Video", if (plan.record.value) "sí · ${plan.videoBitrate.value} Mbps${ownSource(plan.videoBitrate, plan.record)}" else "no", plan.record.source),
@@ -36,7 +36,7 @@ object RunPlanRenderer {
             Row("Logs", yesNo(plan.logs.value), plan.logs.source),
             Row("Dispositivo", plan.device.value ?: "automático (el único conectado)", plan.device.source),
             Row("Variables", envLabel(plan), null),
-            Row("Evidencia", plan.out.value.displayFrom(cwd), plan.out.source),
+            Row("Evidencia", ConfigPaths.relative(cwd, plan.out.value), plan.out.source),
             Row("Sanitización", redactLabel(plan), plan.redact.source),
             Row("Datos crudos", rawLabel(plan), plan.keepRaw.source),
             Row("Modo CI", yesNo(plan.ci), null),
@@ -56,7 +56,7 @@ object RunPlanRenderer {
         appendLine()
         appendLine(flowsTitle(plan))
         if (plan.flows.isEmpty()) appendLine("  (ninguno)")
-        val paths = plan.flows.map { it.path.displayFrom(cwd) }
+        val paths = plan.flows.map { ConfigPaths.relative(cwd, it.path) }
         val pathWidth = paths.maxOfOrNull { it.length } ?: 0
         plan.flows.forEachIndexed { index, flow ->
             val tags = flow.header.tags.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = "  [", postfix = "]").orEmpty()
@@ -68,7 +68,7 @@ object RunPlanRenderer {
             appendLine()
             appendLine("Política local-only: ${quantity(violations.size, "violación", "violaciones")}")
             violations.forEach { violation ->
-                val location = violation.file.displayFrom(cwd) + (violation.line?.let { ":$it" } ?: "")
+                val location = ConfigPaths.relative(cwd, violation.file) + (violation.line?.let { ":$it" } ?: "")
                 appendLine("  ✗ $location  ${violation.rule.label}: ${violation.message}")
             }
         }
@@ -78,7 +78,7 @@ object RunPlanRenderer {
             appendLine()
             appendLine("Formato de Maestro: ${quantity(problems.size, "archivo que no acepta", "archivos que no acepta")}")
             problems.forEach { problem ->
-                val location = problem.file.displayFrom(cwd) + (problem.line?.let { ":$it" } ?: "")
+                val location = ConfigPaths.relative(cwd, problem.file) + (problem.line?.let { ":$it" } ?: "")
                 appendLine("  ✗ $location  ${problem.message}")
                 appendLine("    ${problem.fix}")
                 problem.snippet.forEach { appendLine("      $it") }
@@ -116,11 +116,12 @@ object RunPlanRenderer {
     private fun envLabel(plan: RunPlan): String {
         val env = plan.env
         val parts = buildList {
-            if (env.fileKeys.isNotEmpty()) {
-                val name = env.file?.displayFrom(plan.cwd) ?: "archivo"
-                add("${env.fileKeys.joinToString(", ")} ($name)")
+            val name = env.file?.let { ConfigPaths.relative(plan.cwd, it) } ?: "archivo"
+            val (replaced, fromFile) = env.fileKeys.partition { it in env.inlineKeys }
+            if (fromFile.isNotEmpty()) add("${fromFile.joinToString(", ")} ($name)")
+            if (env.inlineKeys.isNotEmpty()) {
+                add("${env.inlineKeys.joinToString(", ")} (--env${if (replaced.isEmpty()) "" else ", gana sobre $name"})")
             }
-            if (env.inlineKeys.isNotEmpty()) add("${env.inlineKeys.joinToString(", ")} (--env)")
         }
         return if (parts.isEmpty()) "ninguna" else parts.joinToString(" · ")
     }

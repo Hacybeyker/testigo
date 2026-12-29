@@ -117,6 +117,7 @@ class ConfigEditorTest {
         assertEquals("./~/a.apk", ConfigPaths.relative(suite, suite.resolve("~/a.apk")), "una carpeta que se llama así")
         assertEquals("./~/a.apk", suite.resolve("~/a.apk").displayFrom(suite))
         assertEquals("/opt/builds/app.apk", ConfigPaths.relative(tmp.resolve("a/b/c/suite"), Path.of("/opt/builds/app.apk")))
+        assertEquals("/opt/builds/app.apk", ConfigPaths.relative(Path.of("/srv/qa"), Path.of("/opt/builds/app.apk")), "subir hasta la raíz no acorta nada")
     }
 
     @Test

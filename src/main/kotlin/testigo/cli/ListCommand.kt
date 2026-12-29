@@ -18,6 +18,7 @@ import testigo.maestro.YamlFlowHeaderReader
 import testigo.util.displayFrom
 import testigo.util.resolvePath
 import java.nio.file.Path
+import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 
 class ListCommand : CliktCommand(name = "list") {
@@ -40,6 +41,7 @@ class ListCommand : CliktCommand(name = "list") {
 
     override fun run() {
         val cwd = Path.of("").toAbsolutePath().normalize()
+        if (tags.isNotEmpty() && tags.cleanedTags().isEmpty()) echo(EMPTY_TAGS, err = true)
         val project = try {
             ConfigLoader.load(config, cwd)
         } catch (e: TestigoException) {
@@ -51,12 +53,17 @@ class ListCommand : CliktCommand(name = "list") {
             project.config.flows != null -> listOf(project.dir.resolvePath(project.config.flows)) to "flows en ${ProjectLocator.FILE_NAME}"
             else -> listOf(project.dir.resolve(ProjectConfig.DEFAULT_FLOWS).normalize()) to "por defecto"
         }
+        if (project.file == null && flows.isEmpty() && !roots.single().exists()) {
+            echo("Error: ${ProjectLocator.NOT_FOUND}", err = true)
+            throw ProgramResult(ExitCode.ENVIRONMENT.code)
+        }
         val discovery = FlowDiscovery.discover(roots, YamlFlowHeaderReader())
         val include = tags.cleanedTags()
         val exclude = excludeTags.cleanedTags()
         val selected = FlowDiscovery.filterByTags(discovery.flows, include, exclude)
 
         echo(FlowListRenderer.render(roots, origin, discovery.flows, selected, include, exclude, cwd))
+        FlowDiscovery.unknownTags(discovery.flows, include)?.takeIf { discovery.flows.isNotEmpty() }?.let { echo("! $it", err = true) }
         discovery.missingRoots.forEach { echo("! No existe la ruta de flows: ${it.displayFrom(cwd)}", err = true) }
         discovery.unreadable.forEach { (path, reason) -> echo("! No pude leer el header de ${path.displayFrom(cwd)}: $reason", err = true) }
         if (discovery.missingRoots.isNotEmpty()) throw ProgramResult(ExitCode.ENVIRONMENT.code)
@@ -101,8 +108,7 @@ object FlowListRenderer {
             appendLine("  ${files[index].padEnd(fileWidth)}${names[index].padEnd(nameWidth)}$tags".trimEnd())
         }
 
-        val counts = selected.flatMap { it.header.tags }.groupingBy { it }.eachCount().toSortedMap()
         appendLine()
-        append(if (counts.isEmpty()) "Tags  ninguno" else "Tags  " + counts.entries.joinToString(" · ") { (tag, n) -> "$tag $n" })
+        append("Tags  " + FlowDiscovery.tagCounts(selected).ifEmpty { "ninguno" })
     }
 }

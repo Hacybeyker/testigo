@@ -114,7 +114,7 @@ class InteractiveRunTest {
                 }
             },
             one = { title, choices, cursor ->
-                assertEquals("App (APK o AAB) · builds de ${tmp.resolve("app/build/outputs")}", title)
+                assertEquals("App (APK o AAB) · builds de ../app/build/outputs", title)
                 assertEquals(
                     listOf(
                         "apk/qa/app-qa.apk" + " ".repeat(17) + "APK · hace 3 h · 0 MB · la de testigo.yaml",
@@ -140,7 +140,7 @@ class InteractiveRunTest {
 
         val plan = RunPlanner(tmp.resolve("suite"), reader).plan(options, project)
         assertEquals(
-            "testigo run --profile evidencia --app ${tmp.resolve("app/build/outputs/bundle/qaDebug/app-qa-debug.aab")} " +
+            "testigo run --profile evidencia --app ../app/build/outputs/bundle/qaDebug/app-qa-debug.aab " +
                 "--flows flows/perfil/actualizar_datos.yaml --no-record",
             EquivalentCommand.build(plan),
         )

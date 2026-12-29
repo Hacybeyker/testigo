@@ -78,6 +78,19 @@ object FlowDiscovery {
             (include.isEmpty() || tags.any { it in include }) && tags.none { it in exclude }
         }
 
+    /** Los flows por tag, para mostrarlos: `perfil 2 · smoke 1`. */
+    fun tagCounts(flows: List<FlowFile>): String =
+        flows.flatMap { it.header.tags }.groupingBy { it }.eachCount().toSortedMap().entries.joinToString(" · ") { (tag, n) -> "$tag $n" }
+
+    /** Los tags pedidos que ningún flow tiene, casi siempre un error de tipeo, con los que sí hay. null: están todos. */
+    fun unknownTags(flows: List<FlowFile>, include: List<String>): String? {
+        val known = flows.flatMapTo(mutableSetOf()) { it.header.tags }
+        val unknown = include.filter { it !in known }
+        if (unknown.isEmpty()) return null
+        val names = if (unknown.size == 1) "el tag ${unknown.single()}" else "los tags ${unknown.joinToString(", ")}"
+        return "Ningún flow tiene $names" + if (known.isEmpty()) ": ninguno de la suite tiene tags." else ". Tags de la suite: ${tagCounts(flows)}."
+    }
+
     private fun ignoredFolder(relative: Path): Boolean =
         relative.any { part -> part.toString() == SUBFLOWS_DIR || part.toString().startsWith(".") }
 

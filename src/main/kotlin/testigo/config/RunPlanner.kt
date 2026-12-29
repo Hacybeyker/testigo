@@ -23,6 +23,8 @@ import kotlin.io.path.isRegularFile
 class RunPlanner(
     private val cwd: Path,
     private val headerReader: FlowHeaderReader,
+    /** El entorno de la terminal: de aquí sale `ANDROID_SERIAL`. */
+    private val environment: Map<String, String> = emptyMap(),
 ) {
     /** El plan se arma dos veces si el modo interactivo guarda, y un pipe de `--env-file` se lee una sola. */
     private val envTexts = mutableMapOf<Path, String>()
@@ -37,25 +39,30 @@ class RunPlanner(
         }
 
         val profile = resolveProfile(options.profile, config.defaults.profile)
-        val record = options.record?.let { Resolved(it, Source.FLAG) } ?: Resolved(profile.value.record, Source.PROFILE)
+        val asked = if (options.chosen) Source.CHOSEN else Source.FLAG
+        val record = options.record?.let { Resolved(it, asked) } ?: Resolved(profile.value.record, Source.PROFILE)
         val videoBitrate = resolveVideoBitrate(options.videoBitrate, config.video.bitrateMbps)
         val networkFormat = when {
             options.networkFormat != null -> Resolved(options.networkFormat, Source.FLAG)
             config.network.format != null -> Resolved(config.network.format, Source.PROJECT)
             else -> Resolved(NetworkFormat.DEFAULT, Source.DEFAULT)
         }
-        val logs = options.logs?.let { Resolved(it, Source.FLAG) } ?: Resolved(profile.value.logs, Source.PROFILE)
-        val network = options.network?.let { Resolved(it, Source.FLAG) }
+        val logs = options.logs?.let { Resolved(it, asked) } ?: Resolved(profile.value.logs, Source.PROFILE)
+        val network = options.network?.let { Resolved(it, asked) }
             ?: networkFor(profile.value, config.network.capture)
 
-        val artifact = resolveArtifact(options.app, config.app.artifact, project.dir)
-        if (!artifact.value.path.exists()) {
-            warnings.add("La app todavía no existe: ${artifact.value.path.displayFrom(cwd)}")
+        if (options.videoBitrate != null && !record.value) {
+            warnings.add("--video-bitrate no tiene efecto en esta corrida, que no graba video: agrega --record.")
+        }
+        if (options.networkFormat != null && network.value == NetworkMode.NONE) {
+            warnings.add("--network-format no tiene efecto en esta corrida, que no captura la red: agrega --network chucker o --network proxy.")
         }
 
-        val flowRoots = resolveFlowRoots(options.flows, config.flows, project)
+        val artifact = resolveArtifact(options.app, asked, project)
+
+        val flowRoots = resolveFlowRoots(options.flows, asked, config.flows, project)
         val discovery = FlowDiscovery.discover(flowRoots.value, headerReader)
-        if (flowRoots.source == Source.FLAG && discovery.missingRoots.isNotEmpty()) {
+        if (options.flows.isNotEmpty() && discovery.missingRoots.isNotEmpty()) {
             // Se pidió ejecutar algo que no está: seguir con el resto daría un verde que no lo corrió.
             throw TestigoException("No existe la ruta de --flows: ${discovery.missingRoots.joinToString { it.displayFrom(cwd) }}")
         }
@@ -66,12 +73,13 @@ class RunPlanner(
         val selected = FlowDiscovery.filterByTags(discovery.flows, options.tags, options.excludeTags)
         if (discovery.flows.isEmpty() && discovery.missingRoots.isEmpty()) {
             warnings.add("No encontré flows (.yaml) en: ${flowRoots.value.joinToString { it.displayFrom(cwd) }}")
-        } else if (discovery.flows.isNotEmpty() && selected.isEmpty()) {
-            warnings.add("Ningún flow coincide con los tags indicados.")
+        } else if (discovery.flows.isNotEmpty()) {
+            val unknown = FlowDiscovery.unknownTags(discovery.flows, options.tags)
+            if (unknown != null) warnings.add(unknown) else if (selected.isEmpty()) warnings.add("Ningún flow coincide con los tags indicados.")
         }
 
         val keepRaw = when {
-            options.keepRaw -> Resolved(true, Source.FLAG)
+            options.keepRaw != null -> Resolved(options.keepRaw, Source.FLAG)
             config.evidence.keepRaw -> Resolved(true, Source.PROJECT)
             else -> Resolved(false, Source.DEFAULT)
         }
@@ -112,7 +120,7 @@ class RunPlanner(
             network = network,
             networkFormat = networkFormat,
             logs = logs,
-            device = Resolved(options.device, if (options.device != null) Source.FLAG else Source.DEFAULT),
+            device = resolveDevice(options.device),
             env = resolveEnv(options, project, warnings),
             out = resolveOut(options.out, config.evidence.dir, project),
             ci = options.ci,
@@ -152,18 +160,30 @@ class RunPlanner(
         }
     }
 
-    private fun resolveArtifact(flag: Path?, fromProject: String?, projectDir: Path): Resolved<Artifact> {
+    /** Con `--device` o `ANDROID_SERIAL`, ese; sin ninguno, el único conectado. adb también lee la variable. */
+    private fun resolveDevice(flag: String?): Resolved<String?> {
+        val fromEnvironment = environment[ANDROID_SERIAL]?.takeIf { it.isNotBlank() }
+        return when {
+            flag != null -> Resolved(flag, Source.FLAG)
+            fromEnvironment != null -> Resolved(fromEnvironment, Source.ANDROID_SERIAL)
+            else -> Resolved(null, Source.DEFAULT)
+        }
+    }
+
+    private fun resolveArtifact(flag: Path?, asked: Source, project: LoadedProject): Resolved<Artifact> {
+        val fromProject = project.config.app.artifact
         val path: Path
         val source: Source
         when {
             flag != null -> {
                 path = cwd.resolvePath(flag)
-                source = Source.FLAG
+                source = asked
             }
             fromProject != null -> {
-                path = projectDir.resolvePath(fromProject)
+                path = project.dir.resolvePath(fromProject)
                 source = Source.PROJECT
             }
+            project.file == null -> throw TestigoException("${ProjectLocator.NOT_FOUND} Sin suite, hacen falta --app y --flows.")
             else -> throw TestigoException(
                 "Falta la app a probar: usa --app <ruta al .apk o .aab> o define app.artifact en ${ProjectLocator.FILE_NAME}.",
             )
@@ -173,9 +193,9 @@ class RunPlanner(
         return Resolved(Artifact(path, format), source)
     }
 
-    private fun resolveFlowRoots(flags: List<Path>, fromProject: String?, project: LoadedProject): Resolved<List<Path>> =
+    private fun resolveFlowRoots(flags: List<Path>, asked: Source, fromProject: String?, project: LoadedProject): Resolved<List<Path>> =
         when {
-            flags.isNotEmpty() -> Resolved(flags.map { cwd.resolvePath(it) }, Source.FLAG)
+            flags.isNotEmpty() -> Resolved(flags.map { cwd.resolvePath(it) }, asked)
             fromProject != null -> Resolved(listOf(project.dir.resolvePath(fromProject)), Source.PROJECT)
             else -> Resolved(listOf(project.dir.resolve(ProjectConfig.DEFAULT_FLOWS).normalize()), Source.DEFAULT)
         }
@@ -221,5 +241,6 @@ class RunPlanner(
 
     companion object {
         const val DEFAULT_ENV_FILE = ".env.testigo"
+        const val ANDROID_SERIAL = "ANDROID_SERIAL"
     }
 }

@@ -22,9 +22,9 @@ Cada comando tiene su ayuda con todas las opciones y sus valores por defecto (`-
 - **Interactivo**, para el día a día: sin `--profile`, `--flows`, `--tags`, `--exclude-tags` ni `--app`, y en una terminal, pregunta lo que falta con listas de selección.
 - **Con flags**, para CI, scripts o repetir una corrida exacta: con cualquiera de esos flags, con `--ci` o sin terminal (un pipe), no pregunta nada.
 
-Los dos terminan igual: muestran el plan con el **comando equivalente**, el que repite esa misma corrida sin preguntas, y ejecutan.
+Los dos terminan igual: muestran el plan con el **comando equivalente**, el que repite esa misma corrida sin preguntas, y ejecutan. Sus rutas son relativas a la carpeta actual, también las de las carpetas de al lado (`../MiApp/…`), para que sirva en otra máquina.
 
-**De dónde sale cada valor.** Flag explícito > perfil > `testigo.yaml` > valor por defecto. El plan muestra al lado de cada valor de dónde salió: `[flag]`, `[perfil dev]`, `[testigo.yaml]` o `[por defecto]`. Las rutas de los flags son relativas a la carpeta actual; las de `testigo.yaml`, a la carpeta del `testigo.yaml`.
+**De dónde sale cada valor.** Flag explícito > perfil > `testigo.yaml` > valor por defecto. El plan muestra al lado de cada valor de dónde salió: `[flag]`, `[elegido]` (en el modo interactivo), `[perfil dev]`, `[testigo.yaml]`, `[ANDROID_SERIAL]` o `[por defecto]`. Las rutas de los flags son relativas a la carpeta actual; las de `testigo.yaml`, a la carpeta del `testigo.yaml`.
 
 ### Modo interactivo
 
@@ -61,9 +61,9 @@ Lo que tiene una sola opción no se pregunta. Si la terminal no permite listas d
 | `--profile` | `smoke`, `dev`, `evidencia` | `defaults.profile` de `testigo.yaml`; si no, `dev` | Activa de una vez video, red y logs según el perfil (ver [Perfiles](#perfiles)). |
 | `--app` | ruta a `.apk` o `.aab` | `app.artifact` de `testigo.yaml` | App a probar. Se instala solo si cambió. Un AAB se convierte localmente con `bundletool`. |
 | `--flows` | archivo o carpeta, repetible | `flows` de `testigo.yaml`; si no, `flows/` | Flows a ejecutar. Una carpeta se recorre entera, salvo `subflows/`, `config.yaml` y lo oculto. Si una de las rutas no existe, no se ejecuta nada y termina con código 2. |
-| `--tags` | lista separada por comas, repetible | todos los flows | Solo los flows con alguno de estos tags (los `tags` del header del flow). |
+| `--tags` | lista separada por comas, repetible | todos los flows | Solo los flows con alguno de estos tags (los `tags` del header del flow). Si ninguno tiene uno de ellos, avisa y dice cuáles hay. |
 | `--exclude-tags` | lista separada por comas, repetible | ninguno | Quita los flows con alguno de estos tags. |
-| `--device` | serial de adb | el único dispositivo conectado | Dispositivo o emulador. Con más de uno conectado es obligatorio. |
+| `--device` | serial de adb | `ANDROID_SERIAL`; si no, el único dispositivo conectado | Dispositivo o emulador. Con más de uno conectado hace falta el flag o la variable. |
 
 **Qué capturar**
 
@@ -83,7 +83,7 @@ Lo que tiene una sola opción no se pregunta. Si la terminal no permite listas d
 | `--env-file` | ruta | `.env.testigo` junto a `testigo.yaml`, si existe | Archivo de variables `KEY=VALOR`, por ejemplo los usuarios de prueba. También un pipe, para no dejar las claves en un archivo: `--env-file <(comando)`. |
 | `--out` | carpeta | `evidence.dir`; si no, `evidence/` junto a `testigo.yaml` | Dónde se escribe la evidencia. |
 | `--redact` / `--no-redact` | — | `redact.enabled`; si no, apagado | Enmascara tokens, claves y datos personales, y corre el leak scan (ver [Sanitización](#sanitización-y-leak-scan-opcional)). Apagado, la evidencia trae los datos exactos para replicar los requests en el backend. |
-| `--keep-raw` | — | `evidence.keep_raw`; si no, apagado | Deja en `raw/` de cada flow la base de Chucker, el logcat y la salida de Maestro sin procesar. Solo para depurar el runner. |
+| `--keep-raw` / `--no-keep-raw` | — | `evidence.keep_raw`; si no, apagado | Deja en `raw/` de cada flow la base de Chucker, el logcat y la salida de Maestro sin procesar. Solo para depurar el runner. |
 
 **Ejecución**
 
@@ -91,7 +91,7 @@ Lo que tiene una sola opción no se pregunta. Si la terminal no permite listas d
 | --- | --- | --- | --- |
 | `--repeat` | 1 a 20 | 1 | Corre la lista de flows esas veces, en rondas (todos, y otra vez), y dice de cada flow si es estable, intermitente o falla siempre. Sirve para saber si un flow nuevo es confiable antes de sumarlo a la suite (ver [Repeticiones](#repeticiones)). |
 | `--flow-timeout` | 30 a 3600 (segundos) | `defaults.flow_timeout_s`; si no, 600 | Tiempo máximo de cada flow. Pasado ese tiempo, `testigo` corta Maestro y el flow falla, con la evidencia que alcanzó a dejar. Sin esto, un Maestro colgado detiene la corrida para siempre. Tras un corte, el flow siguiente reinstala el driver de Maestro. |
-| `--dry-run` | — | apagado | Muestra el plan y revisa la política local-only, sin tocar el dispositivo ni ejecutar nada. Si ningún flow coincide, lo avisa y termina con código 0; una corrida real termina con 2. |
+| `--dry-run` | — | apagado | Muestra el plan y revisa la política local-only, sin tocar el dispositivo ni ejecutar nada. Si algo impide la corrida (ningún flow coincide, la app no existe, no se puede escribir en la carpeta de evidencia), termina con «Así no correría» y el motivo. El código sigue siendo 0; una corrida real termina con 2. |
 | `--ci` | — | apagado | No pregunta nada (ni modo interactivo ni confirmaciones) y genera `junit.xml`. |
 | `--save` | — | apagado | Guarda en `testigo.yaml` lo que pasaste con `--app`, `--profile`, `--flows` (uno solo), `--video-bitrate`, `--network-format`, `--redact` / `--no-redact` u `--out`, con las mismas reglas que el modo interactivo. `--network`, `--flow-timeout` y `--keep-raw` se escriben a mano en su clave: `--save` dice en cuál. Guarda antes de tocar el dispositivo, y solo si hay flows que ejecutar y pasan la revisión. Con `--dry-run` no guarda nada. |
 
@@ -209,7 +209,7 @@ Revisa lo que `testigo run` va a necesitar y, para cada problema, dice qué hace
 | Opción | Valores | Por defecto | Qué hace |
 | --- | --- | --- | --- |
 | `--config` | ruta | el `testigo.yaml` más cercano, desde la carpeta actual hacia arriba | Revisa el proyecto de otro `testigo.yaml`. Sin `testigo.yaml`, solo revisa las herramientas y el dispositivo. |
-| `--device` | serial de adb | el único dispositivo conectado | Dispositivo a revisar. Con más de uno conectado es obligatorio. |
+| `--device` | serial de adb | `ANDROID_SERIAL`; si no, el único dispositivo conectado | Dispositivo a revisar. Con más de uno conectado hace falta el flag o la variable. |
 
 Qué revisa, y cuándo es un problema (✖) o un aviso (!):
 
@@ -289,7 +289,7 @@ Flows · flows/ (flows en testigo.yaml) · 3
 Tags  perfil 2 · regresion 1 · smoke 1
 ```
 
-Con filtros, la primera línea dice cuántos quedan: `Flows · flows/ (flows en testigo.yaml) · 1 de 3 (tags: perfil · sin: regresion)`. Termina con código 2 si una ruta de `--flows` no existe.
+Con filtros, la primera línea dice cuántos quedan: `Flows · flows/ (flows en testigo.yaml) · 1 de 3 (tags: perfil · sin: regresion)`. Si ningún flow tiene un tag pedido, avisa y dice cuáles hay. Termina con código 2 si una ruta de `--flows` no existe o si no encuentra la suite.
 
 ## Configuración del proyecto (`testigo.yaml`)
 
@@ -552,7 +552,7 @@ Lo que no puede reconocer, y por eso tampoco avisa:
 
 ## Preflight: dispositivo y app
 
-- **Dispositivo:** el de `--device`, o el único conectado. Con más de uno, pide `--device` en vez de adivinar.
+- **Dispositivo:** el de `--device`, el de `ANDROID_SERIAL` (la variable de adb) o el único conectado. Con más de uno, pide `--device` en vez de adivinar.
 - **App:** lee package, versión y si es debuggable con `aapt2` (APK) o con el `bundletool` incluido (AAB). Avisa si no es debuggable: sin eso no se puede leer la base de Chucker.
 - **Instalación:** solo si cambió. Compara el SHA-256 del archivo con el que instaló el runner y con el `lastUpdateTime` del dispositivo, así que detecta builds con el mismo `versionCode` y apps instaladas a mano. Un AAB pasa por `bundletool build-apks` una sola vez por dispositivo y firma; el set de APKs queda en caché. Si cambia la llave, o el idioma o la pantalla del dispositivo, el mismo AAB se vuelve a instalar. Si el dispositivo todavía está arrancando, espera hasta 3 minutos antes de instalar.
 - **Firma de un AAB:** los APKs que genera `bundletool` se firman con `app.signing` o, sin eso, con la debug key de Android Studio (`~/.android/debug.keystore`). En una máquina que nunca compiló una app esa clave no existe: el runner lo dice antes de generar nada, y `testigo setup` la crea (o el comando `keytool` que muestra el mensaje).

@@ -156,6 +156,34 @@ class CliProcessTest {
     }
 
     @Test
+    fun `con dos dispositivos usa el de ANDROID_SERIAL, y lo dice`() {
+        val adb = tmp.resolve("sdk/platform-tools/adb")
+        adb.writeText(adb.readText().replace("attached\\n", "attached\\nemulator-5556 device product:x model:Pixel_9 device:y\\n"))
+
+        val (several, ask) = run()
+        assertEquals(2, several, ask)
+        assertTrue("elige uno con --device" in ask, ask)
+
+        val (code, output) = run(env = mapOf("ANDROID_SERIAL" to "emulator-5554"))
+        assertEquals(0, code, output)
+        assertTrue(Regex("Dispositivo +emulator-5554 +\\[ANDROID_SERIAL]").containsMatchIn(output) && "--device emulator-5554" in output, output)
+    }
+
+    @Test
+    fun `sin suite, list, run y doctor dicen como seguir`() {
+        suite.toFile().deleteRecursively()
+        suite.createDirectories()
+
+        listOf(testigo("list"), testigo("run", "--profile", "dev")).forEach { (code, output) ->
+            assertEquals(2, code, output)
+            assertTrue(output.startsWith("Error: No encontré testigo.yaml") && "testigo init" in output && "--config" in output, output)
+        }
+        val (_, doctor) = testigo("doctor", env = mapOf("ANDROID_SERIAL" to "emulator-5554"))
+        assertTrue("El dispositivo sale de ANDROID_SERIAL: emulator-5554" in doctor, doctor)
+        assertFalse("listo para testigo run" in doctor.lowercase(), doctor)
+    }
+
+    @Test
     fun `desde un hook de git, la rama es la de la suite y no la del repo del hook`() {
         fun git(dir: Path, vararg args: String) {
             val command = listOf("git", "-c", "user.name=qa", "-c", "user.email=qa@example.com", "-c", "init.defaultBranch=main") + args

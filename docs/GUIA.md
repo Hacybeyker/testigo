@@ -662,7 +662,7 @@ testigo doctor && testigo run --ci --profile smoke
 | `Aviso: JAVA_HOME apunta a …; testigo usa el Java de …` | Tu `JAVA_HOME` es de un Java viejo o no existe, y `testigo` usó otro. `testigo setup` deja el bueno en la terminal. |
 | `No hay dispositivos conectados` | Conecta el teléfono con depuración USB o inicia el emulador; revisa con `adb devices`. |
 | `no autorizó la depuración` | Acepta el aviso "¿Permitir depuración USB?" en el teléfono. |
-| `Hay 2 dispositivos conectados` | Elige uno con `--device <serial>` (el serial sale en `adb devices`). |
+| `Hay 2 dispositivos conectados` | Elige uno con `--device <serial>` (el serial sale en `adb devices`), o con `export ANDROID_SERIAL=<serial>` para toda la terminal. |
 | `No se encontró maestro` | Instálalo con `testigo setup` ([sección 3](#3-preparar-la-máquina-con-testigo-setup)). |
 | `No se encontró adb` o `aapt2` | Instálalos con `testigo setup`, o en el SDK Manager de Android Studio. |
 | `sdkmanager terminó con código …` o `sdkmanager terminó sin instalar …` | No se aceptó la licencia del Android SDK, o falló la descarga. Vuelve a ejecutar `testigo setup` y acepta la licencia con `y`. |

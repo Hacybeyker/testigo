@@ -9,6 +9,10 @@ import java.nio.file.Path
 /** De dónde salió un valor resuelto. Se muestra en `--dry-run` para que la precedencia sea visible. */
 enum class Source(val label: String) {
     FLAG("flag"),
+    /** Una respuesta del modo interactivo. */
+    CHOSEN("elegido"),
+    /** La variable de adb, si no se pasó `--device`. */
+    ANDROID_SERIAL("ANDROID_SERIAL"),
     PROFILE("perfil"),
     PROJECT("testigo.yaml"),
     DEFAULT("por defecto"),
@@ -35,13 +39,16 @@ data class RunOptions(
     val out: Path? = null,
     val ci: Boolean = false,
     val dryRun: Boolean = false,
-    val keepRaw: Boolean = false,
+    /** `--keep-raw` / `--no-keep-raw`. */
+    val keepRaw: Boolean? = null,
     /** `--redact` / `--no-redact`. */
     val redact: Boolean? = null,
     /** `--repeat`: cuántas veces corre cada flow. */
     val repeat: Int? = null,
     /** `--flow-timeout`: segundos máximos de cada flow. */
     val flowTimeout: Int? = null,
+    /** [record], [network], [logs], [flows] y [app] son respuestas del modo interactivo, no flags. */
+    val chosen: Boolean = false,
 ) {
     override fun toString(): String = "RunOptions(envKeys=${env.keys}, ...)"
 }

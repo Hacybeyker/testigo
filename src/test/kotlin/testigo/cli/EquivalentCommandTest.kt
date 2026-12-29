@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import kotlin.io.path.writeText
 
 class EquivalentCommandTest {
 
@@ -71,6 +72,27 @@ class EquivalentCommandTest {
         assertTrue(Regex("Red +chucker · .+ \\(flag\\) +\\[perfil evidencia]").containsMatchIn(flags), flags)
         val defaults = plan(RunOptions(profile = Profile.EVIDENCIA))
         assertTrue(Regex("Video +sí · 4 Mbps +\\[perfil evidencia]").containsMatchIn(defaults), defaults)
+        val chosen = plan(RunOptions(record = false, logs = true, chosen = true))
+        assertTrue(Regex("Video +no +\\[elegido]").containsMatchIn(chosen), chosen)
+    }
+
+    @Test
+    fun `una app en la carpeta de al lado va con una ruta que sirve en otra maquina`() {
+        val command = build(RunOptions(app = Path.of("../MiApp/app.apk"), out = Path.of("../evidencia")))
+
+        assertTrue(command.contains("--app ../MiApp/app.apk ") && command.endsWith(" --out ../evidencia"), command)
+    }
+
+    @Test
+    fun `el plan dice que --env gana sobre el archivo, sin repetir la variable`() {
+        tmp.resolve(".env.testigo").writeText("USER=qa\nPASSWORD=x\n")
+        val project = LoadedProject(ProjectConfig(app = AppConfig(artifact = "build/app.apk")), tmp.resolve("testigo.yaml"), tmp)
+        fun variables(vararg env: Pair<String, String>) = RunPlanRenderer.render(
+            RunPlanner(tmp, reader).plan(RunOptions(env = mapOf(*env)), project), dryRun = true, policy = PolicyReport(LintResult(emptyList(), emptyList()), emptyList()),
+        ).lines().single { it.startsWith("  Variables") }.substringAfter("Variables").trim()
+
+        assertEquals("PASSWORD (.env.testigo) · USER, TOKEN (--env, gana sobre .env.testigo)", variables("USER" to "otro", "TOKEN" to "abc"))
+        assertEquals("USER, PASSWORD (.env.testigo) · TOKEN (--env)", variables("TOKEN" to "abc"))
     }
 
     @Test

@@ -146,15 +146,15 @@ Cada valor sale, en este orden, del flag, del perfil, de `testigo.yaml` o del va
 | `--network` | `chucker`, `proxy`, `none` | según el perfil y `network.capture` | De dónde salen los requests y responses: de Chucker, o del proxy de `testigo`, sin librería en la app. |
 | `--network-format` | `txt`, `har`, `ambos` | `network.format`; si no, `txt` | `network.txt` legible, `network.har` para Chrome DevTools, o los dos. |
 | `--logs` / `--no-logs` | — | según el perfil | Guarda el logcat de la app y detecta crashes. |
-| `--device` | serial de adb | el único conectado | El dispositivo. Obligatorio si hay más de uno. |
+| `--device` | serial de adb | `ANDROID_SERIAL`; si no, el único conectado | El dispositivo. Obligatorio si hay más de uno y no está la variable. |
 | `--env` | `CLAVE=VALOR`, repetible | — | Una variable para los flows (`${CLAVE}`). Gana sobre `.env.testigo`. |
 | `--env-file` | ruta | `.env.testigo`, si existe | El archivo de variables, como los usuarios de prueba. |
 | `--out` | carpeta | `evidence.dir`; si no, `evidence/` | Dónde se guarda la evidencia. |
 | `--redact` / `--no-redact` | — | `redact.enabled`; si no, apagado | Enmascara tokens, claves y datos personales, y vuelve a revisar lo escrito. |
-| `--keep-raw` | — | `evidence.keep_raw`; si no, apagado | Conserva los datos sin procesar en `raw/`. Solo para depurar. |
+| `--keep-raw` / `--no-keep-raw` | — | `evidence.keep_raw`; si no, apagado | Conserva los datos sin procesar en `raw/`. Solo para depurar. |
 | `--repeat` | 1 a 20 | 1 | Corre los flows esas veces, en rondas, y dice cuáles son estables y cuáles fallan solo a veces. |
 | `--flow-timeout` | 30 a 3600 (s) | `defaults.flow_timeout_s`; si no, 600 | Tiempo máximo de cada flow: pasado, corta Maestro y el flow falla. |
-| `--dry-run` | — | apagado | Muestra el plan sin tocar el dispositivo ni ejecutar nada. |
+| `--dry-run` | — | apagado | Muestra el plan sin tocar el dispositivo ni ejecutar nada, y dice si algo impide la corrida. |
 | `--ci` | — | apagado | No pregunta nada y genera `junit.xml`. |
 | `--save` | — | apagado | Guarda en `testigo.yaml` lo que pasaste con `--app`, `--profile`, `--flows` (uno), `--video-bitrate`, `--network-format`, `--redact` u `--out`, sin tocar sus comentarios. |
 

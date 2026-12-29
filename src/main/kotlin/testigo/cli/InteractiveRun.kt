@@ -18,7 +18,6 @@ import testigo.config.RunOptions
 import testigo.maestro.FlowDiscovery
 import testigo.maestro.FlowFile
 import testigo.maestro.FlowHeaderReader
-import testigo.util.displayFrom
 import testigo.util.resolvePath
 import testigo.util.resolveTyped
 import java.nio.file.Files
@@ -128,6 +127,7 @@ class InteractiveRun(
             logs = Capture.LOGS in captured,
             flows = flows,
             app = app ?: options.app,
+            chosen = true,
         )
     } catch (_: Cancelled) {
         null
@@ -217,7 +217,7 @@ class InteractiveRun(
         }
         val picked = asker.many("Flows a ejecutar · los .yaml de $folder (flows en testigo.yaml)", choices) ?: throw Cancelled()
         if (picked.isEmpty()) throw Cancelled()
-        asker.answered("Flows", "${picked.size} de ${flows.size}: " + picked.sorted().joinToString(", ") { names[it] })
+        asker.answered("Flows", "${picked.size} de ${flows.size}: " + picked.sorted().joinToString(", ", limit = MAX_NAMES, truncated = "…") { names[it] })
         return if (picked.size == flows.size) emptyList() else picked.sorted().map { flows[it].path }
     }
 
@@ -233,22 +233,22 @@ class InteractiveRun(
         if (candidates.isEmpty()) {
             val why = project.config.app.artifact?.let { "no existe $it" } ?: "no hay app.artifact en testigo.yaml"
             val typed = asker.text("Ruta del APK o AAB ($why)") ?: throw Cancelled()
-            return cwd.resolveTyped(typed).also { asker.answered("App", it.displayFrom(cwd)) }
+            return cwd.resolveTyped(typed).also { asker.answered("App", ConfigPaths.relative(cwd, it)) }
         }
         if (candidates.size == 1) {
             val only = candidates.single()
-            return if (only == configured) null else only.also { asker.answered("App", it.displayFrom(cwd)) }
+            return if (only == configured) null else only.also { asker.answered("App", ConfigPaths.relative(cwd, it)) }
         }
 
-        val names = candidates.map { path -> outputs?.takeIf { path.startsWith(it) }?.relativize(path)?.toString() ?: path.displayFrom(cwd) }
+        val names = candidates.map { path -> outputs?.takeIf { path.startsWith(it) }?.relativize(path)?.toString() ?: ConfigPaths.relative(cwd, path) }
         val width = names.maxOf { it.length } + 3
         val choices = candidates.mapIndexed { index, path ->
             val tag = if (path == configured) " · la de testigo.yaml" else ""
             Choice(names[index].padEnd(width) + describe(path) + tag)
         }
-        val title = "App (APK o AAB)" + (outputs?.let { " · builds de ${it.displayFrom(cwd)}" } ?: "")
+        val title = "App (APK o AAB)" + (outputs?.let { " · builds de ${ConfigPaths.relative(cwd, it)}" } ?: "")
         val index = asker.one(title, choices, cursor = 0) ?: throw Cancelled()
-        return candidates[index].also { asker.answered("App", it.displayFrom(cwd)) }
+        return candidates[index].also { asker.answered("App", ConfigPaths.relative(cwd, it)) }
     }
 
     /** El `build/outputs` del módulo de la app, subiendo desde su ruta. */
@@ -271,6 +271,7 @@ class InteractiveRun(
 
     private companion object {
         const val MAX_DEPTH = 5
+        const val MAX_NAMES = 5
         const val MAX_BUILDS = 15
     }
 }

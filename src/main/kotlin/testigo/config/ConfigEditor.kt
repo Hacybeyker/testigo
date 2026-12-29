@@ -261,7 +261,7 @@ object YamlScalar {
     }
 }
 
-/** Rutas para guardar en testigo.yaml: relativas a su carpeta (así sirven en otra máquina con el mismo orden de repos). */
+/** Rutas para guardar en testigo.yaml o para el comando equivalente: relativas (así sirven en otra máquina con el mismo orden de repos). */
 object ConfigPaths {
     private const val MAX_PARENTS = 3
 
@@ -270,7 +270,8 @@ object ConfigPaths {
         val absolute = target.toAbsolutePath().normalize()
         val relative = runCatching { base.relativize(absolute) }.getOrNull() ?: return absolute.toString().replace('\\', '/')
         val parents = relative.takeWhile { it.toString() == ".." }.count()
-        if (parents > MAX_PARENTS) return absolute.toString().replace('\\', '/')
+        // Subir hasta la raíz no acorta nada: `../../../opt/app.apk`.
+        if (parents > MAX_PARENTS || parents > 0 && parents == base.nameCount) return absolute.toString().replace('\\', '/')
         val shown = relative.toString().replace('\\', '/').ifEmpty { "." }
         // Una carpeta que se llama `~` no es la del usuario.
         return if (shown.startsWith("~")) "./$shown" else shown

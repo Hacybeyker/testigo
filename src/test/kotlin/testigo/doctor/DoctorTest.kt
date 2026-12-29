@@ -410,6 +410,7 @@ class DoctorTest {
         assertEquals(listOf("testigo.yaml"), sinProyecto.sections.last().checks.map { it.name })
         assertEquals(CheckStatus.WARN, sinProyecto.check("testigo.yaml").status)
         assertTrue(sinProyecto.sections.flatMap { it.checks }.none { it.name == "Fijada" })
+        assertEquals("La máquina está lista, con 1 aviso. Para testigo run falta la suite: créala con testigo init.", DoctorRenderer.summary(sinProyecto))
 
         val invalido = doctor(load = { throw TestigoException("testigo.yaml, línea 3, columna 1: clave desconocida 'netwrok'") })
         assertEquals(CheckStatus.FAIL, invalido.check("testigo.yaml").status)
