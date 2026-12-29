@@ -233,6 +233,52 @@ class RedactorTest {
         val redacted = all.hides(multipart, "hunter2")
         assertTrue("\r\n\r\n***\r\n--x" in redacted && "basico" in redacted, redacted)
         assertEquals("<s:login><s:password>***</s:password><plan>1</plan></s:login>", all.hides("<s:login><s:password>hunter2</s:password><plan>1</plan></s:login>", "hunter2"))
+        assertEquals("""<map><string name="access_token">***</string><int name="n" value="1"/></map>""", all.hides("""<map><string name="access_token">hunter2</string><int name="n" value="1"/></map>""", "hunter2"))
+        assertEquals("""<param name="password" value="***"/>""", all.hides("""<param name="password" value="hunter2"/>""", "hunter2"))
+        for (value in listOf("\"hunter2'x\"", "'hunter2\"x'", "\"hunter2>x\"", "\"a<hunter2\"")) {
+            all.hides("<param name=\"password\" value=$value/>", "hunter2")
+            all.hides("<param value=$value name='password'/>", "hunter2")
+        }
+        all.hides("<param name=\"password\" value=hunter2/>", "hunter2")
+        all.hides("<param name=\"password\" value=\"hunter2 x", "hunter2")
+        all.hides("<entry key=\"token\">hunter2</entry>", "hunter2")
+        assertEquals("<p name=\"plan\" value=\"a>b\"/> <x name=\"password\"/> y", all.text("<p name=\"plan\" value=\"a>b\"/> <x name=\"password\"/> y"))
+        all.hides("<param label=\"a>b\" name=\"password\" value=\"hunter2\"/>", "hunter2")
+        assertEquals("<login><password>***", all.hides("<login><password>hunter2", "hunter2"), "un body cortado")
+        val usage = "uso: entrar <usuario> <password>\notra línea"
+        assertEquals(usage, all.text(usage))
+        all.hides("--x\nContent-Disposition: form-data; name=password\n\nhunter2\n--x--", "hunter2")
+        all.hides("--x\nContent-Disposition: form-data; name='password'\n\nhunter2\n--x--", "hunter2")
+        // Un valor que empieza como un separador, o que trae líneas que se le parecen.
+        val dashes = "--x\nContent-Disposition: form-data; name=\"password\"\n\n--hunter2\n--x\nContent-Disposition: form-data; name=\"plan\"\n\nbasico\n--x--"
+        assertTrue("\n\n***\n--x\n" in all.hides(dashes, "hunter2") && "basico" in all.text(dashes), all.text(dashes))
+        val certificate = "--x\nContent-Disposition: form-data; name=\"secret\"\n\n-----BEGIN CERTIFICATE-----\nhunter2\n-----END CERTIFICATE-----\n--x--"
+        assertEquals("--x\nContent-Disposition: form-data; name=\"secret\"\n\n***\n--x--", all.hides(certificate, "hunter2"))
+        val empty = "--x\nContent-Disposition: form-data; name=\"password\"\n\n--x\nContent-Disposition: form-data; name=\"plan\"\n\nbasico\n--x--"
+        assertEquals(empty, all.text(empty))
+    }
+
+    @Test
+    fun `en texto, un XML cortado, anidado o citado en un log`() {
+        assertEquals("<r><password>***", all.hides("<r><password>hunter2</passw", "hunter2"))
+        assertEquals("<r><document>***", all.hides("<r><document><tipo>DNI</tipo><numero>hunter2", "hunter2"))
+        assertEquals("<r><token>***</token><plan>1</plan></r>", all.hides("<r><token><token>hunter2</token></token><plan>1</plan></r>", "hunter2"))
+        assertEquals("<r><token/><plan>1</plan></r>", all.text("<r><token/><plan>1</plan></r>"))
+        assertEquals("""I App: <param name=\"password\" value=\"***\"/> x""", all.hides("""I App: <param name=\"password\" value=\"mi hunter2 larga\"/> x""", "hunter2"))
+        val log = "falta <string name=\"token\"> en values\nuna línea\n<string name=\"titulo\">Hola</string>"
+        assertEquals(log, all.text(log), "ese </string> es de otra etiqueta")
+        // Una línea que logcat cortó: hasta su final, aunque más abajo haya otro completo.
+        for (rest in listOf("", "\nI App: <r><password>hunter3</password></r>")) {
+            val masked = all.hides("I App: <r><password>hunter2-largo\nI App: pantalla normal$rest", "hunter2", "largo", "hunter3")
+            assertTrue(masked.startsWith("I App: <r><password>***\nI App: pantalla normal"), masked)
+        }
+        // Un HTML que nombra una etiqueta no es un XML cortado.
+        val page = "<!DOCTYPE html><html><body><p>Falta <token> en el header.</p><p>Código: 1234</p></body></html>"
+        assertEquals(page, all.text(page))
+        assertEquals("<r><token>***</token><plan>1</plan></r>", all.hides("<r><token><token/>hunter2</token><plan>1</plan></r>", "hunter2"))
+        // Un body cortado y otro completo, en el mismo network.txt.
+        val file = "Response body (text/xml)\n  ${all.text("<r><password>hunt")}\n\nResponse body (text/xml)\n  ${all.text("<r><password>hunter2</password></r>")}\n"
+        assertEquals(emptyList<Finding>(), all.leaks(file), file)
     }
 
     @Test
@@ -243,6 +289,11 @@ class RedactorTest {
         assertTrue("  ***\n  --x" in file, file)
         assertEquals(emptyList<Finding>(), all.leaks(file))
         assertEquals(1, all.leaks(file.replace("***", "secreto")).size)
+        val cut = "Request body\n  --x\n  Content-Disposition: form-data; name=\"password\"\n  Conte\n\nResponse headers\n  a: b\n"
+        assertEquals(emptyList<Finding>(), all.leaks(cut), "cortado antes del valor: lo que sigue es otra sección")
+        // Cortado en el valor: ya enmascarado, no se lleva la llamada que sigue ni es un hallazgo.
+        val open = "Request body\n  ${all.text("--x\nContent-Disposition: form-data; name=\"password\"\n\nhunt").replace("\n", "\n  ")}\n\n${"─".repeat(40)}\n#2  GET  200  1 ms\n"
+        assertEquals(emptyList<Finding>(), all.leaks(open), open)
     }
 
     @Test
@@ -270,6 +321,42 @@ class RedactorTest {
             assertEquals(emptyList<Finding>(), redactor.leaks(dated), value)
             assertEquals(1, redactor.leaks(dated.replace("a.b/c", "a.b/$value")).size, value)
         }
+    }
+
+    @Test
+    fun `secretos cortados, codificados o en varias lineas`() {
+        val line = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"
+        assertEquals("***\nlisto", all.text("-----BEGIN PRIVATE KEY-----\n$line\n$line\nlisto"))
+        all.hides("body: %7B%22password%22%3A%22hunter2%22%7D", "hunter2")
+        for (rest in listOf("=", "=1", "&a=1", "%2Cx=1")) all.hides("body: %7B%22password%22%3A%22hunter2%22%7D$rest", "hunter2")
+        all.hides("a=1&%7B%22password%22%3A%22hunter2%22%7D=&b=2", "hunter2")
+        // Como lo deja encodeURI, que no codifica «:», «,», «@» ni «/».
+        assertEquals("--> GET https://a.b/s/%7B%22a%22:1,%22password%22:%22***%22%7D", all.hides("--> GET https://a.b/s/%7B%22a%22:1,%22password%22:%22hunter2/x%22%7D", "hunter2"))
+        all.hides("%7B%22email%22%3A%22qa@test.com%22%7D", "test.com")
+        for (c in "?&=#:/") {
+            assertEquals("GET /s/%7B%22password%22:%22***%22%7D?a=1&b=2#x", all.hides("GET /s/%7B%22password%22:%22hun${c}ter2%22%7D?a=1&b=2#x", "ter2"), "$c")
+            all.hides("GET /s/%7B%22password%22:%22hun${c}ter2 fin", "ter2")
+        }
+        // Lo que sigue a un corchete o a una comilla que no cierra es la query: su `%26` es parte del valor.
+        for (open in listOf("%5Bdraft", "%7B%22draft", "%5B%22a%22,%22b")) {
+            assertEquals("GET /s/$open?password=***&x=1", all.hides("GET /s/$open?password=abc%26b%3Dsecret&x=1", "secret"), open)
+        }
+        // Se cierre o no, y venga lo que venga alrededor.
+        for (open in listOf("", "%5B", "%7B", "%7B%22", "%7B%22a%22:%22", "%7B%22password%22:%22uno", "{%22a%22:", "%5B%7B%22a%22:1%7D,%22")) {
+            for (value in listOf("abc%26b%3Dsecret", "abc+secret", "abc%20secret", "abc%22secret", "abc%7Dsecret", "abc%2Bsecret", "abc,secret", "abc%3Fsecret%23secret")) {
+                for (rest in listOf("", "&x=1", "&q=%22%7D", "%22%7D", "%7D%5D?t=a%3Db", "#x")) all.hides("GET /s/${open}draft?password=$value$rest fin", "secret")
+            }
+        }
+        // OkHttp codifica las comillas de una query, pero no las llaves.
+        assertEquals("GET /s?{%22password%22:%22***%22}", all.hides("GET /s?{%22password%22:%22hunter2%22}", "hunter2"))
+        // Ni «|», «^», «`» y «\», tampoco en otro campo; y una comilla escapada no cierra el string.
+        for (c in listOf("|", "^", "`", "\\", "\\n", "\\%22")) {
+            assertEquals("GET /s?{%22a%22:%22x${c}y%22,%22password%22:%22***%22}", all.hides("GET /s?{%22a%22:%22x${c}y%22,%22password%22:%22hunter2%22}", "hunter2"), c)
+            all.hides("GET /s?{%22password%22:%22hun${c}ter2%22} fin", "ter2")
+        }
+        assertEquals("password := ***", all.hides("password := hunter2", "hunter2"))
+        val lines = Redactor(RedactRules.NONE, mapOf("NOTA" to "uno dos\ntres"))
+        assertEquals("  ****", lines.text("  uno dos\r\n    tres"))
     }
 
     @Test
@@ -330,19 +417,37 @@ class RedactorTest {
 
     @Test
     fun `un archivo grande no desborda la pila ni tarda de mas`() {
-        val html = "<input name=\"password\">\n" + "<div class=\"step\">Tap on \"Entrar\" (x=1, y=[2])</div>\n".repeat(60_000) + "<i>{&quot;token&quot;:&quot;abc&quot;}</i>\n"
-        val json = "[" + """{"text":"token=abc","bounds":[0,1]},""".repeat(20_000) + "{}]"
+        // Cada caso, con su límite: uno cuadrático tarda minutos; uno normal, un segundo en una máquina común.
+        fun quick(case: String, block: () -> Unit) = assertTimeoutPreemptively(Duration.ofSeconds(20), block, case)
 
-        assertTimeoutPreemptively(Duration.ofSeconds(20)) {
-            assertTrue(all.text(html).endsWith("&quot;***&quot;}</i>\n"))
-            assertFalse("abc" in all.text(json))
-            // Un valor de 1 MB, codificado o no, con y sin separadores.
-            listOf("aB3".repeat(350_000), "a,;b".repeat(250_000), "%41".repeat(350_000), "a=%41,".repeat(150_000), "[".repeat(1_000_000)).forEach { long ->
+        val html = "<input name=\"password\">\n" + "<div class=\"step\">Tap on \"Entrar\" (x=1, y=[2])</div>\n".repeat(60_000) + "<i>{&quot;token&quot;:&quot;abc&quot;}</i>\n"
+        quick("HTML") { assertTrue(all.text(html).endsWith("&quot;***&quot;}</i>\n")) }
+        quick("leak scan de un HTML") { assertEquals(emptyList<Finding>(), all.leaks(all.text(html))) }
+        quick("JSON") { assertFalse("abc" in all.text("[" + """{"text":"token=abc","bounds":[0,1]},""".repeat(20_000) + "{}]")) }
+        quick("atributos sin cerrar") { assertTrue(all.text("<a x='".repeat(100_000) + "<a name=\"b".repeat(50_000)).isNotEmpty()) }
+        quick("muchas claves declaradas") {
+            val users = (1..12_000).joinToString(",", "[", "]") { """{"id":$it,"email":"qa$it@test.com","phone":"98765$it","document":{"n":$it}}""" }
+            assertFalse("@test.com" in all.text(users))
+        }
+        quick("un dominio sin fin") { assertTrue(all.text("a@" + "b.".repeat(20_000) + "1").isNotEmpty()) }
+        quick("miles de niveles") { assertFalse("abc" in all.text("""{"a":""".repeat(10_000) + """{"token":"abc"}""" + "}".repeat(10_000))) }
+        // Un valor de 1 MB, codificado o no, con y sin separadores.
+        listOf("aB3".repeat(350_000), "a,;b".repeat(250_000), "%41".repeat(350_000), "a=%41,".repeat(150_000), "[".repeat(1_000_000)).forEach { long ->
+            quick("un valor de ${long.take(6)}…") {
                 assertTrue(all.text("img=$long password=hunter2").endsWith(" password=***"), long.take(12))
                 assertTrue(all.leaks("img=$long password=hunter2").isNotEmpty())
             }
-            assertEquals(emptyList<Finding>(), all.leaks(all.text(html)))
         }
+        quick("muchos multipart cortados, cada uno con su separador") {
+            val parts = (1..12_000).joinToString("\n\n") { "Request body\n  --b$it\n  Content-Disposition: form-data; name=\"password\"\n\n  hunter2" }
+            assertFalse("hunter2" in all.text(parts))
+        }
+        // En logcat no hay líneas en blanco ni cierres: cada búsqueda llegaría al final del archivo.
+        quick("multipart en logcat") {
+            val fields = ("D OkHttp: Content-Disposition: form-data; name=\"password\"\n" + "D OkHttp: una línea cualquiera de logcat\n".repeat(200)).repeat(1_000)
+            assertTrue(all.text(fields).isNotEmpty())
+        }
+        quick("etiquetas sin cerrar") { assertTrue(all.text("<token>a".repeat(100_000)).isNotEmpty()) }
     }
 
     @Test

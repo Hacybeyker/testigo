@@ -39,6 +39,8 @@ internal class EnvValues(env: Map<String, String>) {
             JSON[c]?.let { forms += "\\\\+" + Regex.escape(it) }
             forms += c.toByteArray().joinToString("") { "%(?:25)*" + hex("%02x".format(it)) }
             if (c == " ") forms += "\\+"
+            // Un valor de varias líneas, donde se le puso sangría o CRLF.
+            if (c == "\n") forms += "\\r?\\n[ \\t]*"
             forms += if (c == "\\") "\\\\+" else Regex.escape(c)
             return forms.joinToString("|", "(?:", ")")
         }
