@@ -53,6 +53,8 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - `testigo doctor` ya no da un problema con una app instalada que todavía no se abrió: es el aviso de que aún no hay base de Chucker. Y si `testigo.yaml` tiene varios errores, los muestra.
 - `testigo doctor` revisa `.env.testigo` y la variable de `app.signing.password_env`: decía «Todo listo» y `testigo run` terminaba con código 2. Si `.env.testigo` ya está versionado en git, dice cómo sacarlo en vez de culpar al `.gitignore`.
 - `testigo init` usa la carpeta de `flows` del `testigo.yaml` que ya existe, reconoce los `.yml` y dice que no aplicó `--app` o `--network`. Encuentra también los builds de React Native (`android/app/build/outputs`), y conserva byte por byte un `.gitignore` que no es UTF-8.
+- Con el emulador recién abierto, `testigo run` espera a que Android arranque antes de instalar.
+- Un bloqueo de deslizar lento ya no se reporta como un PIN ni corta la corrida.
 - Se entiende el serial de la depuración inalámbrica con espacios, y con un teléfono sin permisos en Linux el mensaje dice cómo arreglarlo.
 - `testigo doctor` avisa de un AAB cuyas libs nativas quedarían sin alinear a 16 KB en los APKs que saca `bundletool`.
 

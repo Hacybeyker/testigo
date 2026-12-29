@@ -3,6 +3,7 @@ package testigo.android
 import testigo.TestigoException
 import testigo.process.CommandResult
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -112,11 +113,17 @@ class AdbDeviceGuard(
         // Con `secure=true` el keyguard es de PIN, patrón o contraseña: `wm dismiss-keyguard` no lo quita, no se intenta.
         if (keyguard.secure != true) {
             shell("wm dismiss-keyguard")
-            sleep(1.seconds)
-            if (keyguard().showing != true) {
-                notes += "quité el bloqueo de pantalla (deslizar)"
-                return null
+            // La animación puede tardar en un dispositivo lento o recién arrancado.
+            repeat(DISMISS_CHECKS) {
+                sleep(500.milliseconds)
+                if (keyguard().showing != true) {
+                    notes += "quité el bloqueo de pantalla (deslizar)"
+                    return null
+                }
             }
+        }
+        if (keyguard.secure == false) {
+            return "$serial sigue con la pantalla bloqueada: no pude quitar el bloqueo de deslizar. Desbloquéalo a mano y vuelve a correr."
         }
         return "$serial tiene un bloqueo de pantalla con PIN, patrón o contraseña, y testigo no puede desbloquearlo. " +
             "Desbloquéalo, o quítalo en el dispositivo de pruebas (adb -s $serial shell locksettings clear --old <PIN>) y vuelve a correr."
@@ -168,10 +175,44 @@ class AdbDeviceGuard(
         /** `cmd package resolve-activity` llegó con Android 7. */
         const val RESOLVE_ACTIVITY_MIN_SDK = 24
 
+        /** Cada una, medio segundo después de la anterior. */
+        const val DISMISS_CHECKS = 10
+
         /**
          * Lo que no es `Awake`. `mWakefulness` sale como nombre (`Asleep`) y como número (`0`) según la sección del dumpsys;
          * `Dreaming` (2) es el salvapantallas, que tapa la app: una tecla lo quita.
          */
         val ASLEEP = setOf("Asleep", "Dreaming", "Dozing", "0", "2", "3")
+    }
+}
+
+/**
+ * Antes de instalar, espera a que Android termine de arrancar: adb dice `device` bastante antes de que el Package Manager
+ * responda, y con un emulador recién abierto la instalación falla con `Can't find service: package`.
+ */
+class BootWait(
+    private val adb: Adb,
+    private val serial: String,
+    private val timeout: Duration = 3.minutes,
+    private val pollInterval: Duration = 2.seconds,
+    private val sleep: (Duration) -> Unit = { Thread.sleep(it.inWholeMilliseconds) },
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    /** [onWait] se llama una vez, solo si hay que esperar. */
+    fun await(onWait: () -> Unit) {
+        val start = now()
+        if (booted()) return
+        onWait()
+        while (!booted()) {
+            if (now() - start >= timeout.inWholeMilliseconds) {
+                throw TestigoException("$serial no terminó de arrancar en $timeout. Espera a ver su pantalla de inicio, o reinícialo, y vuelve a correr.")
+            }
+            sleep(pollInterval)
+        }
+    }
+
+    private fun booted(): Boolean {
+        val lines = adb.shell(serial, "getprop sys.boot_completed; pm path android").stdout.lines().map { it.trim() }
+        return lines.firstOrNull() == "1" && lines.any { it.startsWith("package:") }
     }
 }

@@ -35,6 +35,9 @@ class DeviceGuardTest {
 
         /** Un bloqueo con PIN: `wm dismiss-keyguard` no lo quita. */
         var secure = false
+
+        /** Cuántas veces el keyguard sigue visible después de quitarlo. */
+        var dismissDelay = 0
         val shells = mutableListOf<String>()
 
         override fun run(command: List<String>, timeout: Duration): CommandResult {
@@ -43,23 +46,24 @@ class DeviceGuardTest {
             return when {
                 shell.startsWith("cat /proc/sys/kernel/random/boot_id") ->
                     if (bootReadable) ok("$boot\n") else CommandResult(1, "", "error: device offline")
+                shell == "getprop sys.boot_completed; pm path android" ->
+                    if (bootingPolls-- > 0) CommandResult(20, "\n", "cmd: Can't find service: package") else ok("1\npackage:/system/framework/framework-res.apk\n")
                 shell.startsWith("getprop sys.boot_completed") -> ok(if (bootingPolls-- > 0) "\n" else "1\n")
                 shell.startsWith("pm path") -> if (installed) ok("package:/data/app/base.apk\n") else CommandResult(1, "", "")
                 shell.startsWith("cmd package resolve-activity") ->
                     ok(if (resolves) "priority=0 preferredOrder=0 match=0x108000\ncom.empresa.app/.MainActivity\n" else "No activity found\n")
                 shell.startsWith("dumpsys power") ->
                     ok(wakefulness ?: if (asleep) "  mWakefulness=Asleep\nmWakefulness=0\n" else "  mWakefulness=Awake\nmWakefulness=1\n")
-                shell.startsWith("dumpsys window policy") -> ok(policyDump ?: "      showing=$keyguard\n")
-                shell == "input keyevent KEYCODE_WAKEUP" -> {
-                    asleep = false
-                    keyguard = true // al despertar, Android muestra el keyguard
-                    ok("")
-                }
-                shell == "wm dismiss-keyguard" -> {
-                    if (!secure) {
+                shell.startsWith("dumpsys window policy") -> {
+                    if ("wm dismiss-keyguard" in shells && !secure && dismissDelay-- <= 0) {
                         keyguard = false
                         policyDump = policyDump?.replace("showing=true", "showing=false")
                     }
+                    ok(policyDump ?: "      showing=$keyguard\n")
+                }
+                shell == "input keyevent KEYCODE_WAKEUP" -> {
+                    asleep = false
+                    keyguard = true // al despertar, Android muestra el keyguard
                     ok("")
                 }
                 else -> ok("")
@@ -280,6 +284,33 @@ class DeviceGuardTest {
 
         assertNull(check.problem)
         assertTrue("wm dismiss-keyguard" in device.shells)
+    }
+
+    @Test
+    fun `espera a que un keyguard de deslizar termine de irse, y si no se va no habla de PIN`() {
+        fun swipe(delay: Int) = FakeDevice().apply {
+            policyDump = OLDER_SECURE.replace("secure=true", "secure=false")
+            dismissDelay = delay
+        }
+
+        assertNull(guard(swipe(delay = 6)).beforeFlow().problem)
+
+        val stuck = guard(swipe(delay = 1_000)).beforeFlow().problem!!
+        assertTrue("no pude quitar el bloqueo de deslizar" in stuck && "PIN" !in stuck, stuck)
+    }
+
+    @Test
+    fun `antes de instalar espera a que Android arranque, con un limite`() {
+        fun await(polls: Int): Int {
+            var waits = 0
+            BootWait(Adb(Path.of("adb"), FakeDevice().apply { bootingPolls = polls }), "emulator-5554", sleep = { clock += it.inWholeMilliseconds }, now = { clock })
+                .await { waits++ }
+            return waits
+        }
+
+        assertEquals(listOf(0, 1), listOf(await(0), await(5)))
+        val error = org.junit.jupiter.api.Assertions.assertThrows(testigo.TestigoException::class.java) { await(1_000) }
+        assertTrue("emulator-5554 no terminó de arrancar en 3m" in error.message!!, error.message)
     }
 
     private companion object {
