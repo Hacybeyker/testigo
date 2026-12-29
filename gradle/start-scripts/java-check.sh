@@ -4,6 +4,15 @@
 # ninguno, `testigo setup` ofrece descargar Eclipse Temurin 21 en ~/.testigo/jdk: sin root y con su SHA-256 verificado.
 TESTIGO_APP_HOME=$APP_HOME
 export TESTIGO_APP_HOME
+# Instalado por install.sh con otra TESTIGO_HOME: esa variable solo valió durante la instalación. Sin recordarla, el JDK y
+# la configuración irían a ~/.testigo, y el PATH quedaría fijo en esta versión en vez de en cli/current.
+testigo_cli=${APP_HOME%/*}
+if [ -z "$TESTIGO_HOME" ] && [ "${testigo_cli##*/}" = cli ] && [ -h "$testigo_cli/current" ] &&
+    [ "$testigo_cli" != "$( cd -P -- "$HOME/.testigo/cli" 2>/dev/null && pwd )" ]
+then
+    TESTIGO_HOME=${testigo_cli%/cli}
+    export TESTIGO_HOME
+fi
 testigo_state=${TESTIGO_HOME:-$HOME/.testigo}
 case $testigo_state in
     "$HOME"/*) testigo_show="~${testigo_state#"$HOME"}" ;;
@@ -42,6 +51,19 @@ testigo_path_usable () {
     [ -n "$testigo_m" ] && [ "$testigo_m" -ge 17 ]
 }
 
+# El JDK del java del PATH, si sirve.
+testigo_path_home () {
+    testigo_path_usable && java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.home = //p'
+}
+
+# Si la terminal pidió `testigo setup` para instalar: `--check`, `--print-env` y `--help` solo miran.
+testigo_may_install () {
+    [ "$1" = setup ] || return 1
+    for testigo_arg do
+        case $testigo_arg in --check|--print-env|--help|-h) return 1 ;; esac
+    done
+}
+
 # Cómo escribir este mismo testigo en un mensaje: `testigo` si es el que encuentra la terminal (también por un enlace, como
 # ~/.local/bin/testigo); si no, la ruta que deja install.sh (cli/current), que no cambia con cada versión, o la de esta copia.
 testigo_command () {
@@ -65,6 +87,10 @@ testigo_command () {
 
 # Solo con `testigo setup` en una terminal: descarga Temurin 21 en ~/.testigo/jdk/current, si el usuario dice que sí.
 testigo_offer_jdk () {
+    if [ -f /etc/alpine-release ] ; then
+        echo "Alpine usa musl y el JDK que puedo descargar no funciona aquí. Instálalo con: apk add openjdk17" >&2
+        return 1
+    fi
     testigo_machine=$( uname -m )
     if "$darwin" && [ "$( sysctl -n sysctl.proc_translated 2>/dev/null )" = 1 ] ; then
         testigo_machine=arm64    # una terminal con Rosetta en un Mac con Apple Silicon
@@ -98,10 +124,12 @@ testigo_offer_jdk () {
         return 1
     fi
     mkdir -p "$testigo_state/jdk" || return 1
+    # Lo que dejó una descarga que murió sin poder limpiar, de hace más de un día.
+    find "$testigo_state/jdk/." ! -name . -prune -name '.download-*' -mtime +0 -exec rm -rf {} +
     testigo_tmp=$( mktemp -d "$testigo_state/jdk/.download-XXXXXX" ) || return 1
-    trap 'rm -rf "$testigo_tmp" ; echo ; echo "Cancelado: borré la descarga a medias." ; exit 130' INT TERM
+    trap 'rm -rf "$testigo_tmp" ; echo ; echo "Cancelado: borré la descarga a medias." ; exit 130' HUP INT TERM
     if ! curl -fL --progress-bar --proto '=https' --tlsv1.2 -o "$testigo_tmp/jdk.tar.gz" "$testigo_url" ; then
-        rm -rf "$testigo_tmp" ; trap - INT TERM
+        rm -rf "$testigo_tmp" ; trap - HUP INT TERM
         echo "No pude descargar el JDK. Revisa la conexión o el proxy (curl usa HTTPS_PROXY) y vuelve a intentarlo." >&2
         return 1
     fi
@@ -112,24 +140,26 @@ testigo_offer_jdk () {
     fi
     testigo_got=${testigo_got%% *}
     if [ "$testigo_got" != "$testigo_sha" ] ; then
-        rm -rf "$testigo_tmp" ; trap - INT TERM
+        rm -rf "$testigo_tmp" ; trap - HUP INT TERM
         echo "El SHA-256 del JDK descargado no coincide ($testigo_got): lo borré sin usarlo." >&2
         return 1
     fi
     if ! tar -xzf "$testigo_tmp/jdk.tar.gz" -C "$testigo_tmp" || [ ! -d "$testigo_tmp/$testigo_jdk" ] ; then
-        rm -rf "$testigo_tmp" ; trap - INT TERM
+        rm -rf "$testigo_tmp" ; trap - HUP INT TERM
         echo "No pude descomprimir el JDK." >&2
         return 1
     fi
     rm -rf "${testigo_state:?}/jdk/$testigo_jdk"
-    mv "$testigo_tmp/$testigo_jdk" "$testigo_state/jdk/" || { rm -rf "$testigo_tmp" ; trap - INT TERM ; return 1 ; }
-    rm -rf "$testigo_tmp" ; trap - INT TERM
+    mv "$testigo_tmp/$testigo_jdk" "$testigo_state/jdk/" || { rm -rf "$testigo_tmp" ; trap - HUP INT TERM ; return 1 ; }
+    rm -rf "$testigo_tmp" ; trap - HUP INT TERM
     testigo_rel=$testigo_jdk
     [ -d "$testigo_state/jdk/$testigo_jdk/Contents/Home" ] && testigo_rel=$testigo_jdk/Contents/Home
     rm -f "$testigo_state/jdk/current"
     ln -s "$testigo_rel" "$testigo_state/jdk/current" || return 1
-    if ! testigo_usable "$testigo_state/jdk/current" ; then
-        echo "El JDK quedó en $testigo_show/jdk, pero no arranca." >&2
+    # Se ejecuta de verdad: su archivo release dice 21 aunque no pueda correr en este sistema.
+    if ! "$testigo_state/jdk/current/bin/java" -version >/dev/null 2>&1 ; then
+        rm -rf "${testigo_state:?}/jdk/$testigo_jdk" "$testigo_state/jdk/current"
+        echo "El JDK descargado no arranca en este sistema: lo borré. Instala Java 17 o más a mano." >&2
         return 1
     fi
     echo "✔ Java 21 listo en $testigo_show/jdk/current"
@@ -152,6 +182,7 @@ fi
 if "$testigo_need" ; then
     testigo_found=
     for testigo_dir in \
+        "$( testigo_path_home )" \
         "$testigo_state/jdk/current" \
         "$( "$darwin" && /usr/libexec/java_home -v 17+ 2>/dev/null )" \
         "/Applications/Android Studio"*.app/Contents/jbr/Contents/Home \
@@ -167,7 +198,7 @@ if "$testigo_need" ; then
             break
         fi
     done
-    if [ -z "$testigo_found" ] && [ "$1" = setup ] && [ -t 0 ] && [ -t 1 ] && testigo_offer_jdk ; then
+    if [ -z "$testigo_found" ] && testigo_may_install "$@" && [ -t 0 ] && [ -t 1 ] && testigo_offer_jdk ; then
         testigo_found=$testigo_state/jdk/current
     fi
     if [ -n "$testigo_found" ] ; then

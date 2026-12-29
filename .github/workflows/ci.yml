@@ -52,15 +52,15 @@ jobs:
       - name: install.sh, el arranque de bin/testigo y los scripts
         run: |
           shellcheck --version
-          shellcheck -s sh install.sh scripts/test-install.sh
-          shellcheck -s bash install.sh scripts/test-install.sh
+          shellcheck -s sh install.sh scripts/test-install.sh scripts/test-java-check.sh
+          shellcheck -s bash install.sh scripts/test-install.sh scripts/test-java-check.sh
           # $darwin lo define la plantilla de Gradle en la que se inserta este fragmento.
           shellcheck -s sh -e SC2154 gradle/start-scripts/java-check.sh
           shellcheck -S warning scripts/check-env.sh skills/testigo-flows/scripts/maestro-local.sh
       # El bash 3.2 de macOS toma los bytes de una letra con tilde pegada a $VAR como parte del nombre: van con ${VAR}.
       - name: Variables pegadas a caracteres no ASCII
         run: |
-          if grep -nP '\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]' install.sh gradle/start-scripts/java-check.sh scripts/test-install.sh; then
+          if grep -nP '\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]' install.sh gradle/start-scripts/java-check.sh scripts/test-install.sh scripts/test-java-check.sh; then
             echo "::error::Usa \${VAR} cuando lo que sigue no es ASCII: bash 3.2 (macOS) lo lee como parte del nombre."
             exit 1
           fi
@@ -87,5 +87,7 @@ jobs:
         with:
           name: distributions
           path: dist
+      - name: Buscar Java al arrancar
+        run: sh scripts/test-java-check.sh
       - name: Instalar y desinstalar
         run: sh scripts/test-install.sh dist
