@@ -34,6 +34,9 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Avisos de lo que Maestro acepta sin decir nada, con archivo, línea y qué hacer: una variable sin valor (Maestro escribe `undefined`), un `env` del flow que gana a `--env`, un subflow que se puede saltar sus comandos, un `openLink` a una web con el valor de una variable, dos flows con el mismo `name` y un `config.yaml` de Maestro que `testigo` no aplica. Salen en el plan, en `testigo list` y en `testigo doctor`, y no detienen la corrida.
 - `testigo doctor` avisa si el `appId` de un flow no es el del build.
 - Si no existe `flows/` pero sí `.maestro/`, el mensaje dice cómo usar esa carpeta.
+- Con `--redact`, el leak scan avisa también de lo que parece un dato y no es seguro (`password Secreta1`, un base64 con una contraseña, una tarjeta escrita `4111_1111_…`). La consola y `summary.md` lo listan como «dato posible», con archivo y línea, para que lo mires antes de compartir. En `metadata.json` es `possible_leaks`. No cambia el código de salida ni el estado de la evidencia.
+- Los presets de `--redact` traen claves en español y portugués: `clave`, `contraseña`, `senha`, `correo`, `telefono`, `celular`, `documento`, `cedula`, `ruc`, `rut`, `cuit`, `cpf`, `curp`, `direccion`, `nombres`, `numeroTarjeta`, `codigoSeguridad`, `cci`, `cbu`, `clabe` y parecidas. También valen con algo delante: `userPassword`, `X-Access-Token`, `login_token`.
+- `--redact` reconoce por su forma las credenciales de servicios conocidos (Google, AWS, GitHub, Stripe, Slack y otros), el `usuario:clave@` de una URL, un bearer corto, un JWT cortado o cifrado, la CURP y, si su dígito verificador es correcto, el RUT, el CPF, el CNPJ, el CUIT y el IBAN. También las tarjetas de marcas de la región.
 
 ### Cambiado
 
@@ -56,6 +59,8 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - `network-steps.txt` nombra cada paso como en el YAML (`doubleTapOn`, `copyTextFrom`, `inputRandomEmail`) y distingue el paso opcional que falló y el que se saltó.
 - «YAML inválido» dice qué está mal y cómo se corrige: un `${…}` sin comillas, una clave repetida, un tabulador, algo sin cerrar.
 - La revisión de los scripts acepta más código correcto: `http.get('http://localhost:8080/pedidos/' + id)`, la misma URL en una plantilla o armada con una `const BASE`, un método propio llamado `load`, los campos privados (`#total`) y `n --> 0`. El host tiene que seguir escrito en el script y ser `localhost`.
+- En `summary.md`, con `--repeat`, una corrida se escribe `login (ronda 2)` y no `login #2`: en GitHub, `#2` enlazaba el issue o el PR 2 del repo donde se pegaba. `junit.xml` y la consola siguen igual.
+- Con `--redact`, una variable de menos de 6 caracteres se enmascara solo si va suelta. Antes, `CVV=123` cambiaba la hora y cualquier número que lo tuviera dentro, y `PAIS=per` borraba parte de `superior`. Una más larga se encuentra también con otras mayúsculas y, si es un número, escrita en grupos (`987 654 321`).
 
 ### Corregido
 
@@ -108,6 +113,12 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Con video, un flow ya no queda en verde sin haber corrido. Pasaba si su `onFlowStart` no cambiaba nada en el dispositivo (por ejemplo, un `runFlow` con un `when` que no se cumple): Maestro se saltaba los comandos sin avisar. Ahora Maestro corre una copia del flow y no otro flow que lo llama. Y si Maestro termina bien sin haber ejecutado los comandos, el flow falla y dice por qué.
 - Con video, `androidWebViewHierarchy`, `MAESTRO_FILENAME` y el resto de la configuración del flow valen igual que sin video. `network-steps.txt` ya no lista los dos avisos de la grabación.
 - Lo que un flow escribe en la app, también las contraseñas, ya no queda en `~/.maestro/tests`, fuera de la evidencia y sin enmascarar aunque pidas `--redact`. Lo que dejaron ahí las versiones anteriores sigue: borra la carpeta si no la necesitas.
+- `--redact` ya no deja a la vista, en silencio: un body de varias líneas en logcat, la segunda parte de uno que logcat cortó, los textos de la pantalla que Maestro guarda cuando un paso falla (`screen-hierarchy/`), los pares nombre-valor (`{"key":"password","value":…}`, el `FormData` de React Native), los números en grupos, una clave con tilde o ñ, los datos escapados o codificados dentro de un log, y un valor con forma de etiqueta o dentro de una (`password: <b>abc</b>`).
+- `--redact` ya no enmascara de más: `report.html` conserva sus etiquetas, el `Request{…}` de OkHttp conserva los headers que siguen a `Authorization`, y no toma por secreto lo que Android llama token (`Token{…}`, `BinderProxy@…`) ni por email un archivo como `icono@2x.png`.
+- `--redact` ya no tarda minutos con un body raro, como uno cortado con miles de `{` sin cerrar.
+- `summary.md` pegado en GitHub ya no menciona a una persona por una ruta `/users/@me`, ni pierde un `<id>`, ni cambia de formato por lo que diga la app.
+- Con `--redact`, una variable igual a un código de estado (`COD=404`) ya no borra ese número de `summary.md` ni de `network-steps.txt`.
+- El plan avisa si una clave de `redact.json_keys` es una ruta (`user.document`): se busca solo por su nombre y antes no enmascaraba nada, sin decirlo.
 
 ## 0.5.0 - 2026-12-29
 
