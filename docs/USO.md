@@ -463,7 +463,7 @@ Después, el **leak scan** vuelve a revisar cada archivo de texto del flow (salv
 
 Lo que no puede reconocer, y por eso tampoco avisa:
 
-- El video y las capturas, también `timeout.png`. Usa solo usuarios ficticios de QA.
+- El video y las capturas, también `timeout.png`. La consola y `summary.md` dicen cuántos hay, para que los mires antes de compartir. Usa solo usuarios ficticios de QA.
 - La segunda parte de un valor que logcat partió en dos líneas: la primera se enmascara hasta el final de su línea, pero la que sigue ya no dice de qué clave es.
 - Un valor sin comillas que parece una etiqueta (`password=<abc>`) o que va dentro de una (`password: <b>abc</b>`).
 - Un secreto codificado (base64, cifrado) sin una clave declarada delante, y una clave propia de tu app que no esté en `redact.json_keys`. Las tarjetas, los emails, los jwt y los bearer sí se buscan en cualquier parte.

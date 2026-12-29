@@ -312,6 +312,21 @@ class RunReportTest {
     }
 
     @Test
+    fun `una evidencia sanitizada con imagenes dice que hay que mirarlas`() {
+        fun status(vararg unscanned: String) = RunReport.summary(
+            result(sanitized = true).copy(flows = listOf(flow("login", FlowStatus.PASSED).copy(unscanned = unscanned.map(Path::of)))),
+            context(),
+            tmp,
+        ).lines().single { it.startsWith("Evidencia sanitizada") }
+
+        assertEquals("Evidencia sanitizada (`--redact`), sin hallazgos en el leak scan.", status())
+        assertEquals(
+            "Evidencia sanitizada (`--redact`), sin hallazgos en el leak scan. Trae 2 imágenes o videos, que no se pueden enmascarar: míralos antes de compartirla.",
+            status("timeout.png", "video.mp4"),
+        )
+    }
+
+    @Test
     fun `con --redact el resumen tambien sale sanitizado`() {
         val leaky = result().copy(flows = listOf(flow("login", FlowStatus.FAILED, reason = "token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJxYSJ9.c2lnbmF0dXJh")))
 
