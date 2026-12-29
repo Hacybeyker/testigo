@@ -66,17 +66,19 @@ class SetupCommand : CliktCommand(name = "setup") {
             return
         }
         val info = terminal.terminalInfo
-        val interactive = info.inputInteractive && info.outputInteractive
+        val asker = if (check || yes) null else MordantAsker.open(terminal)
         val mode = when {
-            check -> SetupMode.CHECK
-            yes -> SetupMode.YES
-            interactive -> SetupMode.INTERACTIVE
+            yes && !check -> SetupMode.YES
+            asker != null -> SetupMode.INTERACTIVE
             else -> SetupMode.CHECK
+        }
+        if (asker == null && !check && !yes && info.inputInteractive && info.outputInteractive) {
+            echo("! Esta terminal no deja mostrar las listas: solo reviso, sin cambiar nada. Para hacerlo todo sin preguntas, usa --yes.", err = true)
         }
         val shell = ProcessSetupShell()
         val code = SetupFlow(
             inspect = inspect,
-            asker = if (mode == SetupMode.INTERACTIVE) MordantAsker(terminal) else null,
+            asker = asker,
             out = { echo(it) },
             fetcher = CurlFetcher(shell),
             shell = shell,
