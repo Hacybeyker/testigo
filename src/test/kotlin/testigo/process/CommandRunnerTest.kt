@@ -10,6 +10,19 @@ import kotlin.time.Duration.Companion.seconds
 class CommandRunnerTest {
 
     @Test
+    fun `la causa de un fallo es la linea que la dice, o la ultima que no es ruido de Java`() {
+        fun reason(stderr: String, stdout: String = "") = CommandResult(1, stdout, stderr).reason
+
+        assertEquals(
+            "adb: failed to install app.apk: Failure [INSTALL_FAILED_OLDER_SDK]",
+            reason("adb: failed to install app.apk: Failure [INSTALL_FAILED_OLDER_SDK]\nError: otra cosa", stdout = "Performing Streamed Install"),
+        )
+        assertEquals("No key found with alias 'zz' in keystore.", reason("[BT:1.18.3] Error: No key found with alias 'zz' in keystore.\n\tat Main.main(Main.java:12)"))
+        assertEquals("adb: device offline", reason("WARNING: algo\nadb: device offline\nPicked up JAVA_TOOL_OPTIONS: -Dx=y"))
+        assertEquals("código 1", reason("\tat Main.main(Main.java:12)\n\t... 12 more"))
+    }
+
+    @Test
     fun `los errores nombran el subcomando, no el dispositivo ni las rutas`() {
         val runner = ProcessCommandRunner()
 

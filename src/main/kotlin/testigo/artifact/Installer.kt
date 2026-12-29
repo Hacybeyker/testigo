@@ -182,10 +182,7 @@ class Installer(
         private fun succeeded(result: CommandResult) = result.ok && "Failure [" !in result.output
 
         private fun failureReason(result: CommandResult): String {
-            val lines = result.output.lines().map { it.trim() }.filter { it.isNotEmpty() }
-            val reason = lines.firstOrNull { "Failure [" in it || "INSTALL_" in it || it.startsWith("Error") }
-                ?: lines.lastOrNull()
-                ?: "código ${result.exitCode}"
+            val reason = result.reason
             return when {
                 "NO_CERTIFICATES" in reason ->
                     "$reason\n  Los APKs quedaron sin firma: no existe ~/.android/debug.keystore. Define app.signing en testigo.yaml."

@@ -13,6 +13,26 @@ data class CommandResult(val exitCode: Int, val stdout: String, val stderr: Stri
 
     /** stdout y stderr juntos, para mensajes de error. */
     val output: String get() = listOf(stdout, stderr).filter { it.isNotBlank() }.joinToString("\n").trim()
+
+    /**
+     * Por qué falló, en una línea. Android la escribe como `Failure [INSTALL_…]` y bundletool como `[BT:1.18.3] Error: …`, seguida
+     * de un stack trace: la última línea solo sirve si no hay una de esas.
+     */
+    val reason: String
+        get() {
+            val lines = output.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            return lines.firstOrNull { "Failure [" in it || "INSTALL_" in it }
+                ?: lines.firstNotNullOfOrNull { ERROR_LINE.find(it)?.groupValues?.get(1) }
+                ?: lines.lastOrNull { line -> NOISE.none { line.startsWith(it) } }
+                ?: "código $exitCode"
+        }
+
+    private companion object {
+        val ERROR_LINE = Regex("""^(?:\[BT:[^]]*] )?Error: (.+)$""")
+
+        /** Lo que Java agrega alrededor de la causa. */
+        val NOISE = listOf("at ", "... ", "Caused by: ", "Picked up ", "WARNING: ")
+    }
 }
 
 /** Ejecuta herramientas externas (adb, aapt2, bundletool). Una interfaz para poder probar sin dispositivo. */
