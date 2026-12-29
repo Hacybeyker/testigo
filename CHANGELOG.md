@@ -31,6 +31,9 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Si un flow falla y la pantalla estaba apagada al terminar, `device_note` y el motivo lo dicen: antes parecía un defecto de la app.
 - **Otro usuario de Android:** si en pantalla está un usuario que no es el principal, `testigo` instala, filtra los logs y lee la base de Chucker en ese usuario, que es donde Maestro abre la app. Antes el flow fallaba, o pasaba con `logcat.txt` vacío. `metadata.json` suma `device.user`.
 - Si Android no encuentra qué pantalla de la app abrir, `testigo` lo avisa tras la espera de 15 segundos, que antes era callada.
+- Avisos de lo que Maestro acepta sin decir nada, con archivo, línea y qué hacer: una variable sin valor (Maestro escribe `undefined`), un `env` del flow que gana a `--env`, un subflow que se puede saltar sus comandos, un `openLink` a una web con el valor de una variable, dos flows con el mismo `name` y un `config.yaml` de Maestro que `testigo` no aplica. Salen en el plan, en `testigo list` y en `testigo doctor`, y no detienen la corrida.
+- `testigo doctor` avisa si el `appId` de un flow no es el del build.
+- Si no existe `flows/` pero sí `.maestro/`, el mensaje dice cómo usar esa carpeta.
 
 ### Cambiado
 
@@ -47,6 +50,12 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - La caché de APKs generados desde AAB tiene un límite de 2 GB: al pasarlo se borran los que hace más que no se usan. `testigo doctor` dice cuánto ocupa.
 - Un dispositivo que se está conectando ya no corta la corrida: `testigo` lo espera 5 segundos. Si ninguno está listo, los nombra a todos con lo que le falta a cada uno, también en modo recovery, sideload o bootloader.
 - Si `adb` se cuelga, el mensaje dice cómo reiniciar su servidor.
+- `testigo setup` instala Maestro 2.14.0, e `init` la escribe si no encuentra otra instalada. Las suites que ya fijan su versión siguen con ella. Al cambiar a 2.14.0, revisa los `scrollUntilVisible` con un `speed` mayor que 100: ahora el paso falla.
+- `testigo run` termina con código 2, y dice la línea y cómo corregirla, si Maestro no va a aceptar un flow: un comando sin su guion, una opción con la misma sangría que su comando (`- tapOn:` y debajo `id:`), un comando con `:` y nada después, o `name` y `tags` mal escritos. Antes pasaba la revisión y, con `tags: smoke` en vez de `tags: [smoke]`, `--tags smoke` dejaba ese flow fuera y la corrida quedaba en verde.
+- Cada violación de la política dice cómo seguir: con qué reemplazar un comando de IA o un `fetch`, desde dónde se busca la ruta de un `runFlow` que no existe, o qué escribir en lugar de una ruta dinámica.
+- `network-steps.txt` nombra cada paso como en el YAML (`doubleTapOn`, `copyTextFrom`, `inputRandomEmail`) y distingue el paso opcional que falló y el que se saltó.
+- «YAML inválido» dice qué está mal y cómo se corrige: un `${…}` sin comillas, una clave repetida, un tabulador, algo sin cerrar.
+- La revisión de los scripts acepta más código correcto: `http.get('http://localhost:8080/pedidos/' + id)`, la misma URL en una plantilla o armada con una `const BASE`, un método propio llamado `load`, los campos privados (`#total`) y `n --> 0`. El host tiene que seguir escrito en el script y ser `localhost`.
 
 ### Corregido
 
@@ -93,6 +102,12 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Dos corridas que instalan a la vez, en dispositivos distintos, ya no se borran lo anotado: una de las dos reinstalaba la app sin necesidad.
 - Si el dispositivo no contesta qué tiene instalado, el error dice eso y no «no aparece».
 - En Android 7.0, los buffers de logcat vuelven a su tamaño al terminar, y si `adb` no contesta al agrandarlos, queda anotado.
+- `report.html` muestra con bordes la tabla de `properties` de un flow y marca en rojo el recuadro de los que fallaron, como el reporte de Maestro.
+- La skill `testigo-flows`: `css` no sirve en Android, tampoco en un WebView, y ya no lo da por bueno. El ejemplo de `runFlow` con `env` no era YAML válido, y el de `env` en la configuración ganaba a `--env` en vez de ser un valor por defecto. La receta que cuenta los ids por módulo encuentra también los `include(` de varias líneas. `mapa.py` lee un mapa con BOM o que no es UTF-8, `pantalla.py` dice que falta `adb`, y `validar.py`, que falta `maestro`, sin culpar al flow; además muestra los avisos de `testigo` sobre el flow y sus subflows.
+- Un flow con `url` termina con código 3. Es un flow web: Maestro lo corría en un Chrome de tu máquina, fuera del dispositivo y del proxy cerrado.
+- Con video, un flow ya no queda en verde sin haber corrido. Pasaba si su `onFlowStart` no cambiaba nada en el dispositivo (por ejemplo, un `runFlow` con un `when` que no se cumple): Maestro se saltaba los comandos sin avisar. Ahora Maestro corre una copia del flow y no otro flow que lo llama. Y si Maestro termina bien sin haber ejecutado los comandos, el flow falla y dice por qué.
+- Con video, `androidWebViewHierarchy`, `MAESTRO_FILENAME` y el resto de la configuración del flow valen igual que sin video. `network-steps.txt` ya no lista los dos avisos de la grabación.
+- Lo que un flow escribe en la app, también las contraseñas, ya no queda en `~/.maestro/tests`, fuera de la evidencia y sin enmascarar aunque pidas `--redact`. Lo que dejaron ahí las versiones anteriores sigue: borra la carpeta si no la necesitas.
 
 ## 0.5.0 - 2026-12-29
 
