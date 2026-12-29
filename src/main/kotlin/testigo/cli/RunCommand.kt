@@ -285,7 +285,9 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
             rules = rules,
             keepRaw = plan.keepRaw.value,
             timeout = plan.flowTimeout.value.seconds,
-            stale = StaleMaestro.of(TestigoHome.dir().resolve("run"), preflight.device.serial),
+            stale = StaleMaestro.of(TestigoHome.dir().resolve("run"), preflight.device.serial) { remote ->
+                ScreenRecorder.deleteLeftover(preflight.adb, preflight.device.serial, ProcessCommandRunner(), remote)
+            },
             guard = AdbDeviceGuard(Adb(preflight.adb, ProcessCommandRunner()), preflight.device.serial, preflight.app.packageName, preflight.device.sdk),
             progress = { echo("  $it") },
         ).run(

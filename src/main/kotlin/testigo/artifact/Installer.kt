@@ -133,6 +133,7 @@ class Installer(
 
         progress("generando los APKs desde ${app.artifact.path.fileName} (solo la primera vez para este dispositivo)…")
         val tmp = apks.resolveSibling("$key.tmp.apks")
+        Cleanup.register(tmp) { tmp.deleteIfExists() }
         val passwordFile = signing?.writePasswordFile()
         // El archivo con la clave no debe quedar en /tmp si la corrida se corta.
         passwordFile?.let { file -> Cleanup.register(file) { file.deleteIfExists() } }
@@ -165,6 +166,7 @@ class Installer(
             passwordFile?.deleteIfExists()
             passwordFile?.let { Cleanup.unregister(it) }
             tmp.deleteIfExists()
+            Cleanup.unregister(tmp)
         }
         return apks
     }

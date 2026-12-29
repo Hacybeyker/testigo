@@ -46,6 +46,8 @@ class ProcessCommandRunner(private val withoutEnv: Set<String> = emptySet()) : C
         // La salida va a archivos temporales: leer de pipes sin hilos puede bloquear el proceso si escribe mucho.
         val stdout = Files.createTempFile("testigo-", ".out")
         val stderr = Files.createTempFile("testigo-", ".err")
+        // Si la corrida se corta aquí, el finally no llega a correr. No va en Cleanup: ahí también se ejecutan comandos.
+        listOf(stdout, stderr).forEach { it.toFile().deleteOnExit() }
         try {
             val process = try {
                 ProcessBuilder(command).redirectOutput(stdout.toFile()).redirectError(stderr.toFile())
