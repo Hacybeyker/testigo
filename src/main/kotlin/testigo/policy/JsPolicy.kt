@@ -21,6 +21,7 @@ internal object JsPolicy {
         "eval" to PolicyRule.UNVERIFIABLE,
         "Function" to PolicyRule.UNVERIFIABLE,
         "import" to PolicyRule.UNVERIFIABLE,
+        "Reflect" to PolicyRule.UNVERIFIABLE,
         // De GraalJS: ejecutan el código que reciben.
         "load" to PolicyRule.UNVERIFIABLE,
         "loadWithNewGlobal" to PolicyRule.UNVERIFIABLE,
@@ -31,6 +32,9 @@ internal object JsPolicy {
      * (`this` es undefined, porque corre en modo estricto), pero no cuesta cubrir los demás.
      */
     private val GLOBAL_OBJECTS = setOf("globalThis", "this", "self", "window", "global")
+
+    /** Lo que `globalThis` hereda de `Object` y puede devolverlo a él mismo. */
+    private val INHERITED = setOf("valueOf", "toString", "toLocaleString", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable")
 
     fun check(code: String): List<Finding> {
         val tokens = try {
@@ -46,8 +50,8 @@ internal object JsPolicy {
                     if (isPropertyOfAnotherObject(tokens, i) || isObjectKey(tokens, i)) continue
                     when (token.text) {
                         "http" -> checkHttp(tokens, i)?.let(findings::add)
-                        // `globalThis.x` se sigue; guardarlo, `globalThis[…]` o `globalThis.valueOf()` esconden a qué se accede.
-                        "globalThis" -> if (tokens.getOrNull(i + 1)?.text != "." || tokens.getOrNull(i + 3)?.text == "(") {
+                        // `globalThis.x` se sigue; guardarlo, `globalThis[…]` o `globalThis.valueOf` esconden a qué se accede.
+                        "globalThis" -> if (!tokens.isSymbol(i + 1, ".") || tokens.getOrNull(i + 2)?.text.orEmpty().let { it in INHERITED || it.startsWith("__") }) {
                             findings += Finding(token.line, PolicyRule.UNVERIFIABLE, "uso de `globalThis` que no se puede verificar; usa el nombre directo")
                         }
                         in BLOCKED -> findings += Finding(
@@ -58,7 +62,7 @@ internal object JsPolicy {
                     }
                 }
                 JsToken.Kind.STRING -> {
-                    val indirect = tokens.getOrNull(i - 1)?.text == "["
+                    val indirect = tokens.isSymbol(i - 1, "[")
                     if (token.text == "constructor") {
                         findings += constructorFinding(token.line)
                     } else if (indirect && tokens.getOrNull(i - 2)?.text != "globalThis" && (token.text == "http" || token.text in BLOCKED)) {
@@ -74,7 +78,7 @@ internal object JsPolicy {
     private fun checkHttp(tokens: List<JsToken>, i: Int): Finding? {
         val line = tokens[i].line
         val method = tokens.getOrNull(i + 2)
-        if (tokens.getOrNull(i + 1)?.text != "." || method?.kind != JsToken.Kind.IDENT || tokens.getOrNull(i + 3)?.text != "(") {
+        if (!tokens.isSymbol(i + 1, ".") || method?.kind != JsToken.Kind.IDENT || !tokens.isSymbol(i + 3, "(")) {
             return Finding(
                 line,
                 PolicyRule.UNVERIFIABLE,
@@ -83,8 +87,7 @@ internal object JsPolicy {
         }
         val call = "http.${method.text}"
         val url = tokens.getOrNull(i + 4)
-        val next = tokens.getOrNull(i + 5)?.text
-        if (url?.kind != JsToken.Kind.STRING || url.interpolated || (next != ")" && next != ",")) {
+        if (url?.kind != JsToken.Kind.STRING || url.interpolated || !(tokens.isSymbol(i + 5, ")") || tokens.isSymbol(i + 5, ","))) {
             return Finding(line, PolicyRule.UNVERIFIABLE, "$call con una URL dinámica; debe ser un texto fijo hacia localhost")
         }
         val host = hostOf(url.text)
@@ -100,14 +103,14 @@ internal object JsPolicy {
 
     /** `algo.http` no es el cliente global, salvo que `algo` sea `globalThis`, `this`… */
     private fun isPropertyOfAnotherObject(tokens: List<JsToken>, i: Int): Boolean {
-        if (tokens.getOrNull(i - 1)?.text != ".") return false
+        if (!tokens.isSymbol(i - 1, ".")) return false
         val owner = tokens.getOrNull(i - 2)
         return !(owner?.kind == JsToken.Kind.IDENT && owner.text in GLOBAL_OBJECTS)
     }
 
     /** `{ http: 1 }`: una clave de objeto, no el cliente. */
     private fun isObjectKey(tokens: List<JsToken>, i: Int): Boolean =
-        tokens.getOrNull(i + 1)?.text == ":" && tokens.getOrNull(i - 1)?.text in setOf("{", ",")
+        tokens.isSymbol(i + 1, ":") && (tokens.isSymbol(i - 1, "{") || tokens.isSymbol(i - 1, ","))
 
     /**
      * `x.constructor("código")`, `{constructor: c} = x`: el constructor de una función compila texto. Se permiten el de una
@@ -115,11 +118,10 @@ internal object JsPolicy {
      */
     private fun isConstructorAccess(tokens: List<JsToken>, i: Int): Boolean {
         if (tokens[i].text != "constructor") return false
-        val before = tokens.getOrNull(i - 1)?.text
-        val after = tokens.getOrNull(i + 1)?.text
-        return when {
-            before == "." -> !(after == "." && tokens.getOrNull(i + 2)?.text == "name")
-            else -> after != "("
+        return if (tokens.isSymbol(i - 1, ".")) {
+            !(tokens.isSymbol(i + 1, ".") && tokens.getOrNull(i + 2)?.text == "name")
+        } else {
+            !tokens.isSymbol(i + 1, "(")
         }
     }
 
@@ -141,6 +143,10 @@ internal class JsSyntaxException(message: String, val line: Int) : Exception(mes
 internal data class JsToken(val kind: Kind, val text: String, val line: Int, val interpolated: Boolean = false) {
     enum class Kind { IDENT, STRING, NUMBER, REGEX, PUNCT }
 }
+
+/** El token de [index] es el símbolo [symbol], y no un texto que dice lo mismo (`'.'`). */
+private fun List<JsToken>.isSymbol(index: Int, symbol: String): Boolean =
+    getOrNull(index)?.let { it.kind == JsToken.Kind.PUNCT && it.text == symbol } == true
 
 /**
  * Tokenizador mínimo de JavaScript: separa identificadores, textos (con sus escapes), números, expresiones regulares y
@@ -181,6 +187,11 @@ internal object JsTokenizer {
                     c.isLetter() || c == '_' || c == '$' -> readIdentifier()
                     c.isDigit() -> readNumber()
                     c == '\\' -> throw JsSyntaxException("escape fuera de un texto", line)
+                    // Un token propio: `...globalThis` no es una propiedad.
+                    src.startsWith("...", pos) -> {
+                        out += JsToken(JsToken.Kind.PUNCT, "...", line)
+                        pos += 3
+                    }
                     else -> {
                         if (untilBrace && c == '}') {
                             if (depth == 0) {
@@ -226,7 +237,7 @@ internal object JsTokenizer {
 
         /** Una palabra reservada, y no una propiedad que se llama igual (`x.return`). */
         private fun isKeyword(index: Int, words: Set<String>): Boolean =
-            out[index].kind == JsToken.Kind.IDENT && out[index].text in words && out.getOrNull(index - 1)?.text != "."
+            out[index].kind == JsToken.Kind.IDENT && out[index].text in words && !out.isSymbol(index - 1, ".")
 
         /** La `/` de [pos] empieza una expresión regular; si no, divide. Depende de lo que hay antes. */
         private fun startsRegex(): Boolean {
