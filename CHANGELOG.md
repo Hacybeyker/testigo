@@ -4,6 +4,10 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 
 ## Sin publicar
 
+### Agregado
+
+- Si un flow supera el tiempo máximo, el motivo dice en qué paso se quedó (`Assert that "Mi cuenta" is visible`), o que Maestro no llegó a ejecutar ninguno.
+
 ### Cambiado
 
 - Dependencias al día: Kotlin 2.5.0, Clikt 5.2.1, kotlinx.serialization 1.13.0 y sqlite-jdbc 3.55.0.0.

@@ -319,6 +319,7 @@ class FlowExecutor(
         logOutcome?.note?.let { progress("  ! logcat: $it") }
         val networkOutcome = networkCollector?.let { orNote({ note -> NetworkOutcome(note = note) }) { it.finish(dir, redactor) } }
         var stepsFile: Path? = null
+        val lastStep = if (outcome.timedOut) LastStep.describe(rawOutput, flow.path.fileName.toString(), env, redactor::text) else null
         val consoleText = try {
             // Antes de recoger: con --keep-raw, collect() mueve los crudos de donde se leen los pasos.
             stepsFile = stepNetwork(name, networkOutcome, dir, work, redactor)
@@ -331,8 +332,8 @@ class FlowExecutor(
         val report = dir.resolve("report.html")
         val hasReport = report.isRegularFile()
         val maestroReason = when {
-            outcome.timedOut -> "superó el tiempo máximo de ${format(timeout)}: Maestro quedó colgado o el flow es más largo; " +
-                "si es lo segundo, sube --flow-timeout"
+            outcome.timedOut -> "superó el tiempo máximo de ${format(timeout)}: " + (lastStep?.let { "$it. " } ?: "") +
+                "Maestro quedó colgado o el flow es más largo; si es lo segundo, sube --flow-timeout"
             outcome.exitCode == 0 && hasReport -> null
             outcome.exitCode == 0 -> "Maestro terminó sin generar report.html"
             else -> lastLines(consoleText) ?: "Maestro terminó con código ${outcome.exitCode}"
