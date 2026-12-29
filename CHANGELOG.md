@@ -37,6 +37,9 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Con `--redact`, el leak scan avisa también de lo que parece un dato y no es seguro (`password Secreta1`, un base64 con una contraseña, una tarjeta escrita `4111_1111_…`). La consola y `summary.md` lo listan como «dato posible», con archivo y línea, para que lo mires antes de compartir. En `metadata.json` es `possible_leaks`. No cambia el código de salida ni el estado de la evidencia.
 - Los presets de `--redact` traen claves en español y portugués: `clave`, `contraseña`, `senha`, `correo`, `telefono`, `celular`, `documento`, `cedula`, `ruc`, `rut`, `cuit`, `cpf`, `curp`, `direccion`, `nombres`, `numeroTarjeta`, `codigoSeguridad`, `cci`, `cbu`, `clabe` y parecidas. También valen con algo delante: `userPassword`, `X-Access-Token`, `login_token`.
 - `--redact` reconoce por su forma las credenciales de servicios conocidos (Google, AWS, GitHub, Stripe, Slack y otros), el `usuario:clave@` de una URL, un bearer corto, un JWT cortado o cifrado, la CURP y, si su dígito verificador es correcto, el RUT, el CPF, el CNPJ, el CUIT y el IBAN. También las tarjetas de marcas de la región.
+- `testigo run` revisa antes de instalar la app que Maestro arranque y que haya espacio, en el disco de la evidencia y en el de la carpeta temporal: con menos de 50 MB no corre (código 2) y con menos de 500 avisa. También se revisa antes de cada flow.
+- Aviso cuando la evidencia va a una carpeta que se sincroniza con internet (iCloud, Google Drive, OneDrive, Dropbox).
+- Al cortar la corrida (Ctrl+C, un `kill`, CI al cancelar) quedan la tabla, `summary.md`, `metadata.json` y `junit.xml` de lo que ya corrió. Del flow que estaba en marcha se guarda lo que haya, sanitizado con `--redact`, y sale como «quedó a medias» (`interrupted` en `metadata.json`). Los códigos de salida son los de antes.
 
 ### Cambiado
 
@@ -61,6 +64,8 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - La revisión de los scripts acepta más código correcto: `http.get('http://localhost:8080/pedidos/' + id)`, la misma URL en una plantilla o armada con una `const BASE`, un método propio llamado `load`, los campos privados (`#total`) y `n --> 0`. El host tiene que seguir escrito en el script y ser `localhost`.
 - En `summary.md`, con `--repeat`, una corrida se escribe `login (ronda 2)` y no `login #2`: en GitHub, `#2` enlazaba el issue o el PR 2 del repo donde se pegaba. `junit.xml` y la consola siguen igual.
 - Con `--redact`, una variable de menos de 6 caracteres se enmascara solo si va suelta. Antes, `CVV=123` cambiaba la hora y cualquier número que lo tuviera dentro, y `PAIS=per` borraba parte de `superior`. Una más larga se encuentra también con otras mayúsculas y, si es un número, escrita en grupos (`987 654 321`).
+- Mientras espera a que el dispositivo esté listo antes de un flow, `testigo run` lo dice, con el motivo. Podían pasar 3 minutos sin una línea.
+- El `.gitignore` de la evidencia va ahora también dentro de la carpeta de cada corrida. El de la carpeta de evidencia solo se escribe si la crea `testigo`.
 
 ### Corregido
 
@@ -119,6 +124,19 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - `summary.md` pegado en GitHub ya no menciona a una persona por una ruta `/users/@me`, ni pierde un `<id>`, ni cambia de formato por lo que diga la app.
 - Con `--redact`, una variable igual a un código de estado (`COD=404`) ya no borra ese número de `summary.md` ni de `network-steps.txt`.
 - El plan avisa si una clave de `redact.json_keys` es una ruta (`user.document`): se busca solo por su nombre y antes no enmascaraba nada, sin decirlo.
+- Las esperas por el dispositivo ya no dependen de la hora de la máquina: un ajuste del reloj podía alargarlas una hora o cortarlas a los 2 s. Y `started_at` ya no sale una hora corrido en la hora que se repite al cambiar el horario.
+- Si algo cierra a Maestro a la mitad de un flow (con código 137, casi siempre la falta de memoria), el motivo lo dice, con el paso en que iba. Antes mostraba las últimas líneas de la consola, o un paso que comprobaba un texto con la palabra «Error».
+- La barra «Ubicación del puntero» podía quedar encendida en el dispositivo si adb se cortaba, o con un Ctrl+C, mientras se terminaba un video. Ahora se comprueba que quede como estaba; si no se puede, se avisa, y tras un `kill -9` la devuelve la corrida siguiente.
+- Al terminar un flow se cortaba cualquier `screenrecord` del dispositivo, también uno abierto a mano. Ahora solo el de testigo.
+- Si `screenrecord` no graba, la nota dice por qué (`No space left on device`). Con el dispositivo lento, el flow ya no se queda sin video porque una comprobación tardó más de 5 s; y si no llegó a empezar, no se deja corriendo.
+- Dos corridas a la vez en el mismo dispositivo se dañaban la evidencia sin avisar. Ahora la segunda no empieza: termina con código 2 y dice el pid de la primera. En dispositivos distintos se puede.
+- Los datos de git ya no engañan: si `git status` no contesta, `dirty` es `null` y no `false`; un repo sin commits dice su rama y no «HEAD suelto»; una rama que se llama igual que un tag sale con su nombre; un repo que git no deja leer dice por qué, y no «no es un repo de git»; y si toda tu carpeta personal es un repo (dotfiles), no se toma como el de la app.
+- Un error de archivos a mitad de la corrida (disco lleno, una carpeta de solo lectura) ya no termina con un stacktrace ni borra lo que ya corrió: la corrida se detiene con código 2, cada flow conserva su resultado y quedan la tabla, `summary.md`, `metadata.json` (`evidence_note`) y `junit.xml`.
+- Con `--out .` o `evidence.dir: .`, git ya no ignora la suite entera. Y si la carpeta de evidencia ya tenía un `.gitignore` propio, la evidencia ya no aparece como un cambio por subir.
+- Un flow con un `name` de más de 255 caracteres ya no corta la corrida: el nombre de su carpeta se recorta a 80.
+- Con video, una carpeta de flows de solo lectura ya no corta la corrida: el flow corre sin video y dice por qué.
+- Un `testigo run` que recibe un SIGTERM (un `kill`, CI) ya no deja `adb install` o `bundletool` trabajando solos en el dispositivo.
+- Un Ctrl+C antes del primer flow ya no muestra a veces un error interno.
 
 ## 0.5.0 - 2026-12-29
 
