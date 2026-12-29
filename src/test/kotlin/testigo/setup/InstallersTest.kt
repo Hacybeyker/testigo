@@ -7,9 +7,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipEntry
@@ -17,6 +19,7 @@ import java.util.zip.ZipOutputStream
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.isExecutable
+import kotlin.io.path.isRegularFile
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readText
@@ -93,6 +96,34 @@ class InstallersTest {
         assertEquals(setOf("bin", "lib", "tests"), dir.listDirectoryEntries().map { it.name }.toSet(), "sin carpetas de descarga")
         assertEquals("5384593cb4e7a106489e75a821d157dd43f4e438df6bc308b72e82c685e1283a", fetcher.fetched.single().sha256)
         assertEquals(0, Cleanup.pending())
+    }
+
+    @Test
+    fun `si el cambio de version falla a la mitad, el Maestro que habia sigue entero`() {
+        val dir = tmp.resolve("home/.maestro")
+        dir.resolve("lib").createDirectories().resolve("maestro-cli-2.10.0.jar").writeText("viejo")
+        val bin = dir.resolve("bin").createDirectories()
+        bin.resolve("maestro").writeText("viejo")
+        assumeTrue(bin.toFile().setWritable(false) && !Files.isWritable(bin), "root escribe en cualquier carpeta")
+
+        try {
+            assertThrows<IOException> { MaestroInstaller(FakeFetcher(mapOf("cli-2.11.0/maestro.zip" to maestroZip("2.11.0")))).install("2.11.0", dir) }
+        } finally {
+            bin.toFile().setWritable(true)
+        }
+
+        assertEquals(listOf("maestro-cli-2.10.0.jar"), dir.resolve("lib").listDirectoryEntries().map { it.name })
+        assertEquals("viejo", bin.resolve("maestro").readText())
+    }
+
+    @Test
+    fun `instala Maestro donde quedo un enlace roto`() {
+        val dir = tmp.resolve("home/.maestro")
+        Files.createSymbolicLink(dir.resolve("bin").createDirectories().resolve("maestro"), tmp.resolve("ya-no-existe/maestro"))
+
+        val bin = MaestroInstaller(FakeFetcher(mapOf("cli-2.11.0/maestro.zip" to maestroZip("2.11.0")))).install("2.11.0", dir)
+
+        assertTrue(bin.isRegularFile() && bin.isExecutable())
     }
 
     @Test

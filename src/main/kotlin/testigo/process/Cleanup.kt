@@ -40,6 +40,17 @@ object Cleanup {
         }
     }
 
+    /**
+     * Unos cambios que no pueden quedar a la mitad: si testigo se cierra, espera a que terminen. Tienen que ser cosa de un
+     * momento, y vale lo mismo que en [start] para quien lo llama.
+     */
+    fun <T> uninterrupted(block: () -> T): T {
+        while (true) {
+            synchronized(this) { if (!closing) return block() }
+            stopIfClosing()
+        }
+    }
+
     @Synchronized
     fun unregister(key: Any) {
         actions.remove(key)

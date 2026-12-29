@@ -3,6 +3,7 @@ package testigo.process
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import kotlin.concurrent.thread
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.time.Duration
 import testigo.maestro.FlowFile
 import testigo.maestro.FlowHeader
@@ -37,6 +38,27 @@ class CleanupTest {
 
         assertEquals(listOf("c", "a"), order)
         assertEquals(0, Cleanup.pending())
+    }
+
+    @Test
+    fun `lo que no puede quedar a la mitad termina antes de limpiar`() {
+        Cleanup.runAll()
+        val order = CopyOnWriteArrayList<String>()
+        Cleanup.register("work") { order.add("limpieza") }
+        val started = CountDownLatch(1)
+        val change = thread {
+            Cleanup.uninterrupted {
+                started.countDown()
+                Thread.sleep(200)
+                order.add("cambio")
+            }
+        }
+        started.await()
+
+        Cleanup.runAll()
+
+        change.join()
+        assertEquals(listOf("cambio", "limpieza"), order)
     }
 
     private class IdleRecorder : Recorder {
