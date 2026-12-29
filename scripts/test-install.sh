@@ -377,11 +377,17 @@ if [ "$(id -u)" != 0 ]; then
 fi
 
 # Varias a la vez, como dos trabajos de un CI en la misma máquina: todas terminan bien, con una sola versión y nada temporal.
+# En la segunda la versión ya está y un mv lento deja a todas entre apartarla y poner la suya.
+mkdir "$work/slow"
+# shellcheck disable=SC2016 # lo expande ese mv
+printf '#!/bin/sh\ncase "$1" in */testigo-*) sleep 1 ;; esac\nexec /bin/mv "$@"\n' >"$work/slow/mv"
+chmod +x "$work/slow/mv"
 for round in 1 2 3; do
-    rm -rf "$cli" "$TESTIGO_BIN_DIR/testigo"
+    round_path=$PATH
+    if [ "$round" = 2 ]; then round_path="$work/slow:$PATH"; else rm -rf "$cli" "$TESTIGO_BIN_DIR/testigo"; fi
     pids=''
     for n in 1 2 3 4 5 6; do
-        env TESTIGO_ARCHIVE="$work/releases/testigo-1.2.0.tar.gz" sh "$installer" >"$work/log.$n" 2>&1 &
+        env PATH="$round_path" TESTIGO_ARCHIVE="$work/releases/testigo-1.2.0.tar.gz" sh "$installer" >"$work/log.$n" 2>&1 &
         pids="$pids $!"
     done
     n=0
@@ -396,6 +402,22 @@ done
 release TESTIGO_VERSION=1.0.0; expect "de nuevo la 1.0.0" 0
 release; expect "de nuevo la 1.2.0" 0
 ok "varias instalaciones a la vez no se estorban"
+
+# El candado de una que murió se quita; el de una en marcha se espera.
+ln -s 999999 "$cli/.install.lock"
+release; expect "el candado de una que murió" 0
+active "el candado de una que murió" 1.2.0 "1.0.0 1.2.0 current "
+ln -s $$ "$cli/.install.lock"
+# Sin release: su sleep no espera.
+env TESTIGO_ARCHIVE="$work/releases/testigo-1.2.0.tar.gz" sh "$installer" >"$work/log" 2>&1 &
+waiting=$!
+sleep 4
+kill -0 "$waiting" 2>/dev/null || fail "no esperó a la instalación en marcha"
+grep -q "Otro install.sh está terminando" "$work/log" || fail "espera a otra sin decirlo"
+rm "$cli/.install.lock"
+wait "$waiting" || fail "falló después de esperar"
+active "después de esperar" 1.2.0 "1.0.0 1.2.0 current "
+ok "espera a la instalación en marcha, y no a una que murió"
 
 # Un mv que falla al poner la versión nueva: vuelve la que estaba.
 mkdir "$work/broken"

@@ -270,10 +270,38 @@ extract() {
 # --- Instalación -------------------------------------------------------------------------------------
 
 cleanup() {
+    clean_work
+    unlock
+}
+
+clean_work() {
     if [ -z "$work" ] || [ ! -d "$work" ]; then return 0; fi
     # Se cortó al cambiar una versión por la nueva: vuelve la que estaba.
     if [ -d "$work/old" ] && [ ! -e "$cli_dir/$version" ]; then mv "$work/old" "$cli_dir/$version" || return 0; fi
     rm -rf "$work"
+}
+
+# Un solo instalador a la vez cambia cli/: dos se cruzarían entre apartar una versión y poner la otra. No cubre la descarga, así
+# que dura un instante. Es un enlace con el pid de su dueño, que se crea en un solo paso; el de uno que murió se quita.
+lock() {
+    lock_tries=0
+    until ln -s "$$" "$cli_dir/.install.lock" 2>/dev/null; do
+        # Sin permisos no hay candado que valga: el paso siguiente dice el motivo.
+        [ -w "$cli_dir" ] || return 0
+        lock_tries=$((lock_tries + 1))
+        lock_pid=$(readlink "$cli_dir/.install.lock" 2>/dev/null) || lock_pid=
+        if [ -n "$lock_pid" ] && ! kill -0 "$lock_pid" 2>/dev/null || [ "$lock_tries" -gt 300 ]; then
+            if [ "$(readlink "$cli_dir/.install.lock" 2>/dev/null)" = "$lock_pid" ]; then rm -f "$cli_dir/.install.lock"; fi
+            [ "$lock_tries" -le 310 ] || return 0
+            continue
+        fi
+        if [ "$lock_tries" -eq 10 ]; then say "Otro install.sh está terminando en $(tilde "$cli_dir"): lo espero."; fi
+        sleep 0.2 2>/dev/null || sleep 1
+    done
+}
+
+unlock() {
+    if [ "$(readlink "$cli_dir/.install.lock" 2>/dev/null)" = "$$" ]; then rm -f "$cli_dir/.install.lock"; fi
 }
 
 # Elige el archivo de $1 (versión) y lo deja en $work, verificado. Imprime su ruta.
@@ -428,10 +456,6 @@ check_cli_dir() {
 place_version() {
     # Todo lo temporal dentro de cli/: mismo disco que el destino y solo para este usuario.
     work=$(mktemp -d "$cli_dir/.install.XXXXXX") || fail "no pude crear una carpeta temporal en $(tilde "$cli_dir").$(owner_hint "$cli_dir")"
-    trap cleanup EXIT
-    trap 'cleanup; exit 129' HUP
-    trap 'cleanup; exit 130' INT
-    trap 'cleanup; exit 143' TERM
     printf '%s\n' "$$" >"$work/pid"
     if [ -d "$cli_dir/$version" ]; then place_new=false; else place_new=true; fi
     # Antes de descargar nada: en un disco noexec, `test -x` no siempre lo ve.
@@ -453,14 +477,13 @@ place_version() {
     unpacked="$work/x/testigo-$version"
     [ -x "$unpacked/bin/testigo" ] || fail "$(basename "$archive") no trae testigo-$version/bin/testigo."
 
-    # Otra instalación a la vez ya dejó esta versión: sirve la suya.
+    lock
+    # Otra instalación dejó esta versión mientras tanto: sirve la suya.
     if [ "$place_new" = true ] && is_ours "$cli_dir/$version" && works "$cli_dir/$version"; then return 0; fi
-    if [ -d "$cli_dir/$version" ]; then mv "$cli_dir/$version" "$work/old" 2>/dev/null || true; fi
     place_ok=true
-    mv "$unpacked" "$cli_dir/$version" 2>/dev/null || place_ok=false
-    # Si la otra la dejó justo antes de este mv, la mía entró en su carpeta: sale de ahí de una vez, y se borra con $work.
-    mv "$cli_dir/$version/testigo-$version" "$work/extra" 2>/dev/null || true
-    if [ "$place_ok" = false ] && { [ "$place_new" = false ] || ! works "$cli_dir/$version"; }; then
+    if [ -d "$cli_dir/$version" ]; then mv "$cli_dir/$version" "$work/old" 2>/dev/null || place_ok=false; fi
+    # Con la vieja todavía ahí, la nueva quedaría dentro de ella.
+    if [ "$place_ok" = false ] || ! mv "$unpacked" "$cli_dir/$version" 2>/dev/null; then
         fail "no pude dejar testigo en $(tilde "$cli_dir/$version"). Lo que estaba sigue igual."
     fi
 }
@@ -506,6 +529,11 @@ install_testigo() {
         dir_hint=$(owner_hint "$cli_dir")
         fail_env "no puedo crear $(tilde "$cli_dir").${dir_hint:- Usa otra carpeta en TESTIGO_HOME, y en TESTIGO_BIN_DIR para el enlace.}"
     fi
+    trap cleanup EXIT
+    trap 'cleanup; exit 129' HUP
+    trap 'cleanup; exit 130' INT
+    trap 'cleanup; exit 143' TERM
+    lock
     recover
     check_cli_dir
     # Lo que dejó una instalación que murió sin poder limpiar (kill -9): de hace más de un día, por si hay otra en marcha.
@@ -514,10 +542,12 @@ install_testigo() {
 
     previous=""
     if [ -L "$cli_dir/current" ]; then previous=$(readlink "$cli_dir/current"); fi
+    unlock
 
     # Volver a la versión anterior, o repetir la línea de instalación, no necesita bajar nada.
     if [ -z "${TESTIGO_ARCHIVE:-}" ] && is_ours "$cli_dir/$version" && works "$cli_dir/$version"; then
         say "testigo $version ya está en esta máquina: no hace falta descargarlo."
+        lock
     else
         place_version
     fi
