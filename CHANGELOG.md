@@ -2,6 +2,8 @@
 
 Los cambios importantes de `testigo`, de la versión más nueva a la más vieja. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Semantic Versioning](https://semver.org/lang/es/).
 
+## Sin publicar
+
 ## 0.5.0 - 2026-12-29
 
 Para actualizar desde 0.4.0: la misma línea de `install.sh`. Los comandos, los flags, las claves de `testigo.yaml` y los códigos de salida son los de 0.4.0, y `metadata.json` solo suma campos. Si usas `testigo` en un script, mira dos casos: `testigo run` termina con código 2 si una ruta de `--flows` no existe, e `install.sh --uninstall`, con 1 si algo no se pudo borrar. La primera corrida con cada AAB lo vuelve a instalar.
