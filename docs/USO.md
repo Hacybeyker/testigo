@@ -270,7 +270,7 @@ Termina con **0** si no hay problemas (los avisos no cuentan) y con **2** si hay
 
 ## `testigo list`
 
-Lista los flows de la suite: el archivo, el nombre (el `name` del header o, si no hay, el nombre del archivo; con él se arma la carpeta del flow en la evidencia, sin espacios ni tildes y con un número si se repite) y los tags, más cuántos flows tiene cada tag. Con `--tags` y `--exclude-tags` muestra exactamente los que ejecutaría `testigo run` con esos filtros. No toca el dispositivo.
+Lista los flows de la suite: el archivo, el nombre (el `name` del header o, si no hay, el nombre del archivo; con él se arma la carpeta del flow en la evidencia, sin espacios ni tildes (`Iniciar sesión` → `Iniciar_sesion`) y con un número si se repite) y los tags, más cuántos flows tiene cada tag. Con `--tags` y `--exclude-tags` muestra exactamente los que ejecutaría `testigo run` con esos filtros. No toca el dispositivo.
 
 | Opción | Valores | Por defecto | Qué hace |
 | --- | --- | --- | --- |
@@ -372,7 +372,7 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
 ├── summary.md                # para pegar en el PR o el ticket: flows, alertas de red y crashes
 ├── metadata.json             # git, app, dispositivo, versiones, opciones y cada flow con sus alertas
 ├── junit.xml                 # solo con --ci
-└── abrir_app/                # name del flow o nombre del archivo
+└── abrir_app/                # name del flow o nombre del archivo, sin espacios ni tildes
     ├── report.html           # reporte de Maestro, también si el flow falla; autocontenido
     ├── video.mp4             # con video; video-1.mp4, video-2.mp4… si dura más de 170 s
     ├── logcat.txt            # con logs: solo los logs de la app
@@ -429,11 +429,11 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
 | `repeat`, `flaky` | Solo con `--repeat`: las rondas y los flows intermitentes |
 | `aborted`, `not_run` | Solo si la corrida se detuvo: el motivo y cuántas corridas no se ejecutaron |
 
-Cada entrada de `flows`: `name`, `file`, `status` (`passed` o `failed`), `duration_s`, `reason` (por qué falló), `timed_out`, `timeout_screenshot` (la captura, si se agotó el tiempo), `crash`, `network` (`requests`, `failed`, `slow`, `pending`, `cancelled`, `cached` y `alerts`, cada una con `method`, `host`, `path`, `operation`, `status`, `duration_ms`, `error`, `slow`, `error_type`, `pending`, `cancelled` e `incomplete`), `videos`, `leaks` (`file`, `line` y `rule`, sin el valor) y las notas de lo que no se pudo guardar: `network_note`, `logs_note`, `video_note` y `device_note`. Con `--repeat`, también `attempt` y `dir`.
+Cada entrada de `flows`: `name` (el de su carpeta), `file`, `status` (`passed` o `failed`), `duration_s`, `reason` (por qué falló), `timed_out`, `timeout_screenshot` (la captura, si se agotó el tiempo), `crash`, `network` (`requests`, `failed`, `slow`, `pending`, `cancelled`, `cached` y `alerts`, cada una con `method`, `host`, `path`, `operation`, `status`, `duration_ms`, `error`, `slow`, `error_type`, `pending`, `cancelled` e `incomplete`), `videos`, `leaks` (`file`, `line` y `rule`, sin el valor) y las notas de lo que no se pudo guardar: `network_note`, `logs_note`, `video_note` y `device_note`. Con `--repeat`, también `attempt` y `dir`.
 
 **Evidencia que falta.** Si algo que pediste no se pudo guardar entero (la red de un build que no es debuggable, un video cortado, un logcat que no se pudo leer), la consola y `summary.md` lo dicen, con el motivo y en qué flows (con `--repeat`, la consola dice en cuántas corridas): una carpeta sin `network.txt` no quiere decir que la app no llamó a nada.
 
-**Resumen.** Las alertas son las llamadas a `network.hosts` con status ≥ 400, sin respuesta (error de red), con errores de GraphQL, más lentas que `alerts.slow_ms`, cortadas a la mitad, canceladas por la app o que seguían en curso cuando terminó el flow, más los crashes. Las tres últimas no cuentan como error: salen como `respuesta incompleta`, `cancelada por la app` (por ejemplo, al salir de una pantalla) y `sin terminar`. Si ninguna llamada fue a `network.hosts`, la consola lo dice, con los dominios a los que llamó la app.
+**Resumen.** Cada flow va con su `name` tal como está escrito, igual que en la consola; en las rutas, en `metadata.json` y en `junit.xml`, con el de su carpeta. Las alertas son las llamadas a `network.hosts` con status ≥ 400, sin respuesta (error de red), con errores de GraphQL, más lentas que `alerts.slow_ms`, cortadas a la mitad, canceladas por la app o que seguían en curso cuando terminó el flow, más los crashes. Las tres últimas no cuentan como error: salen como `respuesta incompleta`, `cancelada por la app` (por ejemplo, al salir de una pantalla) y `sin terminar`. Si ninguna llamada fue a `network.hosts`, la consola lo dice, con los dominios a los que llamó la app.
 
 **GraphQL.** Todas las llamadas son `POST /graphql → 200`, así que cada una lleva el nombre de su operación (`operationName`, o el de la `query`), y el resumen cuenta por operación. Una respuesta con `errors` es un error aunque el status sea 200.
 

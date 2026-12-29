@@ -25,6 +25,7 @@ import testigo.video.VideoSession
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.text.Normalizer
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -77,6 +78,8 @@ data class FlowResult(
     val screenshot: Path? = null,
     /** Algo del dispositivo que explica un fallo sin que sea de la app, como un reinicio. null si nada. */
     val deviceNote: String? = null,
+    /** Cómo se muestra: el `name` tal cual. [name] es el de la carpeta. */
+    val title: String = name,
 )
 
 data class RunResult(
@@ -109,13 +112,13 @@ data class RunResult(
     val unscanned: Int get() = if (sanitized) flows.sumOf { it.unscanned.size } else 0
 
     /** Cada flow con sus corridas, en el orden de la primera ronda. */
-    val stability: List<FlowStability> get() = flows.groupBy { it.name }.map { (name, runs) -> FlowStability(name, runs) }
+    val stability: List<FlowStability> get() = flows.groupBy { it.name }.map { (name, runs) -> FlowStability(name, runs, runs.first().title) }
 
     /** Los flows que pasaron unas veces y fallaron otras. */
     val flaky: List<String> get() = stability.filter { it.flaky }.map { it.name }
 
     /** Cómo se nombra una corrida: `login` o, con `--repeat`, `login #2`. */
-    fun label(flow: FlowResult): String = if (repeat > 1) "${flow.name} #${flow.attempt}" else flow.name
+    fun label(flow: FlowResult): String = if (repeat > 1) "${flow.title} #${flow.attempt}" else flow.title
 
     /** Lo que se pidió y no se pudo guardar entero. El mismo motivo va una sola vez, con todas las corridas a las que les falta. */
     val missing: List<MissingEvidence>
@@ -148,7 +151,7 @@ data class RunResult(
 data class MissingEvidence(val what: String, val reason: String, val runs: List<String>)
 
 /** Las corridas de un flow con `--repeat`: si pasó siempre, a veces o nunca. */
-data class FlowStability(val name: String, val runs: List<FlowResult>) {
+data class FlowStability(val name: String, val runs: List<FlowResult>, val title: String = name) {
     val passed: Int get() = runs.count { it.status == FlowStatus.PASSED }
     val stable: Boolean get() = passed == runs.size
     val flaky: Boolean get() = passed in 1 until runs.size
@@ -216,6 +219,7 @@ class FlowExecutor(
         val startedAt = now()
         val runDir = createRunDir(evidenceRoot, startedAt.format(RUN_ID) + runSuffix)
         val names = uniqueNames(flows)
+        val titles = titles(flows, names)
         val redactor = rules?.let { Redactor(it, terminalEnv + env) } ?: Redactor.NONE
         val total = flows.size * repeat
         heldSession = stale?.close()?.let { closed ->
@@ -233,7 +237,7 @@ class FlowExecutor(
                 val name = names[index]
                 val position = (attempt - 1) * flows.size + index + 1
                 val round = if (repeat > 1) " · ronda $attempt de $repeat" else ""
-                progress("▶ $name ($position/$total$round)")
+                progress("▶ ${titles[index]} ($position/$total$round)")
                 if (heldSession) {
                     progress("  ! Maestro se cortó sin soltar el dispositivo: espero ${format(sessionTtl)}")
                     Thread.sleep(sessionTtl.inWholeMilliseconds)
@@ -253,7 +257,7 @@ class FlowExecutor(
                         reinstallDriver = position == 1 || freshDriver || check?.restarted == true,
                         attempt = attempt,
                         restartedBefore = check?.restarted == true,
-                    )
+                    ).copy(title = titles[index])
                 } catch (e: TestigoException) {
                     if (e.exitCode != ExitCode.ENVIRONMENT) throw e
                     // El flow no llegó a correr (adb no contesta, por ejemplo): los siguientes tampoco podrían.
@@ -520,7 +524,8 @@ class FlowExecutor(
         internal fun uniqueNames(flows: List<FlowFile>): List<String> {
             val used = RUN_FILES.toMutableSet()
             return flows.map { flow ->
-                val base = (flow.header.name ?: flow.path.nameWithoutExtension)
+                val base = Normalizer.normalize(flow.header.name ?: flow.path.nameWithoutExtension, Normalizer.Form.NFD)
+                    .replace(ACCENTS, "")
                     .replace(Regex("[^A-Za-z0-9._-]+"), "_")
                     .trim('_')
                     .takeUnless { name -> name.all { it == '.' } } ?: "flow"
@@ -528,6 +533,15 @@ class FlowExecutor(
                 used += name.lowercase()
                 name
             }
+        }
+
+        /** La tilde de `ó` o la virgulilla de `ñ`, ya separadas de su letra: sin esto, `sesión` quedaba `sesi_n`. */
+        private val ACCENTS = Regex("\\p{M}+")
+
+        /** Cómo se muestra cada flow: su `name` tal cual o el nombre del archivo. Si dos se llaman igual, el de su carpeta ([names]). */
+        internal fun titles(flows: List<FlowFile>, names: List<String>): List<String> {
+            val titles = flows.map { (it.header.name ?: it.path.nameWithoutExtension).replace(Regex("\\s+"), " ").trim() }
+            return titles.mapIndexed { index, title -> title.takeIf { it.isNotEmpty() && titles.count(it::equals) == 1 } ?: names[index] }
         }
 
         private val FAILURE_MARKERS = listOf("[Failed]", "❌", "Assertion is false", "Element not found", "Error", "Exception")

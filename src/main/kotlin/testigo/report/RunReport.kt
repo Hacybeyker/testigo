@@ -70,7 +70,7 @@ object RunReport {
                 val runs = flow.runs.joinToString(" ") { if (it.status == FlowStatus.PASSED) "✅" else "❌" }
                 val alerts = alertsCell(flow.runs.flatMap { run -> alertItems(run).map { "#${run.attempt} $it" } })
                 appendLine(
-                    "| ${cell(flow.name)} | $runs | ${flow.passed}/${flow.runs.size} ${flow.label} | " +
+                    "| ${cell(flow.title)} | $runs | ${flow.passed}/${flow.runs.size} ${flow.label} | " +
                         "${FlowExecutor.format(flow.meanDuration)} | ${cell(alerts)} |",
                 )
             }
@@ -80,7 +80,7 @@ object RunReport {
             result.flows.forEach { flow ->
                 val status = if (flow.status == FlowStatus.PASSED) "✅" else "❌"
                 val requests = flow.network?.summary?.requests?.toString() ?: "—"
-                appendLine("| ${cell(flow.name)} | $status | ${FlowExecutor.format(flow.duration)} | $requests | ${cell(alertsCell(alertItems(flow)))} |")
+                appendLine("| ${cell(flow.title)} | $status | ${FlowExecutor.format(flow.duration)} | $requests | ${cell(alertsCell(alertItems(flow)))} |")
             }
         }
 
@@ -287,7 +287,9 @@ object RunReport {
         appendLine(""" timestamp="${result.startedAt.toLocalDateTime().withNano(0).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)}">""")
         result.flows.forEach { flow ->
             val classname = "testigo." + flow.flow.path.fileName.toString().substringBeforeLast('.')
-            val open = """  <testcase name="${value(result.label(flow))}" classname="${value(classname)}" time="${seconds(flow.duration.inWholeMilliseconds)}""""
+            // El de la carpeta, que no cambia: así CI reconoce el mismo caso en cada corrida.
+            val name = flow.name + if (result.repeat > 1) " #${flow.attempt}" else ""
+            val open = """  <testcase name="${value(name)}" classname="${value(classname)}" time="${seconds(flow.duration.inWholeMilliseconds)}""""
             if (flow.status == FlowStatus.PASSED) {
                 appendLine("$open/>")
             } else {

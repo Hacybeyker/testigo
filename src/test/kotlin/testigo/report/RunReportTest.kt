@@ -1,5 +1,6 @@
 package testigo.report
 
+import testigo.cli.RunResultRenderer
 import testigo.ExitCode
 import testigo.android.DeviceInfo
 import testigo.artifact.Artifact
@@ -12,6 +13,7 @@ import testigo.maestro.FlowStatus
 import testigo.maestro.RunResult
 import testigo.network.NetworkOutcome
 import testigo.network.NetworkSummary
+import testigo.redact.Leak
 import testigo.redact.RedactRules
 import testigo.redact.Redactor
 import testigo.util.Json
@@ -163,12 +165,51 @@ class RunReportTest {
     }
 
     @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `USO md documenta los mismos campos que se escriben en metadata`() {
+        val base = result()
+        // Con todo lo que solo aparece a veces: rondas, una corrida cortada, alertas y leaks.
+        val full = base.copy(
+            flows = listOf(flow("login", FlowStatus.FAILED, network(serverError), reason = "x").copy(leaks = listOf(Leak(Path.of("logcat.txt"), 3, "jwt")))),
+            repeat = 2, aborted = "adb no contesta", notRun = 1,
+        )
+
+        val metadata = RunReport.metadata(full, context(), tmp)
+
+        assertEquals(MetadataDocs.top, metadata.keys)
+        listOf("git", "app", "device", "tools").forEach { assertEquals(MetadataDocs.of(it), (metadata[it] as Map<String, Any?>).keys, it) }
+        val flow = (metadata["flows"] as List<Map<String, Any?>>).single()
+        assertEquals(MetadataDocs.flow, flow.keys)
+        val network = flow["network"] as Map<String, Any?>
+        assertEquals(MetadataDocs.network, network.keys)
+        assertEquals(MetadataDocs.alert, (network["alerts"] as List<Map<String, Any?>>).single().keys)
+        assertEquals(MetadataDocs.leak, (flow["leaks"] as List<Map<String, Any?>>).single().keys)
+    }
+
+    @Test
     fun `sin repeat no hay campos de rondas en metadata`() {
         val metadata = RunReport.metadata(result(), context(), tmp)
         assertFalse("repeat" in metadata)
         @Suppress("UNCHECKED_CAST")
         val flows = metadata["flows"] as List<Map<String, Any?>>
         assertFalse("attempt" in flows.first())
+    }
+
+    @Test
+    fun `el summary y la consola muestran el name del flow, y metadata y junit siguen con el de la carpeta`() {
+        val base = result()
+        val result = base.copy(flows = listOf(flow("Iniciar_sesion", FlowStatus.FAILED, network(serverError), reason = "x").copy(title = "Iniciar sesión")))
+
+        val summary = RunReport.summary(result, context(), tmp)
+        assertTrue("| Iniciar sesión | ❌ |" in summary && "- **Iniciar sesión**: x" in summary && "### Alertas de red · Iniciar sesión" in summary, summary)
+        assertFalse("Iniciar_sesion" in summary, summary)
+        assertTrue("✗ Iniciar sesión  " in RunResultRenderer.render(result, tmp), RunResultRenderer.render(result, tmp))
+        val twice = result.copy(repeat = 2)
+        assertTrue("| Iniciar sesión | ❌ |" in RunReport.summary(twice, context(), tmp) && "✗ Iniciar sesión  " in RunResultRenderer.render(twice, tmp))
+
+        @Suppress("UNCHECKED_CAST")
+        assertEquals("Iniciar_sesion", (RunReport.metadata(result, context(), tmp)["flows"] as List<Map<String, Any?>>).single()["name"])
+        assertTrue("<testcase name=\"Iniciar_sesion\"" in RunReport.junit(result) && "<testcase name=\"Iniciar_sesion #1\"" in RunReport.junit(twice))
     }
 
     @Test

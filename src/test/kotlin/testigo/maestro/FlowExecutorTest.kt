@@ -183,7 +183,7 @@ class FlowExecutorTest {
         val executor = FlowExecutor(MaestroCli(script), now = { LocalDateTime.of(2026, 10, 16, 14, 30, 12) }, progress = { progress += it })
 
         val result = executor.run(
-            flows = listOf(flow("ok.yaml", "abrir_app"), flow("intermitente.yaml", null)),
+            flows = listOf(flow("ok.yaml", "Abrir la app"), flow("intermitente.yaml", null)),
             device = "emulator-5554",
             env = emptyMap(),
             evidenceRoot = tmp.resolve("evidence"),
@@ -191,13 +191,15 @@ class FlowExecutorTest {
             repeat = 3,
         )
 
-        assertEquals(listOf("abrir_app", "intermitente", "abrir_app", "intermitente", "abrir_app", "intermitente"), result.flows.map { it.name })
+        assertEquals(listOf("Abrir_la_app", "intermitente", "Abrir_la_app", "intermitente", "Abrir_la_app", "intermitente"), result.flows.map { it.name })
         assertEquals(listOf(1, 1, 2, 2, 3, 3), result.flows.map { it.attempt })
         assertEquals(result.dir.resolve("intermitente/2"), result.flows[3].dir)
-        assertTrue(result.dir.resolve("abrir_app/3/report.html").exists())
+        assertTrue(result.dir.resolve("Abrir_la_app/3/report.html").exists())
         assertEquals(listOf("estable", "intermitente"), result.stability.map { it.label })
         assertEquals(listOf("intermitente"), result.flaky)
         assertEquals("intermitente #1", result.label(result.flows[1]))
+        assertEquals("Abrir la app #2", result.label(result.flows[2]))
+        assertTrue("▶ Abrir la app (1/6 · ronda 1 de 3)" in progress, progress.toString())
         assertEquals(5, result.passed)
         assertEquals(ExitCode.FLOW_FAILED, result.exitCode, "un intermitente es un fallo")
         assertTrue("▶ intermitente (4/6 · ronda 2 de 3)" in progress, progress.toString())
@@ -343,6 +345,20 @@ class FlowExecutorTest {
         val flows = listOf(flow("a.yaml", "Actualizar datos"), flow("b.yaml", "Actualizar datos"), flow("perfil.yaml", null))
 
         assertEquals(listOf("Actualizar_datos", "Actualizar_datos-2", "perfil"), FlowExecutor.uniqueNames(flows))
+    }
+
+    @Test
+    fun `la carpeta pierde las tildes, no las letras`() {
+        val flows = listOf(flow("a.yaml", "Iniciar sesión"), flow("b.yaml", "Año nuevo: ¿qué pasó?"), flow("c.yaml", "登录"))
+
+        assertEquals(listOf("Iniciar_sesion", "Ano_nuevo_que_paso", "flow"), FlowExecutor.uniqueNames(flows))
+    }
+
+    @Test
+    fun `cada flow se muestra con su name tal cual, salvo que se repita`() {
+        val flows = listOf(flow("a.yaml", "Iniciar sesión"), flow("b.yaml", "Pagar"), flow("c.yaml", "Pagar"), flow("mi perfil.yaml", null), flow("d.yaml", " dos\n líneas "))
+
+        assertEquals(listOf("Iniciar sesión", "Pagar", "Pagar-2", "mi perfil", "dos líneas"), FlowExecutor.titles(flows, FlowExecutor.uniqueNames(flows)))
     }
 
     @Test

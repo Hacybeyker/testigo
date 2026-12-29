@@ -6,7 +6,7 @@ Según el código de testigo 0.6.0.
 
 - `flows:` de `testigo.yaml` (por defecto `flows/`), recorrido completo, **excepto** las carpetas `subflows/`, los archivos `config.yaml` y lo oculto.
 - Un `maestro test` por flow. Los flows se filtran por `tags`: basta con un tag en común.
-- La carpeta de evidencia de cada flow se llama como su `name` (o el archivo, si no tiene), con todo lo que no sea letra, número, punto o guion cambiado por `_`. Por eso `name` va en minúsculas y sin tildes.
+- La carpeta de evidencia de cada flow se llama como su `name` (o el archivo, si no tiene), sin tildes y con todo lo que no sea letra, número, punto o guion cambiado por `_`. La consola y `summary.md` lo muestran como está escrito. En minúsculas, sin tildes ni espacios, es el mismo en los dos lados.
 
 ## Comandos que usa la skill
 

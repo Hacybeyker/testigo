@@ -1,11 +1,15 @@
 package testigo.cli
 
+import com.charleskorn.kaml.Yaml
+import com.charleskorn.kaml.YamlMap
+import com.charleskorn.kaml.yamlMap
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import testigo.report.MetadataDocs
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -153,6 +157,15 @@ class CliProcessTest {
         assertEquals(0, code, output)
         assertTrue("artifact: ../app.apk" in tmp.resolve("home/otra/testigo.yaml").readText(), output)
         assertFalse(suite.listDirectoryEntries().any { it.fileName.toString() == "~" })
+    }
+
+    @Test
+    fun `USO md documenta las mismas opciones que se escriben en metadata`() {
+        val (code, output) = run()
+        assertEquals(0, code, output)
+
+        val metadata = Yaml.default.parseToYamlNode(evidence().single { it.fileName.toString() == "metadata.json" }.readText()).yamlMap
+        assertEquals(MetadataDocs.of("options"), metadata.get<YamlMap>("options")!!.entries.keys.mapTo(mutableSetOf()) { it.content })
     }
 
     @Test

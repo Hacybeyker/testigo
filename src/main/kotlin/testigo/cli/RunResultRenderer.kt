@@ -47,9 +47,9 @@ object RunResultRenderer {
 
     private fun StringBuilder.single(result: RunResult, cwd: Path) {
         appendLine("Resultado: ${result.passed} de ${result.flows.size} flows pasaron · ${FlowExecutor.format(result.duration)}")
-        val nameWidth = result.flows.maxOfOrNull { it.name.length } ?: 0
+        val nameWidth = result.flows.maxOfOrNull { it.title.length } ?: 0
         result.flows.forEach { flow ->
-            append("  ${flow.status.symbol} ${flow.name.padEnd(nameWidth)}  ${FlowExecutor.format(flow.duration).padStart(9)}")
+            append("  ${flow.status.symbol} ${flow.title.padEnd(nameWidth)}  ${FlowExecutor.format(flow.duration).padStart(9)}")
             flow.report?.let { append("  ").append(it.displayFrom(cwd)) }
             appendLine()
             flow.reason?.lines()?.forEach { appendLine("      $it") }
@@ -86,12 +86,12 @@ object RunResultRenderer {
             FlowExecutor.format(result.duration),
         )
         appendLine("Resultado: ${header.joinToString(" · ")}")
-        val nameWidth = stability.maxOfOrNull { it.name.length } ?: 0
+        val nameWidth = stability.maxOfOrNull { it.title.length } ?: 0
         val labelWidth = stability.maxOfOrNull { it.label.length } ?: 0
         stability.forEach { flow ->
             val count = "${flow.passed}/${flow.runs.size}"
             val mean = "media ${FlowExecutor.format(flow.meanDuration)}"
-            appendLine("  ${symbol(flow)} ${flow.name.padEnd(nameWidth)}  ${count.padStart(5)}  ${flow.label.padEnd(labelWidth)}  $mean")
+            appendLine("  ${symbol(flow)} ${flow.title.padEnd(nameWidth)}  ${count.padStart(5)}  ${flow.label.padEnd(labelWidth)}  $mean")
             flow.runs.forEach { run -> attempt(run, cwd) }
         }
         result.missing.forEach { appendLine("  ! ${it.what.lowercase()}: ${it.reason} (${it.runs.size} de ${result.flows.size} corridas)") }
