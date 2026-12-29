@@ -220,7 +220,8 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         const val MASK = "***"
         const val ENV_MASK = "****"
         internal val OWN_LINE = Regex("""─{20,}\n|#\d+  \S+  |\d+ llamadas · |Hora del dispositivo\. |(?:Request|Response) (?:headers|body)(?: \([^)\n]*\))?(?:\n|$)|""" +
-            """  \((?:ninguno registrado|vacío|imagen: no se incluye|binario: Chucker no lo guarda como texto)\)(?:\n|$)""")
+            """  \((?:ninguno registrado|vacío|imagen: no se incluye|binario: Chucker no lo guarda como texto)\)(?:\n|$)|""" +
+            """Para repetirla con curl(?: \([^)\n]*\))?(?:\n|$)|curl(?: (?:-X [A-Z]+|-I|--compressed))* \\\n""")
 
         /** Lo que testigo escribe como valor en `network.har` y `network-summary.json`. */
         private val OWN_WORDS = setOf(

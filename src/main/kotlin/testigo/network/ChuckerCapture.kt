@@ -121,7 +121,7 @@ class ChuckerCapture(
                 null
             }
             val text = if (format.text) {
-                dir.resolve("network.txt").also { it.writeText(NetworkText.render(transactions, summary, sanitized = redactor.active)) }
+                dir.resolve("network.txt").also { it.writeText(NetworkText.render(transactions, summary, redactor)) }
             } else {
                 null
             }
