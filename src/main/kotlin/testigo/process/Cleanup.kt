@@ -5,15 +5,22 @@ package testigo.process
  * al flow, los videos en el dispositivo, logcat corriendo y los datos crudos en carpetas temporales. Cada parte se
  * registra mientras existe y se quita al terminar bien; al cerrarse la JVM se ejecuta lo que quede, de lo último a
  * lo primero. Un fallo en una acción no impide las demás.
+ *
+ * Las acciones corren sin el candado tomado: una puede esperar a otro hilo (el que cierra el video) que a su vez registra o
+ * quita algo aquí. Con el candado, los dos se esperarían para siempre.
  */
 object Cleanup {
     private val actions = LinkedHashMap<Any, () -> Unit>()
     private var hooked = false
 
+    /** La JVM se está cerrando: no hay que empezar nada más. */
+    @Volatile
+    private var closing = false
+
     @Synchronized
     fun register(key: Any, action: () -> Unit) {
         if (!hooked) {
-            Runtime.getRuntime().addShutdownHook(Thread(::runAll, "testigo-cleanup"))
+            Runtime.getRuntime().addShutdownHook(Thread({ closing = true; runAll() }, "testigo-cleanup"))
             hooked = true
         }
         actions[key] = action
@@ -28,10 +35,20 @@ object Cleanup {
     @Synchronized
     internal fun pending(): Int = actions.size
 
-    @Synchronized
+    /** Repite mientras haya algo: una acción puede registrar otra cosa que también hay que deshacer. */
     internal fun runAll() {
-        val pending = actions.values.toList().asReversed()
-        actions.clear()
-        pending.forEach { action -> runCatching(action) }
+        while (true) {
+            val pending = synchronized(this) { actions.values.toList().asReversed().also { actions.clear() } }
+            if (pending.isEmpty()) return
+            pending.forEach { action -> runCatching(action) }
+        }
+    }
+
+    /**
+     * Para el hilo de la corrida: si testigo se está cerrando, no sigue. Con Ctrl+C, Maestro termina y la corrida podría pasar
+     * al flow siguiente mientras se limpia el dispositivo. El hilo espera aquí a que la JVM termine.
+     */
+    fun stopIfClosing() {
+        while (closing) Thread.sleep(1_000)
     }
 }

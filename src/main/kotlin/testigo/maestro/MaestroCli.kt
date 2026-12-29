@@ -2,6 +2,7 @@ package testigo.maestro
 
 import testigo.TestigoException
 import testigo.policy.MaestroProcess
+import testigo.process.Cleanup
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -57,14 +58,24 @@ class MaestroCli(val executable: Path) {
             .redirectErrorStream(true)
             .redirectOutput(test.console.toFile())
             .start()
-        if (!process.waitFor(test.timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) {
-            // El script de Maestro hace exec de la JVM, pero si algún día lanza procesos hijos no deben quedar huérfanos.
-            process.descendants().forEach { it.destroyForcibly() }
-            process.destroyForcibly()
-            process.waitFor(10, TimeUnit.SECONDS)
-            return MaestroOutcome(exitCode = -1, timedOut = true)
+        // Un kill a testigo no le llega a Maestro (Ctrl+C en la terminal, sí): sin esto seguiría tocando el dispositivo.
+        Cleanup.register(process) { terminate(process) }
+        try {
+            if (!process.waitFor(test.timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) {
+                terminate(process)
+                return MaestroOutcome(exitCode = -1, timedOut = true)
+            }
+            return MaestroOutcome(process.exitValue(), timedOut = false)
+        } finally {
+            Cleanup.unregister(process)
         }
-        return MaestroOutcome(process.exitValue(), timedOut = false)
+    }
+
+    /** El script de Maestro hace exec de la JVM, pero si algún día lanza procesos hijos no deben quedar huérfanos. */
+    private fun terminate(process: Process) {
+        process.descendants().forEach { it.destroyForcibly() }
+        process.destroyForcibly()
+        process.waitFor(10, TimeUnit.SECONDS)
     }
 
     /** Versión instalada, por ejemplo `2.11.0`; null si no se pudo leer. */

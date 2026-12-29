@@ -1,5 +1,7 @@
 package testigo.maestro
 
+import kotlin.concurrent.thread
+import testigo.process.Cleanup
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -71,5 +73,34 @@ class MaestroCliTimeoutTest {
         while ((alive(child) || alive(grandchild)) && System.nanoTime() < deadline) Thread.sleep(50)
         assertFalse(alive(grandchild), "el nieto (un adb, un driver…) no queda corriendo")
         assertFalse(alive(child), "ni el hijo")
+    }
+
+    @Test
+    fun `si testigo se corta con el flow en marcha, Maestro no sigue tocando el dispositivo`() {
+        Cleanup.runAll()
+        val script = tmp.resolve("bin").createDirectories().resolve("maestro")
+        script.writeText("#!/bin/sh\necho $$ > \"$(dirname \"$0\")/principal.pid\"\nexec sleep 300\n")
+        script.toFile().setExecutable(true)
+        val flow = tmp.resolve("flows").createDirectories().resolve("uno.yaml").also { it.writeText("appId: com.empresa.app\n---\n- launchApp\n") }
+        val pid = tmp.resolve("bin/principal.pid")
+
+        val running = thread {
+            MaestroCli(script).test(
+                MaestroTest(
+                    flow, "emulator-5554", emptyMap(), tmp.resolve("report.html"), tmp.resolve("out").createDirectories(),
+                    tmp.resolve("console.txt"), reinstallDriver = true, timeout = 60.seconds,
+                ),
+            )
+        }
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while ((!pid.exists() || pid.readText().isBlank()) && System.nanoTime() < deadline) Thread.sleep(20)
+        assertTrue(alive(pid))
+
+        // Lo que corre el cierre de la JVM con un kill <pid>, que no le llega a Maestro.
+        Cleanup.runAll()
+
+        assertFalse(alive(pid))
+        running.join(5_000)
+        assertFalse(running.isAlive)
     }
 }

@@ -181,6 +181,7 @@ class FlowExecutor(
         var freshDriver = false
         rounds@ for (attempt in 1..repeat) {
             for ((index, flow) in flows.withIndex()) {
+                Cleanup.stopIfClosing()
                 val name = names[index]
                 val position = (attempt - 1) * flows.size + index + 1
                 val round = if (repeat > 1) " · ronda $attempt de $repeat" else ""
@@ -269,6 +270,7 @@ class FlowExecutor(
         } finally {
             video?.close()
         }
+        Cleanup.stopIfClosing()
         val duration = (System.nanoTime() - started).nanoseconds
         val restartedDuring = guard?.restartedDuringFlow() == true
         val videoOutcome = video?.finish(dir)
