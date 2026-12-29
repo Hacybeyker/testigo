@@ -18,7 +18,7 @@ onFlowComplete:           # opcional: limpieza que corre aunque el flow falle
     clearState: true
 ```
 
-- Claves de configuración que acepta: `appId`, `name`, `tags`, `env`, `onFlowStart`, `onFlowComplete`, `properties` y `androidWebViewHierarchy: devtools` (lee el contenido de un WebView con las herramientas de Chrome; hace falta para `css`). `url` es de un flow web: testigo lo bloquea.
+- Claves de configuración que acepta: `appId`, `name`, `tags`, `env`, `onFlowStart`, `onFlowComplete`, `properties` y `androidWebViewHierarchy: devtools` (lee también el contenido de un WebView con las herramientas de Chrome: así aparece un elemento con `aria-hidden`, por el `id` de su HTML; el build tiene que permitir depurar el WebView). `url` es de un flow web: testigo lo bloquea.
 - **`onFlowStart` en un subflow:** Maestro ejecuta los demás comandos del subflow solo si alguno de esos cambió algo en el dispositivo. Con un `assertVisible`, un comando `optional` que no se cumple o un `runFlow` cuyo `when` es falso, se los salta y sigue en verde. En un subflow, pon todo debajo del `---`.
 - Todos los comandos aceptan `label` (texto que aparece en el reporte en lugar del comando) y `optional`.
 
@@ -39,7 +39,7 @@ onFlowComplete:           # opcional: limpieza que corre aunque el flow falle
 
 ## Campos de un selector
 
-`text`, `id`, `index`, `below`, `above`, `leftOf`, `rightOf`, `childOf`, `containsChild`, `containsDescendants` (lista), `enabled`, `selected`, `checked`, `focused`, `width`, `height`, `tolerance`, `traits`, `point`, `css` (WebView).
+`text`, `id`, `index`, `below`, `above`, `leftOf`, `rightOf`, `childOf`, `containsChild`, `containsDescendants` (lista), `enabled`, `selected`, `checked`, `focused`, `width`, `height`, `tolerance`, `traits`, `point`. `css` es solo de los flows web: en Android no encuentra nada, tampoco en un WebView, y con Maestro 2.11.0 el flow se queda ahí hasta agotar su tiempo.
 
 Opciones de los taps: `retryTapIfNoChange`, `waitUntilVisible`, `repeat`, `delay`, `waitToSettleTimeoutMs`, `optional`, `label`.
 
