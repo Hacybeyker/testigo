@@ -116,12 +116,13 @@ class CliProcessTest {
 
     private fun start(vararg args: String, env: Map<String, String> = emptyMap(), output: String = "output"): Process {
         val java = Path.of(System.getProperty("java.home"), "bin/java").toString()
+        // UTF-8 y el locale, como los deja bin/testigo: en Linux, sin ellos la salida y las rutas son ASCII.
         return ProcessBuilder(
-            java, "-Duser.home=${tmp.resolve("home")}", "-Djava.io.tmpdir=${tmp.resolve("tmp")}", "-cp", System.getProperty("java.class.path"),
+            java, "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Duser.home=${tmp.resolve("home")}", "-Djava.io.tmpdir=${tmp.resolve("tmp")}", "-cp", System.getProperty("java.class.path"),
             "testigo.MainKt", *args,
         ).directory(suite.toFile()).redirectErrorStream(true).redirectOutput(tmp.resolve(output).toFile()).apply {
             environment().clear()
-            environment() += mapOf("PATH" to "${tmp.resolve("bin")}:/usr/bin:/bin", "HOME" to "${tmp.resolve("home")}", "ANDROID_HOME" to "${tmp.resolve("sdk")}", "TESTIGO_HOME" to "$state") + env
+            environment() += mapOf("LC_ALL" to "C.UTF-8", "PATH" to "${tmp.resolve("bin")}:/usr/bin:/bin", "HOME" to "${tmp.resolve("home")}", "ANDROID_HOME" to "${tmp.resolve("sdk")}", "TESTIGO_HOME" to "$state") + env
         }.start()
     }
 
