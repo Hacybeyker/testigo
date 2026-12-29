@@ -34,8 +34,8 @@ object Scaffold {
     const val PLACEHOLDER_PACKAGE = "com.example.app"
     private const val COMMENT_COLUMN = 34
 
-    /** [flows]: la carpeta de flows, que puede ser la de un `testigo.yaml` que ya existe. */
-    fun write(dir: Path, answers: SuiteAnswers, flows: Path = dir.resolve(FLOWS)): List<ScaffoldResult> = buildList {
+    /** [flows]: la carpeta de flows, que puede ser la de un `testigo.yaml` que ya existe. null: no se sabe dónde va el demo. */
+    fun write(dir: Path, answers: SuiteAnswers, flows: Path? = dir.resolve(FLOWS)): List<ScaffoldResult> = buildList {
         dir.ensureDirectory()
         val config = dir.resolve(CONFIG)
         if (config.exists()) {
@@ -45,7 +45,9 @@ object Scaffold {
             add(ScaffoldResult(config, ScaffoldStatus.CREATED))
         }
 
-        if (FlowDiscovery.hasFlows(flows)) {
+        if (flows == null) {
+            // Sin demo: lo explica quien llama.
+        } else if (FlowDiscovery.hasFlows(flows)) {
             add(ScaffoldResult(flows, ScaffoldStatus.KEPT, "ya tiene flows: no agregué el de demo"))
         } else {
             val demo = flows.resolve(DEMO_FLOW)

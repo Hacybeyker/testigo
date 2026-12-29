@@ -118,11 +118,27 @@ class InitFlowTest {
     }
 
     @Test
+    fun `si flows es un archivo que falta no crea una carpeta con su nombre, y el comando que sugiere va entre comillas`() {
+        createApk()
+        val spaced = tmp.resolve("mi app.apk").also { it.writeText("x") }
+        suite.createDirectories().resolve("testigo.yaml").writeText("flows: smoke/login.yaml\n")
+
+        assertEquals(ExitCode.OK, flow(asker = null).run(app = spaced, network = null))
+
+        assertTrue(!suite.resolve("smoke").exists(), "login.yaml no es una carpeta")
+        val text = output.joinToString("\n")
+        assertTrue("flows apunta a smoke/login.yaml, que no existe" in text, text)
+        assertTrue("testigo run --app '../../mi app.apk' --save" in text, text)
+        assertTrue("flow de demo:" !in text, text)
+    }
+
+    @Test
     fun `un testigo yaml con errores o una carpeta donde no se puede escribir se dicen sin stacktrace`() {
         suite.createDirectories().resolve("testigo.yaml").writeText("netwrok: x\n")
         assertEquals(ExitCode.OK, flow(asker = null).run(app = null, network = null))
         assertTrue(output.any { "testigo.yaml tiene un error: testigo doctor dice cuál" in it }, output.toString())
         assertTrue(suite.resolve(".env.testigo").exists(), "completa lo que falta")
+        assertTrue(!suite.resolve("flows").exists(), "no sabe cuál es su carpeta de flows")
 
         output.clear()
         val file = tmp.resolve("un-archivo").also { it.writeText("x") }
