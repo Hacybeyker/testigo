@@ -59,7 +59,8 @@ internal object JsonParts {
         val first = text.firstOrNull { !it.isWhitespace() }
         if (first != '{' && first != '[') return null
         if (runCatching { Json.parse(text) }.isFailure) return null
-        return Walker(text, rules).run()
+        // Con miles de niveles se acaba la pila: se revisa como texto.
+        return runCatching { Walker(text, rules).run() }.getOrNull()
     }
 
     private class Walker(private val text: String, private val rules: RedactRules) {
@@ -100,6 +101,7 @@ internal object JsonParts {
             // `{"name": "token", "value": "abc"}`: así van los headers y la query de un HAR, y muchos formularios.
             var name: String? = null
             var paired: IntRange? = null
+            var pairedParts = 0..<0
             while (true) {
                 ws()
                 val keyStart = pos
@@ -110,18 +112,22 @@ internal object JsonParts {
                 pos++ // ':'
                 ws()
                 val start = pos
+                val first = parts.size
                 value()
                 val normalized = RedactRules.normalize(key)
-                if (normalized in rules.keys) declare(key, normalized, start, pos)
+                if (normalized in rules.keys) declare(key, normalized, start, pos, first..<parts.size)
                 if (key == "name" && text[start] == '"') name = decode(start, pos)
-                if (key == "value") paired = start until pos
+                if (key == "value") {
+                    paired = start until pos
+                    pairedParts = first..<parts.size
+                }
                 ws()
                 val last = text[pos] != ','
                 pos++ // ',' o '}'
                 if (last) break
             }
             val normalized = name?.let(KeyValues::normalizeField)
-            if (normalized != null && paired != null && normalized in rules.keys) declare(name, normalized, paired.first, paired.last + 1)
+            if (normalized != null && paired != null && normalized in rules.keys) declare(name, normalized, paired.first, paired.last + 1, pairedParts)
         }
 
         private fun array() {
@@ -140,9 +146,9 @@ internal object JsonParts {
             }
         }
 
-        /** El valor de una clave declarada se reemplaza completo: lo que se encontró adentro ya no aplica. */
-        private fun declare(key: String, normalized: String, start: Int, end: Int) {
-            parts.removeAll { it.start >= start && it.end <= end }
+        /** El valor de una clave declarada se reemplaza completo: lo que se encontró adentro ([inside], en [parts]) ya no aplica. */
+        private fun declare(key: String, normalized: String, start: Int, end: Int, inside: IntRange) {
+            parts.subList(inside.first, inside.last + 1).clear()
             val raw = text.substring(start, end)
             val value = when (raw.first()) {
                 '"' -> decode(start, end)

@@ -84,6 +84,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Cortar la corrida justo cuando empieza un flow ya no deja un `adb logcat` abierto para siempre. Y lo que dejó una corrida muerta (logcat, el tamaño de los buffers, el flow temporal del video) se limpia al empezar la siguiente, aunque esa no guarde logs ni video. Dos corridas en el mismo dispositivo que terminan a la vez ya no dejan los buffers agrandados.
 - `junit.xml` sigue siendo XML válido con `--redact`: enmascarar el archivo ya armado podía llevarse una etiqueta. Y si la corrida se interrumpió, trae un `<error>` con el motivo.
 - Con `--redact`, un formulario multipart bien enmascarado, o una variable que vale lo mismo que una palabra que escribe `testigo` (`GET`, `headers`, `test`), ya no dejan la evidencia como no apta.
+- `--redact` enmascara también `<string name="token">…`, un JSON entero codificado en una URL, una clave privada o un XML cortados, y una variable de varias líneas con sangría.
 
 ## 0.4.0 - 2026-11-09
 

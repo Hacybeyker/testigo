@@ -45,6 +45,18 @@ internal object TextKeys {
     private val BOUNDARY = Regex("""\r?\n[ \t]*--""")
     private val XML_TAG = Regex("""<((?:[A-Za-z][\w.\-]*:)?([A-Za-z][\w.\-]*))(?:\s[^<>]*)?(?<!/)>""")
 
+    /** `<string name="token">…</string>`, `<param name="password" value="…"/>`. */
+    private val XML_WITH_ATTRIBUTES = Regex("""<([A-Za-z][\w:.\-]*)(?=\s)""")
+    private val NAME_ATTRIBUTES = listOf("name", "key")
+    private val HTML = Regex("""^\s*<(?:!doctype\s+html|html)\b""", RegexOption.IGNORE_CASE)
+    private val ANY_TAG = Regex("""<(/?)([A-Za-z][\w:.\-]*)(?=[\s/>])""")
+
+    /** Las etiquetas de HTML que nunca se cierran: `<input name="password">`. */
+    private val NEVER_CLOSED = setOf("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr")
+
+    /** Hasta dónde se busca, hacia atrás, el separador de un campo multipart: sus headers son pocas líneas. */
+    private const val PART_HEADERS = 6
+
     fun find(text: String, rules: RedactRules): List<KeyHit> {
         if (rules.keys.isEmpty()) return emptyList()
         val hits = mutableListOf<KeyHit>()
@@ -63,33 +75,156 @@ internal object TextKeys {
     }
 
     /** El valor de un campo multipart empieza después de la línea en blanco que cierra sus headers, y termina en el separador. */
-    private fun multipart(text: String, rules: RedactRules): List<KeyHit> =
-        FORM_FIELD.findAll(text).mapNotNull { match ->
+    private fun multipart(text: String, rules: RedactRules): List<KeyHit> {
+        val blanks = Next(text, BLANK_LINE)
+        val boundaries = Next(text, BOUNDARY)
+        return FORM_FIELD.findAll(text).mapNotNull { match ->
             val name = match.groupValues.drop(1).first { it.isNotEmpty() }
             val normalized = KeyValues.normalizeField(name).takeIf { it in rules.keys } ?: return@mapNotNull null
-            val blank = BLANK_LINE.find(text, match.range.last) ?: return@mapNotNull null
+            val blank = blanks.from(match.range.last) ?: return@mapNotNull null
             // Cortado antes de la línea en blanco: lo que sigue es de otra parte.
-            if (BOUNDARY.find(text, match.range.last)?.let { it.range.first < blank.range.first } == true) return@mapNotNull null
-            val start = blank.range.last + 1
+            if (boundaries.from(match.range.last)?.let { it.first < blank.first } == true) return@mapNotNull null
+            val start = blank.last + 1
+            // Lo mismo en network.txt: lo que sigue es la próxima sección.
+            if (Redactor.OWN_LINE.matchesAt(text, start)) return@mapNotNull null
+            // Un valor también puede empezar con `--`, o tener una línea así (un certificado): se compara con el separador entero.
+            val boundary = boundaryOf(text, match.range.first)
             // Un campo vacío: el separador va pegado a la línea en blanco.
-            if (text.startsWith("--", start)) return@mapNotNull null
-            val end = BOUNDARY.find(text, start)?.range?.first ?: text.length
+            if (boundary != null && text.startsWith(boundary, start)) return@mapNotNull null
+            val end = (if (boundary == null) boundaries.from(start)?.first else separator(text, boundary, start)) ?: text.length
             whole(start until end, text.substring(start, end), name, normalized, rules)
         }.toList()
+    }
+
+    /** El separador de la parte que tiene su `Content-Disposition` en [position], o null si no está en las líneas de antes. */
+    private fun boundaryOf(text: String, position: Int): String? {
+        var end = text.lastIndexOf('\n', position - 1)
+        repeat(PART_HEADERS) {
+            if (end < 0) return null
+            val start = text.lastIndexOf('\n', end - 1) + 1
+            val line = text.substring(start, end).trim()
+            if (line.startsWith("--")) return line
+            if (line.isEmpty()) return null
+            end = start - 1
+        }
+        return null
+    }
+
+    /** Dónde termina, desde [from], el valor que va antes de la próxima línea que empieza con [boundary]: sin su salto de línea. */
+    private fun separator(text: String, boundary: String, from: Int): Int? {
+        var i = text.indexOf(boundary, from)
+        while (i >= 0) {
+            var line = i
+            while (line > from && text[line - 1] in " \t") line--
+            if (line > from && text[line - 1] == '\n') return if (line - 1 > from && text[line - 2] == '\r') line - 2 else line - 1
+            i = text.indexOf(boundary, i + 1)
+        }
+        return null
+    }
+
+    /** La próxima vez que aparece [regex] desde una posición que solo avanza, sin volver a recorrer el texto por cada consulta. */
+    private class Next(private val text: String, private val regex: Regex) {
+        private var searched = -1
+        private var found: IntRange? = null
+
+        fun from(position: Int): IntRange? {
+            val last = found
+            if (searched < 0 || position < searched || (last != null && last.first < position)) {
+                found = regex.find(text, position)?.range
+                searched = position
+            }
+            return found
+        }
+    }
+
+    /** Dónde está el cierre de cada elemento de [text], por la posición de su `<`. Las etiquetas del mismo nombre se emparejan de adentro hacia afuera. */
+    private fun closings(text: String): Map<Int, Int> {
+        val open = mutableMapOf<String, ArrayDeque<Int>>()
+        val closings = mutableMapOf<Int, Int>()
+        ANY_TAG.findAll(text).forEach { match ->
+            val (slash, tag) = match.destructured
+            when {
+                slash.isNotEmpty() -> open[tag]?.removeLastOrNull()?.let { closings[it] = match.range.first }
+                text.getOrNull(attributes(text, match.range.last + 1).second - 2) != '/' -> open.getOrPut(tag, ::ArrayDeque).addLast(match.range.first)
+            }
+        }
+        return closings
+    }
 
     private fun xml(text: String, rules: RedactRules): List<KeyHit> {
-        if ("</" !in text) return emptyList()
-        return XML_TAG.findAll(text).mapNotNull { match ->
+        if ('<' !in text) return emptyList()
+        // Un body que Chucker cortó: el elemento sin cerrar llega hasta el final. Un HTML puede nombrar un `<token>` en su texto.
+        val document = text.trimStart().startsWith("<") && !HTML.containsMatchIn(text)
+        val closings by lazy(LazyThreadSafetyMode.NONE) { closings(text) }
+        fun content(open: Int, start: Int, tag: String): IntRange? =
+            closings[open]?.let { start until it } ?: when {
+                tag.lowercase() in NEVER_CLOSED -> null
+                document -> start until text.length
+                // Una línea de log cortada tiene el valor pegado al `>`. En `falta <token> en values` es solo texto.
+                text.getOrNull(start)?.let { !it.isWhitespace() && it != '<' } == true ->
+                    start until (text.indexOfAny(charArrayOf('\n', '\r'), start).takeIf { it >= 0 } ?: text.length)
+                else -> null
+            }
+        val named = XML_WITH_ATTRIBUTES.findAll(text).mapNotNull { match ->
+            val (attributes, end) = attributes(text, match.range.last + 1)
+            val name = NAME_ATTRIBUTES.firstNotNullOfOrNull { attributes[it] }?.let(text::substring) ?: return@mapNotNull null
+            val normalized = KeyValues.normalizeField(name).takeIf { it in rules.keys } ?: return@mapNotNull null
+            val range = attributes["value"] ?: if (text.getOrNull(end - 1) != '>' || text[end - 2] == '/') null else content(match.range.first, end, match.groupValues[1])
+            range?.let { whole(it, text.substring(it), name, normalized, rules) }
+        }
+        return named.toList() + XML_TAG.findAll(text).mapNotNull { match ->
             val normalized = RedactRules.normalize(match.groupValues[2]).takeIf { it in rules.keys } ?: return@mapNotNull null
             val start = match.range.last + 1
-            val end = text.indexOf("</${match.groupValues[1]}>", start).takeIf { it >= 0 } ?: return@mapNotNull null
-            whole(start until end, text.substring(start, end), match.groupValues[2], normalized, rules)
+            content(match.range.first, start, match.groupValues[1])?.let { whole(it, text.substring(it), match.groupValues[2], normalized, rules) }
         }.toList()
+    }
+
+    /**
+     * Los atributos de una etiqueta desde [from], con la posición de su valor sin comillas, y dónde termina la etiqueta. Un `>`
+     * o la otra comilla dentro de un valor no lo cortan; una comilla sin cerrar llega hasta el final de la línea. En un log, la
+     * comilla puede ir escapada: `name=\"token\"`.
+     */
+    private fun attributes(text: String, from: Int): Pair<Map<String, IntRange>, Int> {
+        val found = linkedMapOf<String, IntRange>()
+        fun skip(start: Int, matches: (Char) -> Boolean): Int {
+            var p = start
+            while (p < text.length && matches(text[p])) p++
+            return p
+        }
+        var pos = from
+        while (pos < text.length && text[pos] != '<') {
+            if (text[pos] == '>') return found to pos + 1
+            val nameEnd = skip(pos) { !it.isWhitespace() && it !in "=<>\"'/" }
+            if (nameEnd == pos) {
+                pos++
+                continue
+            }
+            val equals = skip(nameEnd) { it.isWhitespace() }
+            if (text.getOrNull(equals) != '=') {
+                pos = nameEnd
+                continue
+            }
+            val start = skip(equals + 1) { it.isWhitespace() }
+            val slashes = skip(start) { it == '\\' } - start
+            val quote = text.getOrNull(start + slashes)?.takeIf { it == '"' || it == '\'' }?.let { text.substring(start, start + slashes) + it }
+            val value = if (quote == null) {
+                start until skip(start) { !it.isWhitespace() && it !in "<>" }.let { if (text.startsWith("/>", it - 1)) it - 1 else it }
+            } else {
+                val inside = start + quote.length
+                val close = text.indexOf(quote, inside)
+                inside until if (close >= 0) close else skip(inside) { it != '\n' && it != '\r' }
+            }
+            found.putIfAbsent(text.substring(pos, nameEnd), value)
+            pos = value.last + 1 + (quote?.length ?: 0)
+        }
+        return found to pos
     }
 
     private fun whole(range: IntRange, value: String, key: String, normalized: String, rules: RedactRules): KeyHit? {
         if (value.isBlank()) return null
-        return KeyHit(range.first, range.last + 1, key, KeyValues.mask(normalized, value, rules), KeyValues.isMasked(value))
+        // Un body cortado, ya enmascarado, dentro de network.txt: lo que sigue es de otra llamada.
+        val masked = KeyValues.isMasked(value) || value.startsWith(Redactor.MASK + "\n")
+        return KeyHit(range.first, range.last + 1, key, KeyValues.mask(normalized, value, rules), masked)
     }
 
     /** Qué quedó abierto en la línea antes de una clave. Avanza con las claves, sin volver a leer una línea larga por cada una. */
@@ -155,6 +290,8 @@ internal object TextKeys {
             p = blanks(end + (keyMark?.text?.length ?: if (inBrackets) 1 else 0))
             val separator = text.getOrNull(p) ?: return null
             if (separator != ':' && (separator != '=' || keyMark != null)) return null
+            // `password := abc`: los dos son el separador.
+            if (separator == ':' && text.getOrNull(p + 1) == '=') p++
             p = blanks(p + 1)
             if (p >= text.length) return null
             line.moveTo(start)

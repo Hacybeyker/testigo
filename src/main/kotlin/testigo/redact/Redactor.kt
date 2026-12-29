@@ -55,7 +55,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
      * Cada `clave=valor` de una URL o de un formulario que lleva un `%`, con su posición: hay que mirarlo decodificado. Un `;`
      * o una `,` seguidos de otra `clave=` separan: juntos, un espacio decodificado cortaría el valor de la segunda.
      */
-    private fun encodedParameters(text: String): List<Pair<Int, String>> {
+    private fun encodedParameters(text: String, all: Boolean = false): List<Pair<Int, String>> {
         if ('%' !in text) return emptyList()
         val found = mutableListOf<Pair<Int, String>>()
         var from = 0
@@ -67,10 +67,54 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
                 end++
             }
             val pair = text.substring(name.range.first, end)
-            if ('%' in pair) found += name.range.first to pair
+            if (all || '%' in pair) found += name.range.first to pair
             from = end
         }
     }
+
+    /** Como [encodedParameters], para un JSON que no es el valor de ningún parámetro: su posición y cómo queda enmascarado. */
+    private fun encodedJson(text: String): List<Edit> {
+        if ('%' !in text) return emptyList()
+        val edits = mutableListOf<Edit>()
+        var start = ENCODED_JSON.find(text)?.range?.first
+        while (start != null) {
+            val end = encodedJsonEnd(text, start)
+            val written = text.substring(start, end)
+            // Primero los parámetros: después de decodificar, un `%26` o un `+` de su valor lo partiría.
+            changed(decoded(withoutParameters(written, all = true), plus = true))?.let { masked ->
+                val literals = LITERALS.filter { it in written }
+                edits += Edit(start, end, literals.fold(encode(masked)) { encoded, c -> encoded.replace(encode(c.toString()), c.toString()) })
+            }
+            start = ENCODED_JSON.find(text, end)?.range?.first
+        }
+        return edits
+    }
+
+    /** Hasta dónde llega. `?`, `&`, `=` y `#` son suyos dentro de un string (una clave `a&b`); fuera, son de la URL. */
+    private fun encodedJsonEnd(text: String, start: Int): Int {
+        var depth = 0
+        var quoted = false
+        var escaped = false
+        var i = start
+        while (i < text.length) {
+            val code = if (text[i] == '%') text.substring(i + 1, minOf(i + 3, text.length)).takeIf { it.length == 2 }?.toIntOrNull(16) else null
+            val c = code?.toChar() ?: text[i]
+            if (code == null && !c.isLetterOrDigit() && c !in UNENCODED && !(quoted && c in URL_PARTS && !text.startsWith(MASKED_STRING, i - MASKED_STRING.length))) break
+            when {
+                escaped -> escaped = false
+                c == '\\' -> escaped = true
+                c == '"' -> quoted = !quoted
+                quoted -> Unit
+                c == '{' || c == '[' -> depth++
+                c == '}' || c == ']' -> depth--
+            }
+            i += if (code == null) 1 else 3
+        }
+        return i
+    }
+
+    private fun withoutParameters(text: String, all: Boolean = false): String =
+        apply(text, encodedParameters(text, all).map { (start, pair) -> Edit(start, start + pair.length, parameter(pair)) })
 
     private fun changed(value: String): String? = text(value).takeIf { it != value }
 
@@ -116,7 +160,8 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
 
     private fun plain(value: String): String {
         val masked = env.mask(value)
-        val withoutEnv = apply(masked, encodedParameters(masked).map { (start, pair) -> Edit(start, start + pair.length, parameter(pair)) })
+        // Por separado: en `%7B…%7D=` los dos miran el mismo trozo, y de dos cambios encimados solo queda uno.
+        val withoutEnv = withoutParameters(apply(masked, encodedJson(masked)))
         val hits = TextKeys.find(withoutEnv, rules).filterNot { it.masked }
         return TextPatterns.redact(apply(withoutEnv, hits.map { Edit(it.start, it.end, it.replacement) }), rules.patterns)
     }
@@ -154,6 +199,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
                 .filterNot { inOwnLine(text, it) }
                 .map { it to "variable ${variable.name}" }.toList()
         } + encodedParameters(text).filter { (_, pair) -> parameter(pair) != pair }.map { (start, pair) -> start to "parámetro ${pair.substringBefore('=')}" } +
+            encodedJson(text).map { it.start to "JSON codificado" } +
             TextKeys.find(text, rules).filterNot { it.masked }.map { it.start to "clave ${it.key}" } + patterns(text)
 
     /**
@@ -173,7 +219,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
     companion object {
         const val MASK = "***"
         const val ENV_MASK = "****"
-        private val OWN_LINE = Regex("""#\d+  \S+  |\d+ llamadas · |Hora del dispositivo\. |(?:Request|Response) (?:headers|body)(?: \([^)\n]*\))?(?:\n|$)|""" +
+        internal val OWN_LINE = Regex("""─{20,}\n|#\d+  \S+  |\d+ llamadas · |Hora del dispositivo\. |(?:Request|Response) (?:headers|body)(?: \([^)\n]*\))?(?:\n|$)|""" +
             """  \((?:ninguno registrado|vacío|imagen: no se incluye|binario: Chucker no lo guarda como texto)\)(?:\n|$)""")
 
         /** Lo que testigo escribe como valor en `network.har` y `network-summary.json`. */
@@ -185,8 +231,18 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         /** La hora de una llamada y su versión de HTTP. */
         private val OWN_TEXT = Regex("""\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z|HTTP/\d(?:\.\d)?""")
 
-        /** Un JSON codificado sin `clave=` delante: un body entero (`%7B%22password%22…`). */
-        private val ENCODED_JSON = Regex("""(?<![\w=%.\-])%(?:7[Bb]|5[Bb])[\w.~%+*!'()\-]*""")
+        /** Dónde empieza un JSON codificado sin `clave=` delante: un body entero (`%7B%22password%22…`, o `{%22…` si solo se codificaron las comillas). */
+        private val ENCODED_JSON = Regex("""(?<![\w=%.\-])(?:%(?:7[Bb]|5[Bb])|[{\[]%22)""")
+
+        /** Lo que `encodeURI` y OkHttp pueden dejar sin codificar dentro de él, además de letras y números. */
+        private const val UNENCODED = "_.~%+*!'()-:,;@/${'$'}{}[]|^`\\"
+        private const val URL_PARTS = "?&=#"
+
+        /** Un string cortado y ya enmascarado: lo que sigue es de la URL. */
+        private const val MASKED_STRING = "%22$MASK"
+
+        /** De esos, los que `URLEncoder` sí codifica. */
+        private const val LITERALS = ":,;@/${'$'}!'(){}[]|^`\\$URL_PARTS"
         private val PARAMETER_NAME = Regex("""(?<![\w%.\-\[\]])[\w.\-\[\]%]++=""")
         private val ENCODED = Regex("(?:%[0-9A-Fa-f]{2})++")
         private val URL_START = Regex("""^(?:https?:/)?/""")
@@ -225,12 +281,12 @@ private class LineIndex(text: String) {
 internal object TextPatterns {
     private val REGEX: Map<TextPattern, Regex> = mapOf(
         TextPattern.PRIVATE_KEY to Regex(
-            """-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[^\r\n"]*)""",
+            """-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[^\r\n"]*(?:\r?\n[ \t]*[A-Za-z0-9+/=]{16,}(?=[ \t]*(?:[\r\n"]|\z))){0,200})""",
         ),
         TextPattern.BEARER to Regex("""(?i)\b(bearer)([ \t]+)[A-Za-z0-9._~+/-]{20,}=*"""),
         TextPattern.JWT to Regex("""(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*"""),
         TextPattern.EMAIL to Regex(
-            """(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![A-Za-z0-9-])""",
+            """(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+){0,126}\.[A-Za-z]{2,}(?![A-Za-z0-9-])""",
         ),
         // Seguidos (13 a 19 dígitos), en grupos de 4 (4111 1111 1111 1111) o como Amex (3782 822463 10005).
         TextPattern.CARD to Regex(
