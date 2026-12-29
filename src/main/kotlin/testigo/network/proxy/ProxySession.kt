@@ -3,6 +3,7 @@ package testigo.network.proxy
 import testigo.android.Adb
 import testigo.artifact.ArtifactInfo
 import testigo.artifact.UserCertificates
+import testigo.util.shellQuote
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -80,12 +81,12 @@ class ProxySession private constructor(
                     root -> Unit
                     !accepts -> add(
                         "${app.packageName} no acepta certificados instalados por el usuario: de HTTPS solo se va a saber a qué dominios llamó. " +
-                            (if (emulator) "Ejecuta adb -s $serial root antes de la corrida (en un emulador sin Play Store) o agrega" else "Agrega") +
+                            (if (emulator) "Ejecuta adb -s ${shellQuote(serial)} root antes de la corrida (en un emulador sin Play Store) o agrega" else "Agrega") +
                             " network_security_config al build de debug: docs/USO.md, «Red sin Chucker».",
                     )
                     !known(installed, installation) -> add(
                         "si el certificado de testigo no está instalado en $serial, la primera llamada a cada dominio va a fallar. Se instala una vez: " +
-                            "adb -s $serial push ${dir.resolve(CertificateAuthority.CERTIFICATE_FILE)} /sdcard/Download/ y sigue los pasos de docs/USO.md, «Red sin Chucker».",
+                            "adb -s ${shellQuote(serial)} push ${shellQuote(dir.resolve(CertificateAuthority.CERTIFICATE_FILE).toString())} /sdcard/Download/ y sigue los pasos de docs/USO.md, «Red sin Chucker».",
                     )
                 }
                 if (!emulator && hosts.isEmpty()) add("en un teléfono, el proxy solo lee los dominios de network.hosts, para no tocar tus otras apps: agrégalos en testigo.yaml.")

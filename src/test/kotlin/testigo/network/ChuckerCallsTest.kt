@@ -69,6 +69,7 @@ class ChuckerCallsTest {
             fun ok(text: String) = CommandResult(0, text, "")
             return when {
                 "date" in args -> ok(mapOf("+%s%3N" to "1700000005000", "+%z" to zone).getValue(args.last()))
+                args.last() == "get-current-user" -> ok("0")
                 args.last() == "id" -> ok("uid=10123")
                 args.last().endsWith("databases") -> ok(Files.list(device).use { files -> files.map { it.fileName.toString() }.toList() }.joinToString("\n"))
                 "stat" in args -> ok(args.filter { "databases/" in it }.map { device.resolve(it.substringAfterLast('/')) to it }.filter { it.first.exists() }

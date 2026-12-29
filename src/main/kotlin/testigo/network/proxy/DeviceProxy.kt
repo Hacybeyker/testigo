@@ -3,6 +3,7 @@ package testigo.network.proxy
 import testigo.TestigoException
 import testigo.process.Cleanup
 import testigo.process.CommandRunner
+import testigo.util.shellQuote
 import java.io.BufferedReader
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -61,7 +62,7 @@ internal class DeviceProxy(
         // Sin el script (un Android viejo no le avisa que su entrada se cerró), desde aquí.
         runCatching { runner.run(adb("shell", restore(before)), 15.seconds) }
         if (runCatching { current() }.getOrNull() == before) return null
-        return "el proxy del dispositivo no se pudo quitar: ejecuta adb -s $serial shell settings put global http_proxy :0"
+        return "el proxy del dispositivo no se pudo quitar: ejecuta adb -s ${shellQuote(serial)} shell settings put global http_proxy :0"
     }
 
     private fun close(process: Process) {
