@@ -4,10 +4,11 @@ import com.charleskorn.kaml.Yaml
 import com.charleskorn.kaml.YamlConfiguration
 import com.charleskorn.kaml.YamlException
 import testigo.TestigoException
+import testigo.util.readTextOrFail
+import testigo.util.resolvePath
 import kotlinx.serialization.SerializationException
 import java.nio.file.Path
 import kotlin.io.path.isRegularFile
-import kotlin.io.path.readText
 
 object ConfigLoader {
     // Estricto: una clave desconocida (por ejemplo, un typo como "netwrok") es un error, no se ignora en silencio.
@@ -19,14 +20,14 @@ object ConfigLoader {
      */
     fun load(explicit: Path?, cwd: Path): LoadedProject {
         val file = if (explicit != null) {
-            cwd.resolve(explicit).toAbsolutePath().normalize().also {
+            cwd.resolvePath(explicit).toAbsolutePath().also {
                 if (!it.isRegularFile()) throw TestigoException("No existe el archivo de configuración: $it")
             }
         } else {
             ProjectLocator.find(cwd) ?: return LoadedProject(ProjectConfig(), file = null, dir = cwd)
         }
 
-        val config = parse(file.readText(), file.toString())
+        val config = parse(file.readTextOrFail(), file.toString())
         ProjectValidator.validate(config, file.toString())
         return LoadedProject(config, file, file.parent)
     }

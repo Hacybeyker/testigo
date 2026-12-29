@@ -6,6 +6,8 @@ import testigo.artifact.ArtifactFormat
 import testigo.maestro.FlowDiscovery
 import testigo.maestro.FlowHeaderReader
 import testigo.util.displayFrom
+import testigo.util.readTextOrFail
+import testigo.util.resolvePath
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
@@ -149,11 +151,11 @@ class RunPlanner(
         val source: Source
         when {
             flag != null -> {
-                path = cwd.resolve(flag).normalize()
+                path = cwd.resolvePath(flag)
                 source = Source.FLAG
             }
             fromProject != null -> {
-                path = projectDir.resolve(fromProject).normalize()
+                path = projectDir.resolvePath(fromProject)
                 source = Source.PROJECT
             }
             else -> throw TestigoException(
@@ -167,14 +169,14 @@ class RunPlanner(
 
     private fun resolveFlowRoots(flags: List<Path>, fromProject: String?, project: LoadedProject): Resolved<List<Path>> =
         when {
-            flags.isNotEmpty() -> Resolved(flags.map { cwd.resolve(it).normalize() }, Source.FLAG)
-            fromProject != null -> Resolved(listOf(project.dir.resolve(fromProject).normalize()), Source.PROJECT)
+            flags.isNotEmpty() -> Resolved(flags.map { cwd.resolvePath(it) }, Source.FLAG)
+            fromProject != null -> Resolved(listOf(project.dir.resolvePath(fromProject)), Source.PROJECT)
             else -> Resolved(listOf(project.dir.resolve(ProjectConfig.DEFAULT_FLOWS).normalize()), Source.DEFAULT)
         }
 
     private fun resolveOut(flag: Path?, fromProject: String?, project: LoadedProject): Resolved<Path> = when {
-        flag != null -> Resolved(cwd.resolve(flag).normalize(), Source.FLAG)
-        fromProject != null -> Resolved(project.dir.resolve(fromProject).normalize(), Source.PROJECT)
+        flag != null -> Resolved(cwd.resolvePath(flag), Source.FLAG)
+        fromProject != null -> Resolved(project.dir.resolvePath(fromProject), Source.PROJECT)
         else -> Resolved(project.dir.resolve(EvidenceConfig.DEFAULT_DIR).normalize(), Source.DEFAULT)
     }
 
@@ -183,7 +185,7 @@ class RunPlanner(
         val file: Path?
         val source: Source?
         if (options.envFile != null) {
-            file = cwd.resolve(options.envFile).normalize()
+            file = cwd.resolvePath(options.envFile)
             source = Source.FLAG
             if (!file.isRegularFile()) throw TestigoException("No existe el archivo de variables: ${file.displayFrom(cwd)}")
         } else {

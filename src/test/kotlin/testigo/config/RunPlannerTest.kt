@@ -251,4 +251,17 @@ class RunPlannerTest {
         assertEquals(Resolved(true, Source.FLAG), plan.keepRaw)
         assertTrue(plan.warnings.any { it.contains("sin sanitizar") })
     }
+
+    @Test
+    fun `una ruta con tilde es la carpeta del usuario, en testigo yaml y en los flags`() {
+        val home = Path.of(System.getProperty("user.home"))
+        val config = ProjectConfig(app = AppConfig(artifact = "~/builds/app.apk"), evidence = EvidenceConfig(dir = "~/evidencia"))
+
+        val fromProject = plan(project = project(config))
+        assertEquals(home.resolve("builds/app.apk"), fromProject.artifact.value.path)
+        assertEquals(home.resolve("evidencia"), fromProject.out.value)
+        // --app=~/x: la terminal no expande el ~ que va pegado al signo igual.
+        assertEquals(home.resolve("x/app.apk"), plan(RunOptions(app = Path.of("~/x/app.apk"))).artifact.value.path)
+        assertEquals(suite.resolve("~raro.apk"), plan(RunOptions(app = Path.of("~raro.apk"))).artifact.value.path)
+    }
 }

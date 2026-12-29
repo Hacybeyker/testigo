@@ -20,6 +20,8 @@ import testigo.maestro.FlowDiscovery
 import testigo.maestro.FlowFile
 import testigo.maestro.FlowHeaderReader
 import testigo.util.displayFrom
+import testigo.util.resolvePath
+import testigo.util.resolveTyped
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -146,7 +148,7 @@ class InteractiveRun(
         if (project.file == null) return emptyList()
         val edits = mutableListOf<ConfigEdit>()
         answers.app?.takeIf { it.isRegularFile() }?.let { app ->
-            val configured = project.config.app.artifact?.let { project.dir.resolve(it).normalize() }
+            val configured = project.config.app.artifact?.let { project.dir.resolvePath(it) }
             if (configured != app.toAbsolutePath().normalize()) edits += ConfigEdit.artifact(ConfigPaths.relative(project.dir, app))
         }
         val current = project.config.defaults.profile ?: Profile.DEFAULT
@@ -199,7 +201,7 @@ class InteractiveRun(
     /** Vacío: todos los flows de la carpeta de `testigo.yaml`, igual que sin `--flows`. */
     private fun askFlows(project: LoadedProject): List<Path> {
         val folder = project.config.flows ?: ProjectConfig.DEFAULT_FLOWS
-        val root = project.dir.resolve(folder).normalize()
+        val root = project.dir.resolvePath(folder)
         val flows = FlowDiscovery.discover(listOf(root), headerReader).flows
             .sortedWith(compareBy<FlowFile>({ it.header.tags.firstOrNull() ?: "￿" }, { it.path.toString() }))
         if (flows.size <= 1) return emptyList()
@@ -222,14 +224,14 @@ class InteractiveRun(
      * null: la de `testigo.yaml`, porque no hay otra para elegir.
      */
     private fun askApp(project: LoadedProject): Path? {
-        val configured = project.config.app.artifact?.let { project.dir.resolve(it).normalize() }?.takeIf { it.isRegularFile() }
-        val outputs = outputsDir(configured ?: project.config.app.artifact?.let { project.dir.resolve(it).normalize() })
+        val configured = project.config.app.artifact?.let { project.dir.resolvePath(it) }?.takeIf { it.isRegularFile() }
+        val outputs = outputsDir(configured ?: project.config.app.artifact?.let { project.dir.resolvePath(it) })
         val others = builds(outputs).filter { it != configured }
         val candidates = listOfNotNull(configured) + others
         if (candidates.isEmpty()) {
             val why = project.config.app.artifact?.let { "no existe $it" } ?: "no hay app.artifact en testigo.yaml"
             val typed = asker.text("Ruta del APK o AAB ($why)") ?: throw Cancelled()
-            return cwd.resolve(typed).normalize().also { asker.answered("App", it.displayFrom(cwd)) }
+            return cwd.resolveTyped(typed).also { asker.answered("App", it.displayFrom(cwd)) }
         }
         if (candidates.size == 1) {
             val only = candidates.single()

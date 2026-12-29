@@ -1,10 +1,18 @@
 package testigo.util
 
+import testigo.TestigoException
+import java.io.IOException
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.FileSystemException
+import java.nio.file.FileSystemLoopException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.security.MessageDigest
 import kotlin.io.path.exists
 import kotlin.io.path.isSymbolicLink
+import kotlin.io.path.readText
 
 /** SHA-256 de un archivo, en hexadecimal y minúsculas. */
 fun Path.sha256(): String {
@@ -39,4 +47,21 @@ fun Path.tilde(home: Path): String {
         absolute.startsWith(base) -> "~/" + base.relativize(absolute).toString().replace('\\', '/')
         else -> absolute.toString()
     }
+}
+
+/** El motivo de un error de archivos, en español: el `message` de Java suele ser solo la ruta. */
+fun IOException.reason(): String = when (this) {
+    is AccessDeniedException -> "no tienes permiso (revisa los permisos o si es de solo lectura)"
+    is NoSuchFileException -> "no existe"
+    is FileAlreadyExistsException -> "ya existe y no es una carpeta"
+    is FileSystemLoopException -> "hay un enlace que apunta a una carpeta que lo contiene"
+    is FileSystemException -> reason ?: message ?: javaClass.simpleName
+    else -> message ?: javaClass.simpleName
+}
+
+/** El texto del archivo; si no se puede leer, un error con el nombre [shown] y el motivo, sin stacktrace. */
+fun Path.readTextOrFail(shown: String = toString()): String = try {
+    readText()
+} catch (e: IOException) {
+    throw TestigoException("No pude leer $shown: ${e.reason()}")
 }

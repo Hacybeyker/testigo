@@ -17,6 +17,7 @@ import testigo.config.NetworkMode
 import testigo.config.RunPlan
 import testigo.process.CommandRunner
 import testigo.util.displayFrom
+import testigo.util.resolvePath
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
@@ -95,7 +96,7 @@ class Preflight(
 
     private fun signing(plan: RunPlan): AabSigning? {
         val config = plan.project.config.app.signing ?: return null
-        val keystore = plan.project.dir.resolve(config.keystore).normalize()
+        val keystore = plan.project.dir.resolvePath(config.keystore)
         if (!keystore.exists()) throw TestigoException("No existe el keystore de app.signing: ${keystore.displayFrom(plan.cwd)}")
         val password = plan.env.values[config.passwordEnv] ?: System.getenv(config.passwordEnv)
             ?: throw TestigoException(

@@ -12,6 +12,8 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 
 - `install.sh` reintenta una descarga que se corta. Con el `curl` 8.14.1 de macOS no lo hacía: tomaba el archivo a medias por bueno y terminaba diciendo que el SHA-256 no coincidía, aunque lo que falló fue la conexión. Nunca llegó a instalarse un archivo incompleto.
 - `install.sh` ya no reemplaza un enlace `~/.local/bin/testigo` que no creó, tampoco si está roto (por ejemplo, si apunta a un disco sin montar): lo avisa, dice a dónde apunta y sugiere un comando que sí existe.
+- Una ruta con `~` funciona también donde la terminal no lo cambia por tu carpeta: en `testigo.yaml` (`app.artifact`, `flows`, `evidence.dir`), pegada al signo igual (`--app=~/app.apk`) y al escribirla cuando `testigo run` la pide. Ahí también acepta la ruta tal como queda al arrastrar el archivo a la terminal, con comillas o con `\ ` en los espacios.
+- Un `testigo.yaml`, un `.env.testigo` o una carpeta sin permiso de lectura termina con un mensaje claro, no con «Error inesperado del runner» y un stacktrace.
 
 ## 0.4.0 - 2026-11-09
 

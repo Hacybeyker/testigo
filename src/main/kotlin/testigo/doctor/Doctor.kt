@@ -33,6 +33,7 @@ import testigo.process.ProcessCommandRunner
 import testigo.setup.InstallKind
 import testigo.setup.Machine
 import testigo.util.displayFrom
+import testigo.util.resolvePath
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.deleteIfExists
@@ -335,7 +336,7 @@ class Doctor(
 
     private fun flows(project: LoadedProject): Check {
         val folder = project.config.flows ?: ProjectConfig.DEFAULT_FLOWS
-        val root = project.dir.resolve(folder).normalize()
+        val root = project.dir.resolvePath(folder)
         if (!root.isDirectory() && !root.isRegularFile()) {
             return Check("Flows", CheckStatus.FAIL, "no existe $folder", "Crea la carpeta o corrige flows en $configName.")
         }
@@ -376,7 +377,7 @@ class Doctor(
             "$configName no define app.artifact",
             "Defínelo o pasa --app a testigo run.",
         ) to null
-        val path = project.dir.resolve(configured).normalize()
+        val path = project.dir.resolvePath(configured)
         val format = ArtifactFormat.of(path.name)
             ?: return Check("Build", CheckStatus.FAIL, "app.artifact debe ser un .apk o un .aab: $configured") to null
         if (!path.isRegularFile()) {
@@ -419,7 +420,7 @@ class Doctor(
         if (app?.artifact?.format != ArtifactFormat.AAB) return null
         val signing = project.config.app.signing
         if (signing != null) {
-            val keystore = project.dir.resolve(signing.keystore).normalize()
+            val keystore = project.dir.resolvePath(signing.keystore)
             return if (keystore.isRegularFile()) {
                 Check("Firma", CheckStatus.OK, "app.signing · ${keystore.displayFrom(cwd)} (${signing.alias})")
             } else {
