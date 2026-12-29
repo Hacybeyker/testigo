@@ -18,6 +18,10 @@ class CommandRunnerTest {
             reason("adb: failed to install app.apk: Failure [INSTALL_FAILED_OLDER_SDK]\nError: otra cosa", stdout = "Performing Streamed Install"),
         )
         assertEquals("No key found with alias 'zz' in keystore.", reason("[BT:1.18.3] Error: No key found with alias 'zz' in keystore.\n\tat Main.main(Main.java:12)"))
+        assertEquals(
+            "java.io.FileNotFoundException: /x/debug.keystore (No space left on device)",
+            reason("Generating 2048-bit RSA key pair\n\tfor: CN=Android Debug, O=Android, C=US", stdout = "keytool error: java.io.FileNotFoundException: /x/debug.keystore (No space left on device)"),
+        )
         assertEquals("adb: device offline", reason("WARNING: algo\nadb: device offline\nPicked up JAVA_TOOL_OPTIONS: -Dx=y"))
         assertEquals("código 1", reason("\tat Main.main(Main.java:12)\n\t... 12 more"))
     }

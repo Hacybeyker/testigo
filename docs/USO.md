@@ -155,7 +155,7 @@ Termina con código 0 si `testigo` tiene lo que necesita y con 2 si algo falta o
 | Command-line tools | `dl.google.com/android/repository/` (build 15859902) | Fijado, el que publica developer.android.com. |
 | Platform-Tools, Build-Tools | `dl.google.com`, con `sdkmanager` | Lo verifica `sdkmanager`. |
 
-Lo que se descarga queda primero en una carpeta temporal junto a su destino; si la descarga falla, el SHA-256 no coincide o se corta con Ctrl+C, se borra.
+Lo que se descarga queda primero en una carpeta temporal junto a su destino; si la descarga falla, el SHA-256 no coincide o se corta con Ctrl+C, se borra. Antes de empezar mira si alcanza el espacio en el disco. Una descarga que se corta se reintenta dos veces, y una red que no responde durante 30 segundos cuenta como un corte; si no se puede, dice por qué (sin espacio, un certificado que `curl` no reconoce o la red).
 
 **Terminal.** Para zsh, bash y sh, `testigo setup` escribe `~/.testigo/env.sh` y agrega al perfil un bloque entre `# >>> testigo >>>` y `# <<< testigo <<<` que lo carga:
 

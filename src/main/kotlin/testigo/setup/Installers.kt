@@ -52,7 +52,7 @@ class MaestroInstaller(private val downloader: Fetcher, private val progress: (S
         val previous = jars(dir).any { it.name.startsWith("maestro-") }
         // bin/maestro carga todos los .jar de lib/: con otros ahí podría no arrancar.
         if (!previous && jars(dir).isNotEmpty()) throw TestigoException(foreign(dir, "lib/${jars(dir).first().name}"))
-        val download = Download(MaestroRelease.zipUrl(version), sha256(version), MaestroRelease.SIZE)
+        val download = Download(MaestroRelease.zipUrl(version), sha256(version), MaestroRelease.size(version), MaestroRelease.DISK)
         return withWorkDir(dir) { work ->
             progress("Descargando ${download.url}")
             val zip = work.resolve("maestro.zip")
@@ -110,6 +110,7 @@ class MaestroInstaller(private val downloader: Fetcher, private val progress: (S
 class AndroidSdkInstaller(
     private val downloader: Fetcher,
     private val shell: SetupShell,
+    private val terminal: Map<String, String> = System.getenv(),
     private val progress: (String) -> Unit = {},
 ) {
     fun install(root: Path, packages: List<String>, cmdlineTools: Download?, javaHome: Path) {
@@ -126,7 +127,7 @@ class AndroidSdkInstaller(
         }
         if (packages.isEmpty()) return
         progress("sdkmanager instala ${packages.joinToString(" y ")} en $root")
-        val code = shell.interactive(listOf(sdkmanager.toString(), "--sdk_root=$root") + packages, mapOf("JAVA_HOME" to javaHome.toString()))
+        val code = shell.interactive(listOf(sdkmanager.toString(), "--sdk_root=$root") + packages, mapOf("JAVA_HOME" to javaHome.toString()) + proxy())
         if (code != 0) {
             throw TestigoException(
                 "sdkmanager terminó con código $code. Si no aceptaste la licencia, vuelve a ejecutar testigo setup y acéptala: " +
@@ -141,6 +142,12 @@ class AndroidSdkInstaller(
             )
         }
     }
+
+    /** curl también lee el proxy en minúsculas; sdkmanager no, y sin él no llega a dl.google.com. */
+    private fun proxy(): Map<String, String> = listOf("HTTPS_PROXY", "HTTP_PROXY")
+        .filter { it !in terminal }
+        .mapNotNull { name -> terminal[name.lowercase()]?.let { name to it } }
+        .toMap()
 
     private fun installed(root: Path, name: String): Boolean {
         val dir = root.resolve(name.replace(';', '/'))

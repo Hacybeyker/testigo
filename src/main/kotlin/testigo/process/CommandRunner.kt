@@ -15,8 +15,8 @@ data class CommandResult(val exitCode: Int, val stdout: String, val stderr: Stri
     val output: String get() = listOf(stdout, stderr).filter { it.isNotBlank() }.joinToString("\n").trim()
 
     /**
-     * Por qué falló, en una línea. Android la escribe como `Failure [INSTALL_…]` y bundletool como `[BT:1.18.3] Error: …`, seguida
-     * de un stack trace: la última línea solo sirve si no hay una de esas.
+     * Por qué falló, en una línea. Android la escribe como `Failure [INSTALL_…]`, bundletool como `[BT:1.18.3] Error: …` y keytool
+     * como `keytool error: …`, seguidas de más líneas: la última solo sirve si no hay una de esas.
      */
     val reason: String
         get() {
@@ -28,7 +28,7 @@ data class CommandResult(val exitCode: Int, val stdout: String, val stderr: Stri
         }
 
     private companion object {
-        val ERROR_LINE = Regex("""^(?:\[BT:[^]]*] )?Error: (.+)$""")
+        val ERROR_LINE = Regex("""^(?:(?:\[BT:[^]]*] )?Error|keytool error): (.+)$""")
 
         /** Lo que Java agrega alrededor de la causa. */
         val NOISE = listOf("at ", "... ", "Caused by: ", "Picked up ", "WARNING: ")

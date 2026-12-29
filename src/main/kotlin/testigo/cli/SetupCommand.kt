@@ -196,7 +196,7 @@ class SetupFlow(
         val text = when (action) {
             is SetupAction.InstallMaestro -> {
                 val what = action.replaces?.let { "cambia $it por ${action.version}" } ?: action.version
-                "$what · descarga ${MaestroRelease.SIZE} de github.com a ${s.show(action.dir)}"
+                "$what · descarga ${MaestroRelease.size(action.version)?.let { "$it " }.orEmpty()}de github.com a ${s.show(action.dir)}"
             }
             is SetupAction.InstallAndroidSdk -> {
                 val from = action.cmdlineTools?.let { ", con sdkmanager (${it.size} de dl.google.com)" } ?: ", con el sdkmanager del SDK"
@@ -237,7 +237,7 @@ class SetupFlow(
         when (action) {
             is SetupAction.InstallMaestro -> {
                 add("Maestro ${action.version}")
-                add("  · descarga ${MaestroRelease.zipUrl(action.version)} (${MaestroRelease.SIZE})")
+                add("  · descarga ${MaestroRelease.zipUrl(action.version)}" + MaestroRelease.size(action.version)?.let { " ($it)" }.orEmpty())
                 val hash = if (MaestroRelease.pinnedSha256(action.version) != null) "fijado en testigo" else "del checksums_sha256.txt del mismo release"
                 add("  · verifica su SHA-256 ($hash) y deja bin/ y lib/ en ${s.show(action.dir)}")
             }

@@ -41,8 +41,8 @@ class ProcessSetupShell(private val runner: CommandRunner = ProcessCommandRunner
     override fun capture(command: List<String>, timeout: Duration): CommandResult = runner.run(command, timeout)
 }
 
-/** Un archivo para descargar, con el SHA-256 que tiene que tener. */
-data class Download(val url: String, val sha256: String, val size: String) {
+/** Un archivo para descargar, con el SHA-256 que tiene que tener. [disk]: los MB que hacen falta con lo que trae descomprimido. */
+data class Download(val url: String, val sha256: String, val size: String?, val disk: Long = 0) {
     val fileName: String get() = url.substringAfterLast('/')
 }
 
@@ -59,17 +59,21 @@ interface Fetcher {
  * Descarga con curl, que respeta el proxy de la terminal (`HTTPS_PROXY`), solo por HTTPS. El archivo se verifica
  * contra su SHA-256 antes de entregarlo: si no coincide, se borra sin usarlo.
  */
-class CurlFetcher(private val shell: SetupShell) : Fetcher {
+class CurlFetcher(
+    private val shell: SetupShell,
+    private val freeMegabytes: (Path) -> Long = { Files.getFileStore(it).usableSpace / 1_000_000 },
+    private val pause: () -> Unit = { Thread.sleep(2_000) },
+) : Fetcher {
 
     override fun fetch(download: Download, target: Path) {
         target.parent.createDirectories()
+        requireSpace(target.parent, download.disk)
         val partial = target.resolveSibling(target.fileName.toString() + ".part")
-        val code = shell.interactive(listOf("curl", "-fL", "--progress-bar", "--proto", "=https", "--tlsv1.2", "-o", partial.toString(), download.url))
+        val command = listOf("curl", "-fL", "--progress-bar", "--proto", "=https", "--tlsv1.2") + TIME_LIMITS + listOf("-o", partial.toString(), download.url)
+        val code = retrying { shell.interactive(command) }
         if (code != 0) {
             partial.deleteIfExists()
-            throw TestigoException(
-                "No pude descargar ${download.url} (curl terminó con código $code). Revisa la conexión o el proxy: curl usa HTTPS_PROXY.",
-            )
+            throw TestigoException("No pude descargar ${download.url} (curl terminó con código $code). ${explain(code, target.parent)}")
         }
         val actual = partial.sha256()
         if (!actual.equals(download.sha256, ignoreCase = true)) {
@@ -80,9 +84,48 @@ class CurlFetcher(private val shell: SetupShell) : Fetcher {
     }
 
     override fun text(url: String): String {
-        val result = shell.capture(listOf("curl", "-fsSL", "--proto", "=https", "--tlsv1.2", url))
-        if (!result.ok) throw TestigoException("No pude descargar $url: ${result.output.lines().firstOrNull().orEmpty()}")
-        return result.stdout
+        var text = ""
+        val code = retrying {
+            val result = shell.capture(listOf("curl", "-fsSL", "--proto", "=https", "--tlsv1.2") + TIME_LIMITS + url)
+            text = result.stdout
+            result.exitCode
+        }
+        if (code != 0) throw TestigoException("No pude descargar $url (curl terminó con código $code). ${explain(code, null)}")
+        return text
+    }
+
+    /** Un sistema de archivos que no sabe cuánto espacio queda dice 0, o falla: no por eso se deja de descargar. */
+    private fun requireSpace(dir: Path, needed: Long) {
+        val free = runCatching { freeMegabytes(dir) }.getOrDefault(0)
+        if (free in 1 until needed) {
+            throw TestigoException("Quedan $free MB en el disco de $dir y hacen falta unos $needed MB: libera espacio y vuelve a ejecutar testigo setup.")
+        }
+    }
+
+    private fun retrying(attempt: () -> Int): Int {
+        repeat(RETRIES) {
+            val code = attempt()
+            if (code == 0 || code == CANNOT_WRITE || code in UNKNOWN_CERTIFICATE) return code
+            pause()
+        }
+        return attempt()
+    }
+
+    private fun explain(code: Int, dir: Path?): String = when (code) {
+        CANNOT_WRITE -> "No pudo guardar el archivo: revisa si queda espacio en el disco y si puedes escribir en ${dir ?: "tu carpeta"}."
+        in UNKNOWN_CERTIFICATE ->
+            "No reconoce el certificado del servidor, y suele ser por el proxy de una empresa: pide el certificado a tu equipo de TI y apunta CURL_CA_BUNDLE a ese archivo."
+        TIMEOUT -> "La red dejó de responder: revisa la conexión o el proxy (curl usa HTTPS_PROXY) y vuelve a intentarlo."
+        else -> "Revisa la conexión o el proxy: curl usa HTTPS_PROXY."
+    }
+
+    private companion object {
+        /** Sin esto, curl espera para siempre a una red que deja de responder. Una descarga lenta no se corta. */
+        val TIME_LIMITS = listOf("--connect-timeout", "15", "--speed-limit", "1000", "--speed-time", "30")
+        const val RETRIES = 2
+        const val CANNOT_WRITE = 23
+        const val TIMEOUT = 28
+        val UNKNOWN_CERTIFICATE = setOf(60, 77)
     }
 }
 
