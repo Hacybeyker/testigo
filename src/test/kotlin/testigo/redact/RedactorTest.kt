@@ -5,10 +5,12 @@ import testigo.config.RedactPreset
 import testigo.util.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
@@ -176,5 +178,127 @@ class RedactorTest {
             scan.leaks,
         )
         assertEquals(listOf(Path.of("video.mp4")), scan.unscanned)
+    }
+
+    /** Enmascara [text], comprueba que ningún [secrets] quedó a la vista y que el leak scan está de acuerdo. */
+    private fun Redactor.hides(text: String, vararg secrets: String): String {
+        assertTrue(leaks(text).isNotEmpty(), "el leak scan lo ve sin enmascarar: $text")
+        val redacted = text(text)
+        secrets.forEach { assertFalse(redacted.contains(it), "queda «$it» en: $redacted") }
+        assertEquals(emptyList<Finding>(), leaks(redacted), redacted)
+        assertEquals(redacted, text(redacted), "una segunda pasada no cambia nada")
+        return redacted
+    }
+
+    @Test
+    fun `un header con nombre de clave declarada se enmascara, y el leak scan lo ve en un HAR`() {
+        listOf("apikey", "token", "Access-Token", "X-Api-Key").forEach { assertEquals("***", all.header(it, "opaco-de-sesion-77"), it) }
+        assertEquals("", all.header("token", ""))
+        assertEquals("https://app.example.com/cb?token=***&x=1", all.header("Location", "https://app.example.com/cb?token=abc&x=1"))
+
+        val har = """{"headers":[{"name":"apikey","value":"sbp_opaco_0123456789"},{"name":"Accept","value":"*/*"}]}"""
+        assertEquals(listOf(Finding(1, "clave apikey")), all.leaks(har))
+        assertEquals("""{"headers":[{"name":"apikey","value":"***"},{"name":"Accept","value":"*/*"}]}""", all.hides(har, "sbp_opaco"))
+    }
+
+    @Test
+    fun `en texto, el valor completo de una clave declarada en cada forma que toma en un log`() {
+        assertEquals("headers={Authorization=***, Accept=json}", all.hides("headers={Authorization=Bearer 0f8a9d8e, Accept=json}", "0f8a"))
+        assertEquals("token: ***", all.hides("token: Bearer 0f8a9d8e", "0f8a"))
+        assertEquals("""LoginRequest(user="qa", password="***")""", all.hides("""LoginRequest(user="qa", password="hunter2")""", "hunter2"))
+        assertEquals("Login(user=qa, password=***, remember=true)", all.hides("Login(user=qa, password=mi clave, Clave&2024x, remember=true)", "clave", "2024x"))
+        assertEquals("Login(document=***, user=qa)", all.hides("Login(document=Document(type=DNI, number=45678912), user=qa)", "45678912"))
+        assertEquals("password=***&x=1", all.hides("password=abc&x=1", "abc"))
+        assertEquals("user[password]=***&x=1", all.hides("user[password]=abc&x=1", "abc"))
+        assertEquals("Cookie: ***", all.hides("""Cookie: sid="abc"; refresh=xyz789""", "abc", "xyz789"))
+        assertEquals("""{"msg":"Cookie: ***","ok":""", all.hides("""{"msg":"Cookie: sid=abc; refresh=xyz","ok":""", "abc", "xyz"))
+    }
+
+    @Test
+    fun `en texto, un JSON de cualquier nivel de escape, con objetos y sin cerrar`() {
+        assertEquals("""D OkHttp: {"document":"***","ok":true}""", all.hides("""D OkHttp: {"document":{"number":"45678912","t":[1]},"ok":true}""", "45678912"))
+        assertEquals("""{"query":"mutation { login(password: \"***\") { id } }"}""", all.hides("""{"query":"mutation { login(password: \"hunter2\") { id } }"}""", "hunter2"))
+        assertEquals("""x {\\\"token\\\":\\\"***\\\",\\\"a\\\":1}""", all.hides("""x {\\\"token\\\":\\\"abc\\\",\\\"a\\\":1}""", "abc"))
+        assertEquals("""{"user":"qa","document":***""".replace("***", "\"***\""), all.hides("{\"user\":\"qa\",\"document\":{\n  \"number\": \"45678912\",\n--- Content truncated ---", "45678912"))
+        val cut = "12-28 10:00:00.000 1 1 D OkHttp: {\"refreshToken\":\"s3cr3tTok3n\n12-28 10:00:00.001 1 1 D Otro: listo"
+        assertEquals("12-28 10:00:00.000 1 1 D OkHttp: {\"refreshToken\":\"***\n12-28 10:00:00.001 1 1 D Otro: listo", all.hides(cut, "s3cr3t"))
+        val open = "12-28 10:00:00.000 1 1 D OkHttp: {\"document\":{\"number\":\"4567\n12-28 10:00:00.001 1 1 D Otro: listo"
+        assertTrue(all.hides(open, "4567").endsWith("D Otro: listo"), "un objeto sin cerrar no se lleva las líneas que siguen")
+    }
+
+    @Test
+    fun `en texto, multipart y XML`() {
+        val multipart = "--x\r\nContent-Disposition: form-data; name=\"password\"\r\nContent-Length: 7\r\n\r\nhunter2\r\n--x\r\nContent-Disposition: form-data; name=\"plan\"\r\n\r\nbasico\r\n--x--"
+        val redacted = all.hides(multipart, "hunter2")
+        assertTrue("\r\n\r\n***\r\n--x" in redacted && "basico" in redacted, redacted)
+        assertEquals("<s:login><s:password>***</s:password><plan>1</plan></s:login>", all.hides("<s:login><s:password>hunter2</s:password><plan>1</plan></s:login>", "hunter2"))
+    }
+
+    @Test
+    fun `lo que solo nombra una clave declarada no cambia`() {
+        listOf(
+            """Error: "Ingresa tu token:", "otro": 1""", "password:", "token = null", "tokenizer=abc", "el token vence hoy",
+            """<input type="password" name="password">""", "document.addEventListener('click')", """{"password":"","document":{},"pin":null}""",
+        ).forEach { text ->
+            assertEquals(text, all.text(text))
+            assertEquals(emptyList<Finding>(), all.leaks(text), text)
+        }
+    }
+
+    @Test
+    fun `una variable se enmascara tambien escapada en JSON, en HTML y en una URL`() {
+        val redactor = Redactor(RedactRules.NONE, mapOf("PASSWORD" to "Clave&1 \"x\"+ñ"))
+
+        assertEquals("<b>Input text ****</b>", redactor.hides("<b>Input text Clave&amp;1 &quot;x&quot;+ñ</b>", "Clave"))
+        assertEquals("<b>****</b>", redactor.hides("<b>Clave&#38;1 &#34;x&#x22;+&#241;</b>", "Clave"))
+        assertEquals("GET /a?p=****&z=1", redactor.hides("GET /a?p=Clave%261+%22x%22%2b%C3%B1&z=1", "Clave"))
+        assertEquals("GET /a?p=****&z=1", redactor.hides("GET /a?p=Clave%261%20%22x%22%2B%c3%b1&z=1", "Clave"))
+        assertEquals("""x {\"p\":\"****\"}""", redactor.hides("""x {\"p\":\"Clave\u00261 \\\"x\\\"+\u00F1\"}""", "Clave"))
+        assertEquals("""{"p":"a ****"}""", redactor.hides("""{"p":"a Clave\u00261 \"x\"\u002bñ"}""", "Clave"))
+    }
+
+    @Test
+    fun `una URL se revisa decodificada`() {
+        val redactor = Redactor(RedactRules.DEFAULT, mapOf("USUARIO" to "qa+1@test.com"))
+
+        assertEquals("https://a.com/users?username=****", redactor.url("https://a.com/users?username=qa%2B1%40test.com"))
+        assertEquals("https://a.com/u/***/x?lang=es#top", redactor.url("https://a.com/u/otro%40test.com/x?lang=es#top"))
+        val variables = redactor.url("https://a.com/graphql?variables=%7B%22password%22%3A%22hunter2%22%7D&op=Login")
+        assertFalse("hunter2" in variables, variables)
+        assertTrue(variables.endsWith("&op=Login") && "password" in variables, variables)
+        assertEquals("/a?user%5Bpassword%5D=***&x=%2F1", redactor.url("/a?user%5Bpassword%5D=abc&x=%2F1"))
+
+        // También en un log, donde la URL es parte de la línea.
+        redactor.hides("--> GET https://a.com/g?variables=%7B%22password%22%3A%22hunter2%22%7D&op=x http/1.1", "hunter2")
+        assertEquals("user%5Bpassword%5D=***&x=1", redactor.hides("user%5Bpassword%5D=hunter2&x=1", "hunter2"))
+        assertEquals("GET /a?q=50%25&t=a%20b", redactor.text("GET /a?q=50%25&t=a%20b"))
+        assertEquals("<i>{&quot;password&quot;:&quot;***&quot;}</i>", redactor.hides("<i>{&quot;password&quot;:&quot;hunter2&quot;}</i>", "hunter2"))
+    }
+
+    @Test
+    fun `una variable numerica no rompe un JSON ni destapa lo que se enmascara por clave`() {
+        val redactor = Redactor(RedactRules.DEFAULT, mapOf("PIN" to "1234", "CANTIDAD" to "600"))
+        val body = """{"pin":1234,"code":1234,"id":51234,"document":{"number":"45678912"},"nota":"pin 1234"}"""
+
+        assertEquals("""{"pin":"***","code":"****","id":51234,"document":"***","nota":"pin ****"}""", redactor.hides(body, "45678912"))
+        // Los números de un archivo de testigo o de Maestro son suyos: una duración, un código de estado.
+        val own = """{"flow_timeout_s": 600, "reason": "esperaba 1234"}"""
+        assertEquals("""{"flow_timeout_s": 600, "reason": "esperaba ****"}""", redactor.document(own))
+        assertEquals(emptyList<Finding>(), redactor.leaks(redactor.document(own)))
+        val calls = "1 llamadas · 0 con error\n#1  GET  200  600 ms  10:00:00.000\nhttps://a.com/x\n"
+        assertEquals(emptyList<Finding>(), redactor.leaks(calls))
+        assertEquals(listOf(Finding(3, "variable CANTIDAD")), redactor.leaks(calls.replace("/x", "/600")))
+    }
+
+    @Test
+    fun `un archivo grande no desborda la pila ni tarda de mas`() {
+        val html = "<input name=\"password\">\n" + "<div class=\"step\">Tap on \"Entrar\" (x=1, y=[2])</div>\n".repeat(60_000) + "<i>{&quot;token&quot;:&quot;abc&quot;}</i>\n"
+        val json = "[" + """{"text":"token=abc","bounds":[0,1]},""".repeat(20_000) + "{}]"
+
+        assertTimeoutPreemptively(Duration.ofSeconds(20)) {
+            assertTrue(all.text(html).endsWith("&quot;***&quot;}</i>\n"))
+            assertFalse("abc" in all.text(json))
+            assertEquals(emptyList<Finding>(), all.leaks(all.text(html)))
+        }
     }
 }

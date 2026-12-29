@@ -1,5 +1,9 @@
 package testigo.redact
 
+import testigo.util.Json
+import java.net.URLDecoder
+import java.net.URLEncoder
+
 /** Un hallazgo del leak scan dentro de un texto. Nunca incluye el valor encontrado. */
 data class Finding(val line: Int, val rule: String)
 
@@ -9,66 +13,147 @@ data class Finding(val line: Int, val rule: String)
  * 2. Los valores de las claves y headers declarados (presets y `testigo.yaml`) pasan a `***`.
  * 3. Los patrones activos (jwt, bearer, email, tarjeta…) pasan a `***`; de una tarjeta quedan los últimos 4 dígitos.
  * [leaks] vuelve a revisar un texto ya escrito: es el leak scan.
+ *
+ * Un JSON se sanitiza string por string: sigue siendo JSON válido, y lo que no cambia queda byte a byte.
  */
 class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
-    private val envValues: List<Pair<String, String>> = env.entries
-        // `true` o `null` no son secretos, y enmascararlos rompería cualquier JSON.
-        .filter { (_, value) -> value.length >= MIN_ENV_LENGTH && value.any { it != '*' } && value !in KeyValues.LITERALS }
-        .map { it.key to it.value }
-        .sortedByDescending { it.second.length }
+    private val env = EnvValues(env)
 
     /** false: no enmascara nada, la evidencia queda tal cual. */
-    val active: Boolean get() = rules != RedactRules.NONE || envValues.isNotEmpty()
+    val active: Boolean get() = rules != RedactRules.NONE || env.variables.isNotEmpty()
 
-    fun text(value: String): String {
-        val withoutEnv = maskEnv(value)
-        val keyed = apply(withoutEnv, KeyValues.find(withoutEnv, rules).filterNot { it.masked })
-        return TextPatterns.redact(keyed, rules.patterns)
-    }
-
-    /** Un header declarado se enmascara entero; los demás pasan por [text]. */
-    fun header(name: String, value: String): String =
-        if (RedactRules.normalize(name) in rules.headers) MASK else text(value)
-
-    fun maskEnv(value: String): String = envValues.fold(value) { acc, (_, secret) -> acc.replace(secret, ENV_MASK) }
+    /** Un texto de la app: un body, un log, un mensaje de error. */
+    fun text(value: String): String = redact(value, ownNumbers = false)
 
     /**
-     * Lo que quedó sin enmascarar en [text]: valores de variables, claves declaradas con su valor a la vista y los
-     * patrones activos más [RedactRules.ALWAYS_SCANNED].
+     * Un archivo que arma `testigo` o Maestro (`metadata.json`, `commands.json`). Sus números son duraciones, tamaños y
+     * códigos, no datos de la app: una variable `CANTIDAD=600` no los cambia.
+     */
+    fun document(value: String): String = redact(value, ownNumbers = true)
+
+    /** Una URL, o su path: cada parte se revisa decodificada (`qa%40test.com`, `?variables=%7B%22password%22…`). */
+    fun url(value: String): String {
+        if (!active) return value
+        val masked = text(value)
+        val path = masked.substringBefore('?').split('/').joinToString("/") { part -> decoded(part, plus = false)?.let(::changed)?.let(::encode) ?: part }
+        if ('?' !in masked) return path
+        val fragment = masked.substringAfter('?').indexOf('#').let { if (it < 0) "" else masked.substringAfter('?').substring(it) }
+        return path + "?" + masked.substringAfter('?').removeSuffix(fragment).split('&').joinToString("&", transform = ::parameter) + fragment
+    }
+
+    private fun parameter(pair: String): String {
+        val name = pair.substringBefore('=')
+        val value = decoded(pair.substringAfter('=', ""), plus = true) ?: return pair
+        val key = KeyValues.normalizeField(decoded(name, plus = true) ?: name)
+        return when {
+            key in rules.keys && !KeyValues.isMasked(value) && value !in KeyValues.LITERALS -> "$name=" + KeyValues.mask(key, value, rules)
+            else -> changed(value)?.let { "$name=" + encode(it) } ?: pair
+        }
+    }
+
+    private fun changed(value: String): String? = text(value).takeIf { it != value }
+
+    private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8)
+
+    /** null si no está bien codificado. En el path, un `+` es un `+`. */
+    private fun decoded(value: String, plus: Boolean): String? =
+        runCatching { URLDecoder.decode(if (plus) value else value.replace("+", "%2B"), Charsets.UTF_8) }.getOrNull()
+
+    /** Un header con nombre de clave declarada (`Authorization`, `apikey`, `token`) se enmascara entero; los demás se revisan. */
+    fun header(name: String, value: String): String = when {
+        value.isEmpty() -> value
+        RedactRules.normalize(name) in rules.keys -> MASK
+        URL_START.containsMatchIn(value) -> url(value)
+        else -> text(value)
+    }
+
+    private fun redact(value: String, ownNumbers: Boolean): String {
+        if (!active) return value
+        val parts = JsonParts.of(value, rules) ?: return plain(value)
+        return apply(value, parts.mapNotNull { edit(it, ownNumbers) })
+    }
+
+    private fun edit(part: JsonPart, ownNumbers: Boolean): Edit? = when (part) {
+        is JsonPart.Declared -> part.hit.takeIf { !it.masked }?.let { Edit(it.start, it.end, it.replacement) }
+        is JsonPart.Text -> {
+            val masked = if (part.isKey) TextPatterns.redact(env.mask(part.content), rules.patterns) else text(part.content)
+            if (masked == part.content) null else Edit(part.start, part.end, Json.quote(masked))
+        }
+        is JsonPart.Number -> {
+            val variable = !ownNumbers && env.variables.any { it.value == part.raw }
+            val masked = if (variable) ENV_MASK else TextPatterns.redact(part.raw, rules.patterns)
+            if (masked == part.raw) null else Edit(part.start, part.end, Json.quote(masked))
+        }
+    }
+
+    private fun plain(value: String): String {
+        val withoutEnv = PARAMETER.replace(env.mask(value)) { if ('%' in it.value) parameter(it.value) else it.value }
+        val hits = TextKeys.find(withoutEnv, rules).filterNot { it.masked }
+        return TextPatterns.redact(apply(withoutEnv, hits.map { Edit(it.start, it.end, it.replacement) }), rules.patterns)
+    }
+
+    /**
+     * Lo que quedó sin enmascarar en [text], un archivo de la evidencia: valores de variables, claves declaradas con su valor
+     * a la vista y los patrones activos más [RedactRules.ALWAYS_SCANNED].
      */
     fun leaks(text: String): List<Finding> {
         val lines = LineIndex(text)
-        val findings = mutableListOf<Finding>()
-        envValues.forEach { (key, secret) ->
-            var i = text.indexOf(secret)
-            while (i >= 0) {
-                findings += Finding(lines.of(i), "variable $key")
-                i = text.indexOf(secret, i + secret.length)
+        return scan(text, ownNumbers = true).map { (position, rule) -> Finding(lines.of(position), rule) }.distinct().sortedBy { it.line }
+    }
+
+    /** Dónde empieza cada hallazgo y su regla; el de un string de un JSON, donde empieza el string. */
+    private fun scan(text: String, ownNumbers: Boolean): List<Pair<Int, String>> {
+        val parts = JsonParts.of(text, rules) ?: return scanPlain(text)
+        return parts.flatMap { part ->
+            when (part) {
+                is JsonPart.Declared -> if (part.hit.masked) emptyList() else listOf(part.start to "clave ${part.hit.key}")
+                is JsonPart.Text -> scan(part.content, ownNumbers = false).map { part.start to it.second }
+                is JsonPart.Number -> {
+                    val variables = if (ownNumbers) emptyList() else env.variables.filter { it.value == part.raw }
+                    variables.map { part.start to "variable ${it.name}" } + patterns(part.raw).map { part.start to it.second }
+                }
             }
         }
-        KeyValues.find(text, rules).filterNot { it.masked }.forEach { findings += Finding(lines.of(it.start), "clave ${it.key}") }
-        TextPatterns.find(text, rules.patterns + RedactRules.ALWAYS_SCANNED).forEach { (start, pattern) ->
-            findings += Finding(lines.of(start), pattern.label)
-        }
-        return findings.distinct().sortedBy { it.line }
     }
+
+    private fun scanPlain(text: String): List<Pair<Int, String>> =
+        env.variables.flatMap { variable ->
+            variable.pattern.findAll(text).map { it.range.first }
+                .filterNot { variable.numeric && inCallLine(text, it) }
+                .map { it to "variable ${variable.name}" }.toList()
+        } + PARAMETER.findAll(text).filter { '%' in it.value && parameter(it.value) != it.value }.map { it.range.first to "parámetro ${it.groupValues[1]}" } +
+            TextKeys.find(text, rules).filterNot { it.masked }.map { it.start to "clave ${it.key}" } + patterns(text)
+
+    /** `#3  GET  200  114 ms` de `network.txt`: ese 200 lo escribió testigo, no es el valor de una variable `CANTIDAD=200`. */
+    private fun inCallLine(text: String, position: Int): Boolean {
+        val line = text.lastIndexOf('\n', position - 1) + 1
+        return CALL_LINE.matchesAt(text, line)
+    }
+
+    private fun patterns(text: String): List<Pair<Int, String>> =
+        TextPatterns.find(text, rules.patterns + RedactRules.ALWAYS_SCANNED).map { (start, pattern) -> start to pattern.label }
+
+    private class Edit(val start: Int, val end: Int, val replacement: String)
 
     companion object {
         const val MASK = "***"
         const val ENV_MASK = "****"
-        private const val MIN_ENV_LENGTH = 3
+        private val CALL_LINE = Regex("""#\d+  \S+  |\d+ llamadas · """)
+        /** `clave=valor` de una URL o de un formulario: con un `%` hay que mirarlo decodificado. */
+        private val PARAMETER = Regex("""(?<![\w%.\-])([\w.\-\[\]%]+)=[^\s&"'<>#,;(){}]+""")
+        private val URL_START = Regex("""^(?:https?:/)?/""")
 
         /** Sin sanitizar: todo queda tal como salió de la app, Maestro y Chucker. */
         val NONE = Redactor(RedactRules.NONE)
 
-        internal fun apply(text: String, hits: List<KeyHit>): String {
-            if (hits.isEmpty()) return text
+        private fun apply(text: String, edits: List<Edit>): String {
+            if (edits.isEmpty()) return text
             val out = StringBuilder(text.length)
             var last = 0
-            hits.sortedBy { it.start }.forEach { hit ->
-                if (hit.start < last) return@forEach
-                out.append(text, last, hit.start).append(hit.replacement)
-                last = hit.end
+            edits.sortedBy { it.start }.forEach { edit ->
+                if (edit.start < last) return@forEach
+                out.append(text, last, edit.start).append(edit.replacement)
+                last = edit.end
             }
             return out.append(text, last, text.length).toString()
         }
@@ -97,7 +182,7 @@ internal object TextPatterns {
         TextPattern.BEARER to Regex("""(?i)\b(bearer)([ \t]+)[A-Za-z0-9._~+/-]{20,}=*"""),
         TextPattern.JWT to Regex("""(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*"""),
         TextPattern.EMAIL to Regex(
-            """(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![A-Za-z0-9-])""",
+            """(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![A-Za-z0-9-])""",
         ),
         // Seguidos (13 a 19 dígitos), en grupos de 4 (4111 1111 1111 1111) o como Amex (3782 822463 10005).
         TextPattern.CARD to Regex(

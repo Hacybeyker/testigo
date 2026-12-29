@@ -48,8 +48,9 @@ data class ChuckerTransaction(
      * resumen) sale de aquí. Los bodies binarios no se escriben, así que se descartan.
      */
     fun redacted(redactor: Redactor): ChuckerTransaction = copy(
-        url = url?.let(redactor::text),
-        path = path?.let(redactor::text),
+        url = url?.let(redactor::url),
+        host = host?.let(redactor::text),
+        path = path?.let(redactor::url),
         requestHeaders = requestHeaders.map { Header(it.name, redactor.header(it.name, it.value)) },
         requestBody = if (requestBodyEncoded) null else requestBody?.let(redactor::text),
         responseMessage = responseMessage?.let(redactor::text),

@@ -43,7 +43,7 @@ object RunReport {
     fun write(result: RunResult, context: RunContext, cwd: Path, redactor: Redactor): RunReportFiles {
         val summary = result.dir.resolve("summary.md").also { it.writeText(redactor.text(summary(result, context, cwd))) }
         val metadata = result.dir.resolve("metadata.json")
-            .also { it.writeText(redactor.text(Json.write(metadata(result, context, cwd)))) }
+            .also { it.writeText(redactor.document(Json.write(metadata(result, context, cwd)))) }
         val junit = if (context.ci) result.dir.resolve("junit.xml").also { it.writeText(redactor.text(junit(result))) } else null
         return RunReportFiles(summary, metadata, junit)
     }

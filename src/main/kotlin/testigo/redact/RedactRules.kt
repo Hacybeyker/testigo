@@ -72,7 +72,7 @@ object RedactPresets {
     private val BASE = Preset(
         headers = listOf("Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie", "X-Api-Key", "X-Auth-Token"),
         keys = listOf(
-            "password", "passwd", "pin", "otp", "token", "accessToken", "refreshToken", "idToken", "authToken",
+            "password", "passwd", "newPassword", "oldPassword", "currentPassword", "confirmPassword", "passwordConfirmation", "pin", "otp", "token", "accessToken", "refreshToken", "idToken", "authToken",
             "sessionToken", "secret", "clientSecret", "apiKey",
         ),
         patterns = listOf(TextPattern.PRIVATE_KEY, TextPattern.BEARER, TextPattern.JWT),

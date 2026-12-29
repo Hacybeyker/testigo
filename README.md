@@ -8,7 +8,7 @@ Los unit tests pasan, pero la app falla en el dispositivo: un request mal armado
 
 - **Evidencia completa por flow:** video, requests y responses (desde [Chucker](https://github.com/ChuckerTeam/chucker)), logcat, crashes y el reporte paso a paso de Maestro, también cuando el flow falla.
 - **Sin tocar la app:** los tests viven fuera del repo de la app y prueban el binario tal como se entrega, con Views o Compose. Sirve para cualquier app: lo propio de cada una está en su `testigo.yaml` y sus flows, no en el runner.
-- **Replicable en el backend:** por defecto guarda los requests exactos, con tokens y bodies. Para compartir la evidencia, `--redact` enmascara tokens, claves y datos personales, y revisa que no quede ninguno.
+- **Replicable en el backend:** por defecto guarda los requests exactos, con tokens y bodies. Para compartir la evidencia, `--redact` enmascara tokens, claves y datos personales, y vuelve a revisar lo escrito.
 - **Local-only:** Maestro corre sin analytics ni servicios en la nube, y una corrida se bloquea si un flow usa comandos de IA, `http` hacia afuera o credenciales escritas.
 - **Repetible y para el equipo:** una línea para instalarlo y actualizarlo, `testigo setup` para preparar la máquina sin root, `testigo init` para crear la suite, la versión de Maestro fijada, `testigo doctor` para revisar todo, un comando equivalente para repetir cada corrida y `junit.xml` para CI.
 
@@ -149,7 +149,7 @@ Cada valor sale, en este orden, del flag, del perfil, de `testigo.yaml` o del va
 | `--env` | `CLAVE=VALOR`, repetible | — | Una variable para los flows (`${CLAVE}`). Gana sobre `.env.testigo`. |
 | `--env-file` | ruta | `.env.testigo`, si existe | El archivo de variables, como los usuarios de prueba. |
 | `--out` | carpeta | `evidence.dir`; si no, `evidence/` | Dónde se guarda la evidencia. |
-| `--redact` / `--no-redact` | — | `redact.enabled`; si no, apagado | Enmascara tokens, claves y datos personales, y revisa que no quede ninguno. |
+| `--redact` / `--no-redact` | — | `redact.enabled`; si no, apagado | Enmascara tokens, claves y datos personales, y vuelve a revisar lo escrito. |
 | `--keep-raw` | — | `evidence.keep_raw`; si no, apagado | Conserva los datos sin procesar en `raw/`. Solo para depurar. |
 | `--repeat` | 1 a 20 | 1 | Corre los flows esas veces, en rondas, y dice cuáles son estables y cuáles fallan solo a veces. |
 | `--flow-timeout` | 30 a 3600 (s) | `defaults.flow_timeout_s`; si no, 600 | Tiempo máximo de cada flow: pasado, corta Maestro y el flow falla. |
