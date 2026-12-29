@@ -568,4 +568,15 @@ class FlowExecutorTest {
         assertTrue(result.aborted!!.contains("adb logcat no terminó en 30s"), result.aborted)
         assertEquals(ExitCode.ENVIRONMENT, result.exitCode)
     }
+
+    @Test
+    fun `dos flows nunca comparten carpeta, aunque el disco no distinga mayusculas o un nombre ya traiga el sufijo`() {
+        fun names(vararg names: String) = FlowExecutor.uniqueNames(names.map { FlowFile(Path.of("$it.yaml"), FlowHeader(name = it)) })
+
+        assertEquals(listOf("Login", "login-2"), names("Login", "login"))
+        assertEquals(listOf("a", "a-2", "a-2-2"), names("a", "a", "a-2"))
+        assertEquals(listOf("a-2", "a", "a-3"), names("a-2", "a", "a"))
+        assertEquals(listOf("a", "a-2", "a-3"), names("a", "a", "a"))
+        assertEquals(listOf("flow", "summary.md-2"), names("..", "summary.md"), "ni salen de la carpeta de la corrida ni pisan sus archivos")
+    }
 }
