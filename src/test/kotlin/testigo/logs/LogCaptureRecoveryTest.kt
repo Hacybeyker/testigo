@@ -85,7 +85,12 @@ class LogCaptureRecoveryTest {
      * y sale solo.
      */
     private fun fakeLogcat(serial: String = "NJ4"): Process =
-        ProcessBuilder("sh", "-c", "read x", "adb", "-s", serial, "logcat").start().also { processes += it }
+        ProcessBuilder("sh", "-c", "read x", "adb", "-s", serial, "logcat").start().also { process ->
+            processes += process
+            // Recién lanzado, el sistema todavía muestra los argumentos del proceso que lo creó.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (process.info().arguments().orElse(emptyArray()).lastOrNull() != "logcat" && System.nanoTime() < deadline) Thread.sleep(10)
+        }
 
     private fun sleeper(): Process = ProcessBuilder("sleep", "60").start().also { processes += it }
 
