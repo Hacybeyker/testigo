@@ -71,6 +71,7 @@ class LastStepTest {
         assertEquals("se quedó en el paso «Input text \${PASSWORD}»", describe("Input text clave-secreta RUNNING", env = env))
         assertEquals("se quedó en el paso «Input text \${CLAVE}»", describe("Input text uno\ndos RUNNING", env = mapOf("CLAVE" to "uno\r\ndos")))
         assertEquals("se quedó en el paso «Tap on \"Paso 1\"»", describe("Tap on \"Paso 1\" RUNNING", env = env))
+        assertEquals("se quedó en el paso «Input text \${CLAVE}»", describe("Input text uno\${x}dos RUNNING", env = mapOf("CLAVE" to "uno\\\${x}dos")), "como lo deja Maestro")
     }
 
     @Test

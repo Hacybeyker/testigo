@@ -383,6 +383,16 @@ class RedactorTest {
     }
 
     @Test
+    fun `una variable con una expresion escapada se busca tambien como llega al flow`() {
+        val redactor = Redactor(RedactRules.NONE, mapOf("PASSWORD" to "clave\\\${x}secreta"))
+        for (text in listOf("clave\\\${x}secreta", "clave\${x}secreta")) {
+            assertEquals(1, redactor.leaks("Input text $text").size, text)
+            assertEquals("Input text ****", redactor.text("Input text $text"), text)
+            assertEquals("""{"text":"****"}""", redactor.text("""{"text":${Json.quote(text)}}"""), text)
+        }
+    }
+
+    @Test
     fun `una URL se revisa decodificada`() {
         val redactor = Redactor(RedactRules.DEFAULT, mapOf("USUARIO" to "qa+1@test.com"))
 

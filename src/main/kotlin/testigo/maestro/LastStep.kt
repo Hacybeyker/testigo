@@ -1,5 +1,6 @@
 package testigo.maestro
 
+import testigo.redact.EnvValues
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -55,7 +56,7 @@ internal object LastStep {
     /** `Input text ${PASSWORD}` y no la contraseña: Maestro anota el valor, y este texto va a la consola y al resumen. */
     private fun withoutValues(step: String, env: Map<String, String>): String =
         env.entries.filter { it.value.length >= MIN_VALUE }.sortedByDescending { it.value.length }
-            .fold(step) { text, (name, value) -> text.replace(value.replace("\r\n", "\n"), "\${$name}") }
+            .fold(step) { text, (name, value) -> EnvValues.forms(value.replace("\r\n", "\n")).fold(text) { masked, form -> masked.replace(form, "\${$name}") } }
 
     private fun oneLine(step: String): String = step.lines().joinToString(" ") { it.trim() }
 

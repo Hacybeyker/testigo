@@ -17,6 +17,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Dependencias al día: Kotlin 2.5.0, Clikt 5.2.1, kotlinx.serialization 1.13.0 y sqlite-jdbc 3.55.0.0.
 - El preset `base` de `--redact` suma `newPassword`, `oldPassword`, `currentPassword`, `confirmPassword` y `passwordConfirmation`.
 - Volver a una versión que ya está en la máquina, o repetir la línea de `install.sh`, ya no la descarga otra vez: funciona también sin red.
+- El plan de `run` y `testigo doctor` avisan si el valor de una variable trae un `${…}`: Maestro lo ejecuta y al flow no llega ese texto.
 
 ### Corregido
 
