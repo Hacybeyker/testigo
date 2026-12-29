@@ -57,9 +57,9 @@ curl -fsSL https://raw.githubusercontent.com/Hacybeyker/testigo/HEAD/install.sh 
 
 ```
 Descargando testigo-0.4.0.tar.gz de github.com/Hacybeyker/testigo…
-✔ testigo 0.3.0 en ~/.testigo/cli/0.3.0
+✔ testigo 0.4.0 en ~/.testigo/cli/0.4.0
 ✔ ~/.local/bin/testigo → ~/.testigo/cli/current/bin/testigo
-✔ testigo version 0.3.0
+✔ testigo version 0.4.0
   ~/.local/bin no está en tu PATH: testigo setup lo resuelve.
 
 Siguiente: ~/.local/bin/testigo setup

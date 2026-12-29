@@ -12,6 +12,22 @@ ok()   { printf '  \342\234\223 %s\n' "$1"; }
 fail() { printf '  \342\234\227 %s\n      -> %s\n' "$1" "$2"; missing=$((missing + 1)); }
 warn() { printf '  ! %s\n      -> %s\n' "$1" "$2"; warnings=$((warnings + 1)); }
 
+# Cómo instalar Java y dónde va la configuración de la terminal, según el sistema.
+if [ "$(uname -s)" = Darwin ]; then
+  install_java="brew install --cask temurin@21"
+  java_home="export JAVA_HOME=\"\$(/usr/libexec/java_home -v 21)\""
+  sdk="\$HOME/Library/Android/sdk"
+else
+  install_java="instala un JDK 21 con el gestor de paquetes de tu sistema (en Debian y Ubuntu: openjdk-21-jdk)"
+  java_home="export JAVA_HOME=<carpeta del JDK 21>"
+  sdk="\$HOME/Android/Sdk"
+fi
+case "${SHELL:-}" in
+  */zsh) profile=".zshrc" ;;
+  */fish) profile=".config/fish/config.fish (con set -gx)" ;;
+  *) profile=".bashrc" ;;
+esac
+
 echo "Compilar y dry-run"
 
 if command -v java >/dev/null 2>&1; then
@@ -20,16 +36,16 @@ if command -v java >/dev/null 2>&1; then
   if [ "${major:-0}" -ge 17 ] 2>/dev/null; then
     ok "Java $version"
   else
-    fail "Java $version: se necesita 17 o superior" "brew install --cask temurin@21"
+    fail "Java $version: se necesita 17 o superior" "$install_java"
   fi
 else
-  fail "Java no está instalado" "brew install --cask temurin@21"
+  fail "Java no está instalado" "$install_java"
 fi
 
 if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
   ok "JAVA_HOME=$JAVA_HOME"
 else
-  warn "JAVA_HOME no está definido" "agrega a ~/.zshrc: export JAVA_HOME=\"\$(/usr/libexec/java_home -v 21)\""
+  warn "JAVA_HOME no está definido" "agrega a ~/$profile: $java_home"
 fi
 
 echo
@@ -38,18 +54,24 @@ echo "Ejecutar flows"
 if [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME" ]; then
   ok "ANDROID_HOME=$ANDROID_HOME"
 else
-  fail "ANDROID_HOME no está definido o no existe" "agrega a ~/.zshrc: export ANDROID_HOME=\"\$HOME/Library/Android/sdk\""
+  fail "ANDROID_HOME no está definido o no existe" "agrega a ~/$profile: export ANDROID_HOME=\"$sdk\""
+fi
+
+# Como testigo, que usa el del SDK aunque no esté en el PATH.
+if ! command -v adb >/dev/null 2>&1 && [ -x "${ANDROID_HOME:-}/platform-tools/adb" ]; then
+  PATH="$PATH:$ANDROID_HOME/platform-tools"
 fi
 
 if command -v adb >/dev/null 2>&1; then
   ok "adb $(adb version 2>/dev/null | awk 'NR == 1 { print $NF }')"
 else
-  fail "adb no está en el PATH" "instala Platform-Tools en el SDK Manager y agrega \$ANDROID_HOME/platform-tools al PATH"
+  fail "adb no está en el PATH ni en \$ANDROID_HOME/platform-tools" "instala Platform-Tools en el SDK Manager"
 fi
 
 aapt2=""
 if [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/build-tools" ]; then
-  latest=$(ls "$ANDROID_HOME/build-tools" 2>/dev/null | tail -n 1)
+  # La más nueva por número: por nombre, 9.0.0 iría después de 35.0.0.
+  latest=$(ls "$ANDROID_HOME/build-tools" 2>/dev/null | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
   [ -n "$latest" ] && [ -x "$ANDROID_HOME/build-tools/$latest/aapt2" ] && aapt2="$ANDROID_HOME/build-tools/$latest/aapt2"
 fi
 if [ -n "$aapt2" ]; then
