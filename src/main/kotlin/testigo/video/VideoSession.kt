@@ -9,6 +9,7 @@ import java.nio.file.Path
 import java.util.UUID
 import kotlin.concurrent.thread
 import kotlin.io.path.deleteIfExists
+import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.writeText
 
 data class VideoOutcome(val files: List<Path>, val note: String?)
@@ -43,11 +44,13 @@ class VideoSession(private val recorder: Recorder, flow: FlowFile, appId: String
         }
         // Responde enseguida y para en segundo plano: cerrar el .mp4 puede tardar más que el timeout de Maestro.
         server.createContext("/stop") { exchange ->
-            respond(exchange) { stopper = thread(name = "testigo-stop-recording") { recorder.stop() } }
+            respond(exchange) { stopper = thread(name = "testigo-stop-recording") { stopRecording() } }
         }
         server.start()
         val base = "http://127.0.0.1:${server.address.port}"
-        wrapper = flow.path.resolveSibling(".testigo-video-${flow.path.fileName}")
+        // Con el pid: dos corridas a la vez sobre la misma suite (una por dispositivo) no se pisan el wrapper.
+        deleteStale(flow.path)
+        wrapper = flow.path.resolveSibling("$PREFIX${ProcessHandle.current().pid()}-${flow.path.fileName}")
         wrapper.writeText(
             VideoWrapper.content(
                 appId = flow.header.appId ?: appId,
@@ -70,9 +73,31 @@ class VideoSession(private val recorder: Recorder, flow: FlowFile, appId: String
         if (!started) {
             return VideoOutcome(emptyList(), error?.let { "no se grabó video: $it" } ?: "no se grabó video: el flow no llegó a empezar")
         }
-        recorder.stop()
+        stopRecording()
         val files = recorder.pull(dir)
-        return VideoOutcome(files, if (files.isEmpty()) "no se pudo traer el video del dispositivo" else null)
+        return VideoOutcome(files, recorder.problem ?: error ?: "no se pudo traer el video del dispositivo".takeIf { files.isEmpty() })
+    }
+
+    /** Si adb no contesta al parar, igual se intenta traer lo grabado: el error queda para la nota. */
+    private fun stopRecording() = try {
+        recorder.stop()
+    } catch (e: Exception) {
+        error = "no se pudo cerrar el video: ${e.message}"
+    }
+
+    /** El wrapper de una corrida que murió sin borrarlo (`kill -9`). El de una que sigue en marcha no se toca. */
+    private fun deleteStale(flow: Path) {
+        val name = Regex(Regex.escape(PREFIX) + """(\d+)-""" + Regex.escape(flow.fileName.toString()))
+        val _ = runCatching {
+            flow.parent.listDirectoryEntries("$PREFIX*").forEach { file ->
+                val owner = name.matchEntire(file.fileName.toString())?.groupValues?.get(1)?.toLongOrNull() ?: return@forEach
+                if (ProcessHandle.of(owner).map { it.isAlive }.orElse(false) == false) file.deleteIfExists()
+            }
+        }
+    }
+
+    private companion object {
+        const val PREFIX = ".testigo-video-"
     }
 
     override fun close() {

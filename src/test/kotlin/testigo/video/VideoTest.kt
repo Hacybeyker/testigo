@@ -8,6 +8,7 @@ import testigo.process.CommandResult
 import testigo.process.CommandRunner
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -190,5 +191,70 @@ class VideoTest {
         } finally {
             connection.disconnect()
         }
+    }
+
+    /** adb que no puede traer el segmento [failing]; los demás, sí. */
+    private class PartialAdb(private val failing: Int) : CommandRunner {
+        val removed = mutableListOf<String>()
+
+        override fun run(command: List<String>, timeout: Duration): CommandResult {
+            val args = command.drop(3)
+            if (args.first() == "pull") {
+                if (args[1].endsWith("-$failing.mp4")) return CommandResult(1, "", "adb: error: failed to copy")
+                Path.of(args[2]).writeText("mp4")
+            }
+            if (args.take(2) == listOf("shell", "rm")) removed += args.drop(3)
+            return CommandResult(0, "", "")
+        }
+    }
+
+    @Test
+    fun `una parte que no se pudo traer se avisa y no se borra del dispositivo`() {
+        val adb = PartialAdb(failing = 2)
+        val recorder = ScreenRecorder(
+            adb = Path.of("/sdk/platform-tools/adb"), serial = "emulator-5554", bitrateMbps = 4, runner = adb,
+            minSegment = 100.milliseconds, tail = Duration.ZERO, settle = Duration.ZERO,
+            startProcess = { ProcessBuilder("sleep", "0.3").start() },
+        )
+        recorder.start()
+        Thread.sleep(800)
+        recorder.stop()
+        val videos = recorder.pull(tmp).map { it.fileName.toString() }
+
+        assertTrue("video-1.mp4" in videos && "video-2.mp4" !in videos, videos.toString())
+        assertTrue(recorder.problem!!.contains("no se pudo traer video-2.mp4: sigue en el dispositivo, en /sdcard/testigo-video-"), recorder.problem)
+        assertEquals(videos.size, adb.removed.size)
+        assertFalse(adb.removed.any { it.endsWith("-2.mp4") }, adb.removed.toString())
+    }
+
+    @Test
+    fun `si screenrecord deja de grabar antes que el flow, el video queda marcado como incompleto`() {
+        val recorder = ScreenRecorder(
+            adb = Path.of("/sdk/platform-tools/adb"), serial = "emulator-5554", bitrateMbps = 4, runner = FakeAdb(),
+            tail = Duration.ZERO, settle = Duration.ZERO, startProcess = { ProcessBuilder("sleep", "0.2").start() },
+        )
+        recorder.start()
+        assertNull(recorder.problem)
+        Thread.sleep(600)
+        recorder.stop()
+
+        assertEquals(listOf("video.mp4"), recorder.pull(tmp).map { it.fileName.toString() })
+        assertTrue(recorder.problem!!.contains("el video está incompleto"), recorder.problem)
+    }
+
+    @Test
+    fun `cada corrida tiene su wrapper y borra solo los de corridas que ya no existen`() {
+        val flow = tmp.resolve("abrir_app.yaml").also { it.writeText("appId: com.empresa.app\n---\n- launchApp\n") }
+        val dead = ProcessBuilder("true").start().also { it.waitFor() }.pid()
+        val alive = ProcessHandle.current().parent().get().pid()
+        val stale = tmp.resolve(".testigo-video-$dead-abrir_app.yaml").also { it.writeText("viejo") }
+        val other = tmp.resolve(".testigo-video-$alive-abrir_app.yaml").also { it.writeText("de otra corrida en marcha") }
+
+        VideoSession(FakeRecorder(), FlowFile(flow, FlowHeader()), "com.empresa.app").use { session ->
+            assertFalse(stale.exists())
+            assertEquals("de otra corrida en marcha", other.readText())
+            assertEquals(".testigo-video-${ProcessHandle.current().pid()}-abrir_app.yaml", session.wrapper.fileName.toString())
+        }
+        assertTrue(other.exists())
     }
 }

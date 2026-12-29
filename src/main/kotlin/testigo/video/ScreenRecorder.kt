@@ -21,8 +21,11 @@ interface Recorder {
     /** Termina la grabación. Se puede llamar más de una vez. */
     fun stop()
 
-    /** Trae los videos a [dir] y los borra del dispositivo. */
+    /** Trae los videos a [dir] y borra del dispositivo los que trajo. */
     fun pull(dir: Path): List<Path>
+
+    /** Qué le falta al video: dejó de grabar antes que el flow, o una parte no se pudo traer. null si está completo. */
+    val problem: String? get() = null
 }
 
 /**
@@ -60,6 +63,9 @@ class ScreenRecorder(
     private var stopping = false
     private var stopped = false
     private val pointerKey = Any()
+    private val problems = mutableListOf<String>()
+
+    override val problem: String? get() = synchronized(lock) { problems.joinToString("; ") }.ifEmpty { null }
 
     override fun start() {
         val first = synchronized(lock) {
@@ -69,7 +75,7 @@ class ScreenRecorder(
         // Si la corrida se corta, el video de la app no debe quedar en el almacenamiento del dispositivo.
         Cleanup.register(this) {
             stop(flush = false)
-            deleteFromDevice()
+            deleteFromDevice(synchronized(lock) { segments.toList() })
         }
         waitUntilRecording(first)
         watcher = thread(isDaemon = true, name = "testigo-screenrecord") { keepRecording() }
@@ -95,15 +101,24 @@ class ScreenRecorder(
     override fun pull(dir: Path): List<Path> {
         val remotes = synchronized(lock) { segments.toList() }
         if (remotes.isEmpty()) return emptyList()
+        // Se borra del dispositivo solo lo que ya está aquí: lo que no se pudo copiar es la única copia.
+        val pulled = mutableListOf<String>()
         val videos = remotes.mapIndexedNotNull { index, remote ->
             val local = dir.resolve(if (remotes.size == 1) "video.mp4" else "video-${index + 1}.mp4")
-            val result = runner.run(listOf(adb.toString(), "-s", serial, "pull", remote, local.toString()), 5.minutes)
-            local.takeIf { result.ok && it.exists() }
+            val copied = try {
+                runner.run(listOf(adb.toString(), "-s", serial, "pull", remote, local.toString()), 5.minutes).ok && local.exists()
+            } catch (_: TestigoException) {
+                false
+            }
+            if (copied) pulled += remote else problems("no se pudo traer ${local.fileName}: sigue en el dispositivo, en $remote")
+            local.takeIf { copied }
         }
-        deleteFromDevice()
+        val _ = runCatching { deleteFromDevice(pulled) }
         Cleanup.unregister(this)
         return videos
     }
+
+    private fun problems(message: String) = synchronized(lock) { problems += message }
 
     /**
      * Graba [tail] más y cambia la pantalla [FLUSH_CYCLES] veces con la barra de "Ubicación del puntero" (un ajuste de
@@ -132,8 +147,7 @@ class ScreenRecorder(
         if (duration.isPositive()) Thread.sleep(duration.inWholeMilliseconds)
     }
 
-    private fun deleteFromDevice() {
-        val remotes = synchronized(lock) { segments.toList() }
+    private fun deleteFromDevice(remotes: List<String>) {
         if (remotes.isNotEmpty()) runner.run(listOf(adb.toString(), "-s", serial, "shell", "rm", "-f") + remotes, 30.seconds)
     }
 
@@ -146,7 +160,10 @@ class ScreenRecorder(
             synchronized(lock) {
                 if (stopping) return
                 // Si screenrecord terminó enseguida, no es el límite de tiempo sino un error: no se reintenta.
-                if (System.nanoTime() - startedAt < minSegment.inWholeNanoseconds) return
+                if (System.nanoTime() - startedAt < minSegment.inWholeNanoseconds) {
+                    problems("el video está incompleto: screenrecord dejó de grabar antes de que terminara el flow")
+                    return
+                }
                 launchSegment()
             }
         }
