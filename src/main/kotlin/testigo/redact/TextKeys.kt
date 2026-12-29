@@ -36,6 +36,9 @@ internal object TextKeys {
     /** Unas comillas simples al final de la línea; con una `\`, la de un comando que sigue en la otra. */
     private val LAST_QUOTE: Pattern = Pattern.compile("""[)\]},;: \t]*\\?(?:[\r\n]|\z)""")
 
+    /** En un string de JSON, el final de la línea va escrito `\r\n`. */
+    private val ESCAPED_NEWLINE: Pattern = Pattern.compile("""(?:\\++r)?\\++n""")
+
     /** `</i>`, `<br/>`, `<a href=…`. */
     private val TAG: Pattern = Pattern.compile("""</?\p{L}[$LETTERS:.\-]*(?:\s|/?>)|<!--""")
 
@@ -404,6 +407,7 @@ internal object TextKeys {
             while (e < text.length && text[e] != '\n' && text[e] != '\r') {
                 if (closesString(e) && looksAt(if (text[e] == '"') AFTER_STRING else LAST_QUOTE, e + 1)) break
                 if (text[e] == '&' && separator == '=' && looksAt(NEXT_PAIR, e)) break
+                if (text[e] == '\\' && looksAt(ESCAPED_NEWLINE, e)) break
                 e++
             }
             return hit(e, null)

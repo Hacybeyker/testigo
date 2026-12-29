@@ -6,7 +6,16 @@ import testigo.util.Json
  * Valor de una clave declarada dentro de un texto. [start]..[end] es el valor tal como está escrito (con sus
  * comillas) y [replacement] lo que va en su lugar. [masked]: ya estaba enmascarado.
  */
-internal data class KeyHit(val start: Int, val end: Int, val key: String, val replacement: String, val masked: Boolean)
+internal data class KeyHit(val start: Int, val end: Int, val key: String, val replacement: String, val masked: Boolean) {
+    /** Solo el valor, sin las comillas que lo rodean en [text]: en un texto codificado, ellas también lo están. */
+    fun inside(text: String): PatternHit {
+        val mask = replacement.trim { it in "\\\"'&;#" || it.isLetter() }
+        val (open, close) = replacement.substringBefore(mask) to replacement.substringAfter(mask)
+        val from = if (text.startsWith(open, start)) start + open.length else start
+        val to = if (close.isNotEmpty() && text.startsWith(close, end - close.length)) end - close.length else end
+        return PatternHit(from, maxOf(from, to), mask)
+    }
+}
 
 internal object KeyValues {
     private val MASKED = Regex("""\*{3,}\d{0,4}""")

@@ -62,8 +62,11 @@ internal object TextPatterns {
 
     private fun isUpper(text: String, index: Int) = index < text.length && text[index] in 'A'..'Z'
 
+    /** org.json y PHP escriben `/` como `\/`. */
+    private const val BEARER_CHAR = """(?:[A-Za-z0-9._~+/-]|\\{1,7}/)"""
+
     /** Uno de menos de 20 caracteres tiene que llevar un número: `bearer token` es solo una frase. */
-    private val BEARER = Regex("""(?i)\bbearer[ \t]+((?=[A-Za-z0-9._~+/-]*[0-9])[A-Za-z0-9._~+/-]{6,}+=*|[A-Za-z0-9._~+/-]{20,}+=*)""")
+    private val BEARER = Regex("""(?i)\bbearer[ \t]+((?=[A-Za-z0-9._~+/-]*[0-9])$BEARER_CHAR{6,}+=*|$BEARER_CHAR{20,}+=*)""")
 
     /** Entero, cortado antes de la firma, sin firma o cifrado (JWE: cinco partes, y la segunda vacía con `alg: dir`). */
     private val JWT = Regex(
@@ -111,6 +114,8 @@ internal object TextPatterns {
             val index = text.indexOf(at, from).takeIf { it >= 0 } ?: return found
             var start = index
             while (start > from && (text[start - 1].isLetterOrDigit() || text[start - 1] in "._%+-")) start--
+            // La `n` de un salto de línea escapado: `\nqa@test.com`.
+            if (start in 1..<index - 1 && text[start - 1] == '\\' && text[start] in "nrt") start++
             from = index + at.length
             val written = if (start < index) DOMAIN.matchAt(text, from)?.value else null
             if (written == null || CAMEL_CASE.containsMatchIn(written)) continue

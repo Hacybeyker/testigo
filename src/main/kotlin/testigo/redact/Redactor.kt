@@ -170,7 +170,29 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         val withoutParameters = withoutParameters(apply(masked, encodedJson(masked)))
         val withoutEnv = apply(withoutParameters, LogBlocks.find(withoutParameters, rules).map { Edit(it.start, it.end, it.replacement) })
         val hits = TextKeys.find(withoutEnv, rules).filterNot { it.masked }
-        return TextPatterns.redact(apply(withoutEnv, hits.map { Edit(it.start, it.end, it.replacement) }), rules.patterns - CARDS)
+        val visible = TextPatterns.redact(apply(withoutEnv, hits.map { Edit(it.start, it.end, it.replacement) }), rules.patterns - CARDS)
+        return apply(visible, encodedValues(visible, rules.patterns).map { it.first })
+    }
+
+    /** Lo que solo se ve decodificando su línea (`token\\u003dabc`), con lo que va en su lugar y su regla. */
+    private fun encodedValues(text: String, patterns: Set<TextPattern>): List<Pair<Edit, String>> {
+        val found = mutableListOf<Pair<Edit, String>>()
+        var mark = text.indexOfAny(MARKS)
+        while (mark >= 0) {
+            val start = text.lastIndexOf('\n', mark) + 1
+            val end = text.indexOf('\n', mark).let { if (it < 0) text.length else it }
+            Decoded.of(text.substring(start, end))?.let { line ->
+                fun add(from: Int, to: Int, mask: String, rule: String) {
+                    val written = line.written(from, to)
+                    found += Edit(start + written.first, start + written.last + 1, mask) to rule
+                }
+                env.variables.forEach { variable -> variable.pattern.findAll(line.text).forEach { add(it.range.first, it.range.last + 1, ENV_MASK, "variable ${variable.name}") } }
+                TextKeys.find(line.text, rules).filterNot { it.masked }.forEach { hit -> hit.inside(line.text).let { add(it.start, it.end, it.replacement, "clave ${hit.key}") } }
+                TextPattern.entries.filter { it in patterns }.forEach { pattern -> TextPatterns.find(line.text, pattern).forEach { add(it.start, it.end, it.replacement, pattern.label) } }
+            }
+            mark = text.indexOfAny(MARKS, end)
+        }
+        return found
     }
 
     /**
@@ -212,7 +234,8 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         } + encodedParameters(text).filter { (_, pair) -> parameter(pair) != pair }.map { (start, pair) -> start to "parámetro ${pair.substringBefore('=')}" } +
             encodedJson(text).map { it.start to "JSON codificado" } +
             TextKeys.find(text, rules).filterNot { it.masked }.map { it.start to "clave ${it.key}" } +
-            LogBlocks.find(text, rules).filter { it.first }.map { it.start to "clave ${it.key}" } + patterns(text)
+            LogBlocks.find(text, rules).filter { it.first }.map { it.start to "clave ${it.key}" } + patterns(text) +
+            encodedValues(text, rules.patterns + RedactRules.ALWAYS_SCANNED).map { (edit, rule) -> edit.start to rule }
 
     /**
      * `#3  GET  200  114 ms` o `Response headers` de `network.txt`: eso lo escribió testigo, no es el valor de una variable
@@ -263,6 +286,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         /** Un string cortado y ya enmascarado: lo que sigue es de la URL. */
         private const val MASKED_STRING = "%22$MASK"
         private val CARDS = setOf(TextPattern.CARD)
+        private val MARKS = Decoded.MARKS.toCharArray()
 
         /** De esos, los que `URLEncoder` sí codifica. */
         private const val LITERALS = ":,;@/${'$'}!'(){}[]|^`\\$URL_PARTS"
