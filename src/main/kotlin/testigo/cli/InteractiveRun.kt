@@ -156,6 +156,10 @@ class InteractiveRun(
         return edits
     }
 
+    /** Lo elegido que `--save` no puede guardar, con el motivo. */
+    fun unsaveable(answers: RunOptions, project: LoadedProject): List<String> =
+        if (profileOf(answers, project) == null) listOf("la captura: ningún perfil tiene esa combinación") else emptyList()
+
     /** true: guardar. null: el usuario canceló. */
     fun askSave(edits: List<ConfigEdit>, file: String): Boolean? {
         val choices = listOf(Choice("Sí, guardar " + edits.joinToString(" · ")), Choice("No, solo para esta corrida"))

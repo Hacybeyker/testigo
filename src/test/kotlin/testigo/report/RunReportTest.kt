@@ -217,6 +217,19 @@ class RunReportTest {
     }
 
     @Test
+    fun `si no entran todas las alertas nombra el archivo que si se escribio`() {
+        val alerts = Array(30) { NetworkSummary.Alert("GET", "api.qa.example.com", "/v1/recurso$it", 500, 90, error = true, slow = false) }
+        fun summary(outcome: NetworkOutcome): String {
+            val run = result().copy(flows = listOf(flow("muchas", FlowStatus.PASSED, outcome)))
+            return RunReport.summary(run, context(), tmp)
+        }
+
+        val dir = tmp.resolve("evidence/run/muchas")
+        assertTrue("más en `../run/muchas/network.har`" in summary(network(*alerts).copy(har = dir.resolve("network.har"))))
+        assertTrue("más en `../run/muchas/network.txt`" in summary(network(*alerts).copy(text = dir.resolve("network.txt"), har = dir.resolve("network.har"))))
+    }
+
+    @Test
     fun `metadata trae app, dispositivo, git, flows con alertas y estado de la evidencia`() {
         val metadata = Json.parse(Json.write(RunReport.metadata(result(sanitized = true), context(), tmp))) as Map<*, *>
 

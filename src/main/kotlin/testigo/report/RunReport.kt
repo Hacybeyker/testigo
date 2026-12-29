@@ -111,7 +111,9 @@ object RunReport {
             }
             if (groups.size > MAX_ALERTS_PER_FLOW) {
                 appendLine()
-                val network = result.dir.relativize(flow.dir.resolve("network.txt")).toString().replace('\\', '/')
+                // Con --network-format har no hay network.txt.
+                val name = (flow.network?.text ?: flow.network?.har)?.fileName?.toString() ?: "network.txt"
+                val network = result.dir.relativize(flow.dir.resolve(name)).toString().replace('\\', '/')
                 appendLine("… y ${groups.size - MAX_ALERTS_PER_FLOW} más en `$network`.")
             }
         }

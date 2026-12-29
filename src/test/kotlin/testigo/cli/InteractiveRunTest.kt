@@ -237,6 +237,8 @@ class InteractiveRunTest {
         // Una captura que no es la de ningún perfil (video sin logs) no se guarda; una app que no existe tampoco.
         val odd = RunOptions(app = tmp.resolve("no-existe.apk"), record = true, network = NetworkMode.NONE, logs = false)
         assertEquals(emptyList<String>(), questions.saveable(odd, noApp).map { it.toString() })
+        assertEquals(listOf("la captura: ningún perfil tiene esa combinación"), questions.unsaveable(odd, noApp))
+        assertEquals(emptyList<String>(), questions.unsaveable(chosen, noApp))
         assertEquals(emptyList<String>(), questions.saveable(chosen, noApp.copy(file = null)).map { it.toString() }, "sin testigo.yaml no hay dónde")
 
         val asker = FakeAsker(one = { _, choices, _ ->

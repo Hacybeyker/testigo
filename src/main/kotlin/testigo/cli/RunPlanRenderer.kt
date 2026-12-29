@@ -3,6 +3,7 @@ package testigo.cli
 import testigo.config.NetworkMode
 import testigo.config.Profile
 import testigo.config.RedactConfig
+import testigo.config.Resolved
 import testigo.config.RunPlan
 import testigo.config.Source
 import testigo.policy.PolicyReport
@@ -30,7 +31,7 @@ object RunPlanRenderer {
                 "${plan.artifact.value.path.displayFrom(cwd)} (${plan.artifact.value.format.label})",
                 plan.artifact.source,
             ),
-            Row("Video", if (plan.record.value) "sí · ${plan.videoBitrate.value} Mbps" else "no", plan.record.source),
+            Row("Video", if (plan.record.value) "sí · ${plan.videoBitrate.value} Mbps${ownSource(plan.videoBitrate, plan.record)}" else "no", plan.record.source),
             Row("Red", networkLabel(plan), plan.network.source),
             Row("Logs", yesNo(plan.logs.value), plan.logs.source),
             Row("Dispositivo", plan.device.value ?: "automático (el único conectado)", plan.device.source),
@@ -126,8 +127,12 @@ object RunPlanRenderer {
     private fun sourceLabel(source: Source, profile: Profile): String =
         if (source == Source.PROFILE) "perfil ${profile.cliName}" else source.label
 
+    /** De dónde salió [detail], si no es de donde salió el resto de la fila. Por defecto no se dice: es lo normal. */
+    private fun ownSource(detail: Resolved<*>, row: Resolved<*>): String =
+        if (detail.source == row.source || detail.source == Source.DEFAULT) "" else " (${detail.source.label})"
+
     private fun networkLabel(plan: RunPlan): String = when (plan.network.value) {
-        NetworkMode.CHUCKER -> "chucker · ${plan.networkFormat.value.label}"
+        NetworkMode.CHUCKER -> "chucker · ${plan.networkFormat.value.label}${ownSource(plan.networkFormat, plan.network)}"
         NetworkMode.NONE -> "no"
     }
 

@@ -2,6 +2,7 @@ package testigo.cli
 
 import testigo.config.AppConfig
 import testigo.config.LoadedProject
+import testigo.config.NetworkFormat
 import testigo.config.NetworkMode
 import testigo.config.Profile
 import testigo.config.ProjectConfig
@@ -9,6 +10,8 @@ import testigo.config.RunOptions
 import testigo.config.RunPlanner
 import testigo.maestro.FlowHeader
 import testigo.maestro.FlowHeaderReader
+import testigo.policy.LintResult
+import testigo.policy.PolicyReport
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -57,6 +60,20 @@ class EquivalentCommandTest {
     }
 
     @Test
+    fun `el plan dice de donde sale la calidad del video y el formato de red si no es de donde sale su fila`() {
+        fun plan(options: RunOptions): String {
+            val project = LoadedProject(ProjectConfig(app = AppConfig(artifact = "build/app.apk")), tmp.resolve("testigo.yaml"), tmp)
+            return RunPlanRenderer.render(RunPlanner(tmp, reader).plan(options, project), dryRun = true, policy = PolicyReport(LintResult(emptyList(), emptyList()), emptyList()))
+        }
+
+        val flags = plan(RunOptions(profile = Profile.EVIDENCIA, videoBitrate = 8, networkFormat = NetworkFormat.HAR))
+        assertTrue(Regex("Video +sí · 8 Mbps \\(flag\\) +\\[perfil evidencia]").containsMatchIn(flags), flags)
+        assertTrue(Regex("Red +chucker · .+ \\(flag\\) +\\[perfil evidencia]").containsMatchIn(flags), flags)
+        val defaults = plan(RunOptions(profile = Profile.EVIDENCIA))
+        assertTrue(Regex("Video +sí · 4 Mbps +\\[perfil evidencia]").containsMatchIn(defaults), defaults)
+    }
+
+    @Test
     fun `incluye --flow-timeout solo si vino por flag`() {
         assertFalse(build(RunOptions()).contains("--flow-timeout"))
         assertTrue(build(RunOptions(flowTimeout = 120)).endsWith("--flow-timeout 120"), build(RunOptions(flowTimeout = 120)))
@@ -93,6 +110,7 @@ class EquivalentCommandTest {
     @Test
     fun `entrecomilla argumentos con espacios o comillas`() {
         assertEquals("build/app.apk", EquivalentCommand.shellQuote("build/app.apk"))
+        assertEquals(listOf("'=login'", "A=b"), listOf("=login", "A=b").map(EquivalentCommand::shellQuote), "zsh expande un = inicial")
         assertEquals("'mi app/app.apk'", EquivalentCommand.shellQuote("mi app/app.apk"))
         assertEquals("'it'\\''s'", EquivalentCommand.shellQuote("it's"))
     }

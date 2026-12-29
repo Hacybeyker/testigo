@@ -13,7 +13,8 @@ import testigo.util.displayFrom
  * Nunca incluye valores de `--env`: suelen ser credenciales.
  */
 object EquivalentCommand {
-    private val SAFE = Regex("[A-Za-z0-9_./:=,@%+-]+")
+    /** Sin `=` al inicio: zsh cambia `=login` por la ruta de ese programa. */
+    private val SAFE = Regex("[A-Za-z0-9_./:,@%+-][A-Za-z0-9_./:=,@%+-]*")
 
     fun build(plan: RunPlan): String {
         val cwd = plan.cwd
