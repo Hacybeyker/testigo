@@ -140,8 +140,11 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         const val MASK = "***"
         const val ENV_MASK = "****"
         private val CALL_LINE = Regex("""#\d+  \S+  |\d+ llamadas · """)
-        /** `clave=valor` de una URL o de un formulario: con un `%` hay que mirarlo decodificado. */
-        private val PARAMETER = Regex("""(?<![\w%.\-\[\]])([\w.\-\[\]%]+)=[^\s&"<>#]+""")
+        /**
+         * `clave=valor` de una URL o de un formulario: con un `%` hay que mirarlo decodificado. Un `;` o una `,` seguidos de
+         * otra `clave=` separan: juntos, un espacio decodificado cortaría el valor de la segunda.
+         */
+        private val PARAMETER = Regex("""(?<![\w%.\-\[\]])([\w.\-\[\]%]+)=(?:[^\s&"<>#;,]|[;,](?![\w.%\[\]\-]+=))+""")
         private val ENCODED = Regex("(?:%[0-9A-Fa-f]{2})+")
         private val URL_START = Regex("""^(?:https?:/)?/""")
 
