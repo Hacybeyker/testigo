@@ -201,7 +201,7 @@ object RunReport {
             )
         },
         "device" to context.device.let {
-            linkedMapOf("serial" to it.serial, "model" to it.model, "android" to it.androidRelease, "sdk" to it.sdk)
+            linkedMapOf("serial" to it.serial, "model" to it.model, "android" to it.androidRelease, "sdk" to it.sdk, "user" to it.user)
         },
         "tools" to linkedMapOf(
             "runner" to BuildInfo.VERSION,

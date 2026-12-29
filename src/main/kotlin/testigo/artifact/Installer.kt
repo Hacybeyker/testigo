@@ -97,7 +97,7 @@ class Installer(
     fun ensureInstalled(device: DeviceInfo, app: ArtifactInfo): InstallOutcome {
         val serial = device.serial
         val packageName = app.packageName
-        val before = adb.installedPackage(serial, packageName)
+        val before = adb.installedPackage(serial, packageName, device.user)
         val record = state.get(serial, packageName)
         // De un mismo AAB salen APKs distintos si cambia la firma, el idioma o la pantalla del dispositivo.
         val split = if (app.artifact.format == ArtifactFormat.AAB) splits(device, app) else null
@@ -128,8 +128,8 @@ class Installer(
             throw TestigoException("No se pudo instalar ${app.artifact.path.fileName} en $serial: $reason")
         }
 
-        val after = adb.installedPackage(serial, packageName)
-            ?: throw TestigoException("La instalación terminó, pero $packageName no aparece en $serial.")
+        val after = adb.installedPackage(serial, packageName, device.user)
+            ?: throw TestigoException("La instalación terminó, pero $packageName no aparece en ${device.label}.")
         state.put(serial, packageName, InstallState.Record(build, after.lastUpdateTime.orEmpty()))
         return outcome
     }

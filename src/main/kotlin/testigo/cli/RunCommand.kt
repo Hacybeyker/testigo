@@ -333,7 +333,7 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
                 ScreenRecorder.deleteLeftover(preflight.adb, preflight.device.serial, ProcessCommandRunner(), remote)
             },
             staleLogs = { logCapture(preflight.device.serial).closeStale() },
-            guard = AdbDeviceGuard(Adb(preflight.adb, ProcessCommandRunner()), preflight.device.serial, preflight.app.packageName, preflight.device.sdk),
+            guard = AdbDeviceGuard(Adb(preflight.adb, ProcessCommandRunner()), preflight.device.serial, preflight.app.packageName, preflight.device.sdk, preflight.device.user),
             screenshot = Screenshot(preflight.adb, preflight.device.serial)::take,
             progress = { echo("  $it") },
         ).run(

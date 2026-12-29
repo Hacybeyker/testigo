@@ -61,6 +61,7 @@ class DoctorTest {
         var pageSize = "4096"
         var adbVersion: CommandResult = ok("Android Debug Bridge version 1.0.41\nVersion 36.0.0-13206524\nInstalled as /sdk/platform-tools/adb\n")
         var aapt2Version: CommandResult = ok("Android Asset Packaging Tool (aapt) 2.19-13193326\n")
+        var user = 0
         var health = "/dev/block/dm-44 6082144 848196 5091736 15% /data\n1800000\n  mStayOn=false\n"
         val commands = mutableListOf<List<String>>()
 
@@ -92,20 +93,21 @@ class DoctorTest {
             "version" -> adbVersion
             "devices" -> ok(devices)
             "shell" -> when (val shell = args[1]) {
-                "getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.version.sdk" -> ok("2201117TG\n13\n33\n")
+                "getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.version.sdk; am get-current-user" -> ok("2201117TG\n13\n33\n$user\n")
+                "am get-current-user" -> ok("$user\n")
                 "dumpsys package $pkg" -> if (installed) {
                     ok("Packages:\n  Package [$pkg] (abc):\n    userId=10234\n    versionCode=70 minSdk=24\n    versionName=7.0.0-qa\n")
                 } else {
                     ok("Unable to find package: $pkg\n")
                 }
-                "run-as $pkg id" -> runAs
+                "run-as $pkg id", "run-as $pkg --user 10 id" -> runAs
                 "id -u; getprop ro.kernel.qemu; getprop ro.boot.qemu; getprop ro.hardware" -> ok((if (root) "0" else "2000") + "\n\n$qemu\nqcom\n")
                 "id -u" -> ok(if (root) "0\n" else "2000\n")
                 "getprop ro.miui.ui.version.name; getprop ro.mi.os.version.name; getprop persist.security.adbinstall" ->
                     ok("$miui\n$hyperOs\n$adbInstall\n")
                 "df -k /data; settings get system screen_off_timeout; dumpsys power | grep mStayOn=" -> ok(health)
                 "getconf PAGE_SIZE; getprop ro.product.cpu.abi" -> ok("$pageSize\narm64-v8a\n")
-                "run-as $pkg ls databases", "ls /data/data/$pkg/databases" -> if (databasesError.isEmpty()) ok(databases) else CommandResult(1, "", databasesError)
+                "run-as $pkg ls databases", "run-as $pkg --user 10 ls databases", "ls /data/data/$pkg/databases" -> if (databasesError.isEmpty()) ok(databases) else CommandResult(1, "", databasesError)
                 else -> error("shell inesperado: $shell")
             }
             else -> error("adb inesperado: $args")
@@ -508,6 +510,17 @@ class DoctorTest {
         assertTrue(unknown.detail.endsWith("no pude saber si «Instalar vía USB» está activado"), unknown.detail)
 
         assertTrue(doctor().sections.flatMap { it.checks }.none { it.name == "Xiaomi" })
+    }
+
+    @Test
+    fun `con otro usuario en pantalla revisa la app y la base de ese usuario`() {
+        val tools = FakeTools().apply { user = 10 }
+
+        val report = doctor(tools)
+
+        assertTrue(report.check("Conectado").detail.endsWith("· usuario 10"), report.check("Conectado").detail)
+        assertEquals(CheckStatus.OK, report.check("run-as").status)
+        assertTrue(tools.commands.none { it.last().startsWith("run-as $pkg id") }, "nada se lee del usuario principal")
     }
 
     @Test

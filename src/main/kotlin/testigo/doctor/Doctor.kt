@@ -545,7 +545,7 @@ class Doctor(
         if (packageName == null) return Check("Instalada", CheckStatus.SKIP, "sin revisar: no sé el package de la app") to null
         if (adb == null || device == null) return Check("Instalada", CheckStatus.SKIP, "sin revisar: no hay dispositivo") to null
         val installed = try {
-            adb.installedPackage(device.serial, packageName)
+            adb.installedPackage(device.serial, packageName, device.user)
         } catch (e: TestigoException) {
             return Check("Instalada", CheckStatus.WARN, "no pude consultar $packageName: ${e.message}") to null
         } ?: return Check(

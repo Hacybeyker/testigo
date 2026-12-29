@@ -49,6 +49,8 @@ class AdbDeviceGuard(
     private val packageName: String,
     /** Versión de Android del dispositivo (API); null si no se sabe. */
     private val sdk: Int? = null,
+    /** El usuario de Android donde corren los flows (ver [DeviceInfo.user]). */
+    private val user: Int = MAIN_USER,
     private val readyTimeout: Duration = 3.minutes,
     private val pollInterval: Duration = 2.seconds,
     /** Cuánto se insiste en que Android resuelva una Activity de la app antes de aceptar que no tiene ninguna. */
@@ -63,6 +65,7 @@ class AdbDeviceGuard(
         var pathOkSince: Long? = null
         var waiting: String
         var boot: String?
+        var opens = true
         while (true) {
             boot = bootId()
             waiting = when {
@@ -71,7 +74,8 @@ class AdbDeviceGuard(
                 !hasPackage() -> "Android todavía no ve $packageName (¿se desinstaló?)"
                 else -> {
                     val since = pathOkSince ?: now().also { pathOkSince = it }
-                    if (resolvesActivity() || now() - since >= activityGrace.inWholeMilliseconds) break else "Android todavía no resuelve $packageName"
+                    opens = resolvesActivity()
+                    if (opens || now() - since >= activityGrace.inWholeMilliseconds) break else "Android todavía no resuelve $packageName"
                 }
             }
             if (now() - start >= readyTimeout.inWholeMilliseconds) {
@@ -89,6 +93,7 @@ class AdbDeviceGuard(
         val restarted = knownBoot != null && boot != knownBoot
         knownBoot = boot
         val notes = mutableListOf<String>()
+        if (!opens) notes += "Android no encuentra qué pantalla de $packageName abrir: si el flow falla en launchApp, es por eso"
         val problem = prepareScreen(notes)
         return DeviceCheck(problem, restarted, notes)
     }
@@ -151,7 +156,7 @@ class AdbDeviceGuard(
 
     private fun bootCompleted(): Boolean = shell("getprop sys.boot_completed")?.stdout?.trim() == "1"
 
-    private fun hasPackage(): Boolean = shell("pm path $packageName")?.let { it.ok && "package:" in it.stdout } == true
+    private fun hasPackage(): Boolean = shell("pm path " + (if (user == MAIN_USER) "" else "--user $user ") + packageName)?.let { it.ok && "package:" in it.stdout } == true
 
     /** `resolve-activity` contesta `No activity found` con código 0 cuando no resuelve: se mira el contenido. */
     private fun resolvesActivity(): Boolean {

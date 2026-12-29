@@ -93,7 +93,7 @@ class Preflight(
         )
         val outcome = installer.ensureInstalled(device, app)
         progress("Instalación    ${outcome.label}")
-        val uid = adb.installedPackage(device.serial, app.packageName)?.uid
+        val uid = adb.installedPackage(device.serial, app.packageName, device.user)?.uid
 
         return PreflightResult(sdk.adb, device, app, uid, outcome, warnings(plan, app) + DeviceHealth.warnings(adb, device).map { "${it.name}: ${it.what}. ${it.fix}" })
     }

@@ -137,6 +137,15 @@ class DeviceGuardTest {
     }
 
     @Test
+    fun `busca la app en el usuario que esta en pantalla`() {
+        val device = FakeDevice()
+
+        AdbDeviceGuard(Adb(Path.of("adb"), device), "emulator-5554", "com.empresa.app", user = 10, sleep = {}, now = { clock }).beforeFlow()
+
+        assertTrue("pm path --user 10 com.empresa.app" in device.shells, device.shells.toString())
+    }
+
+    @Test
     fun `una app sin Activity no bloquea para siempre, solo espera un margen`() {
         val device = FakeDevice().apply { resolves = false }
 
@@ -144,6 +153,7 @@ class DeviceGuardTest {
 
         assertNull(check.problem)
         assertTrue(clock >= 15_000L, "insiste 15 s antes de aceptar que no hay Activity: $clock")
+        assertTrue(check.notes.single().contains("no encuentra qué pantalla"), "y no lo calla: ${check.notes}")
     }
 
     @Test

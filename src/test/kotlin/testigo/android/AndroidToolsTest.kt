@@ -78,6 +78,49 @@ class AndroidToolsTest {
     }
 
     @Test
+    fun `con otro usuario en pantalla cuenta la instalacion y el uid de ese usuario`() {
+        // Capturado de un emulador con Android 15, con la app solo en el usuario principal.
+        val dumpsys = """
+            Packages:
+              Package [com.empresa.app] (7ca9787):
+                appId=10207
+                User 0: ceDataInode=361086 deDataInode=57949 installed=true hidden=false stopped=false
+                User 10: ceDataInode=0 deDataInode=0 installed=false hidden=false stopped=false
+        """.trimIndent()
+
+        assertNull(AdbParsers.installedPackage(dumpsys, "com.empresa.app", user = 10))
+        val everywhere = dumpsys.replace("installed=false", "installed=true")
+        assertEquals(1_010_207, AdbParsers.installedPackage(everywhere, "com.empresa.app", user = 10)!!.uid)
+        assertEquals(10_207, AdbParsers.installedPackage(everywhere, "com.empresa.app")!!.uid)
+    }
+
+    @Test
+    fun `lee el usuario que esta en pantalla, y sin respuesta es el principal`() {
+        fun info(output: String) = Adb(Path.of("adb")) { _, _ -> CommandResult(0, output, "") }.deviceInfo("NJ4")
+
+        assertEquals("NJ4 · Pixel · Android 15 (API 35) · usuario 10", info("Pixel\n15\n35\n10\n").label)
+        assertEquals("NJ4 · Pixel · Android 15 (API 35)", info("Pixel\n15\n35\n0\n").label)
+        assertEquals(MAIN_USER, info("Pixel\n6\n23\nError: unknown command 'get-current-user'\n").user)
+    }
+
+    @Test
+    fun `los archivos de la app son los del usuario que esta en pantalla`() {
+        fun files(user: String, root: Boolean = false) = AppFiles.detect("com.empresa.app") { args ->
+            when (args.first()) {
+                "am" -> CommandResult(0, "$user\n", "")
+                "run-as" -> if (root) CommandResult(1, "", "run-as: package not debuggable") else CommandResult(0, "uid=1", "")
+                else -> CommandResult(0, "0\n", "")
+            }
+        }.files!!
+
+        assertEquals(listOf("run-as", "com.empresa.app", "ls"), files("0").command("ls"))
+        assertEquals(listOf("run-as", "com.empresa.app", "--user", "10", "ls"), files("10").command("ls"))
+        assertEquals("/data/data/com.empresa.app/databases", files("0", root = true).path("databases"))
+        assertEquals("/data/user/10/com.empresa.app/databases", files("10", root = true).path("databases"))
+        assertEquals(listOf("run-as", "com.empresa.app", "ls"), files("Error").command("ls"), "si no se sabe, el principal")
+    }
+
+    @Test
     fun `lee version y fecha de instalacion de dumpsys package`() {
         val dumpsys = """
             Packages:
