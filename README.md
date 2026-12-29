@@ -138,8 +138,8 @@ Cada valor sale, en este orden, del flag, del perfil, de `testigo.yaml` o del va
 | `--profile` | `smoke`, `dev`, `evidencia` | `defaults.profile`; si no, `dev` | Atajo de qué capturar (ver [Perfiles](#perfiles)). |
 | `--app` | ruta a `.apk` o `.aab` | `app.artifact` | El build a probar. Se instala solo si cambió; un AAB se convierte en tu máquina. |
 | `--flows` | archivo o carpeta, repetible | `flows`; si no, `flows/` | Qué flows ejecutar. Una carpeta se recorre entera, salvo `subflows/`. |
-| `--tags` | lista separada por comas | todos | Solo los flows con alguno de esos tags. |
-| `--exclude-tags` | lista separada por comas | ninguno | Quita los flows con alguno de esos tags. |
+| `--tags` | lista separada por comas, repetible | todos | Solo los flows con alguno de esos tags. |
+| `--exclude-tags` | lista separada por comas, repetible | ninguno | Quita los flows con alguno de esos tags. |
 | `--record` / `--no-record` | — | según el perfil | Graba un video por flow, también si falla. |
 | `--video-bitrate` | 4 a 8 (Mbps) | `video.bitrate_mbps`; si no, 4 | Calidad del video. |
 | `--network` | `chucker`, `none` | según el perfil y `network.capture` | Captura los requests y responses desde Chucker. |
@@ -275,6 +275,6 @@ sh scripts/test-install.sh build/distributions   # prueba install.sh con ese bui
 TESTIGO_ARCHIVE=build/distributions/testigo-0.5.0-dev.tar.gz sh install.sh   # lo instala como uno publicado
 ```
 
-En cada push y pull request, la [CI](https://github.com/Hacybeyker/testigo/blob/master/.github/workflows/ci.yml) compila, corre los tests, revisa los scripts con ShellCheck y prueba `install.sh` en Linux (x64 y arm64) y macOS (Apple Silicon e Intel).
+En cada push y pull request, la [CI](https://github.com/Hacybeyker/testigo/blob/master/.github/workflows/ci.yml) compila, corre los tests, revisa los scripts con ShellCheck y prueba `install.sh` y el arranque de `testigo` en Linux (x64 y arm64) y macOS (Apple Silicon e Intel).
 
 La versión de `testigo` está solo en `version` de `build.gradle.kts`: `testigo --version` y el nombre de los archivos salen de ahí. Entre un release y el siguiente lleva `-dev` (por ejemplo `0.5.0-dev`), y se quita al publicar. Cómo está organizado el código y las versiones de cada dependencia: [guía de uso › Desarrollo](docs/USO.md#desarrollo).

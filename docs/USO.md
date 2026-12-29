@@ -165,7 +165,7 @@ Lo que se descarga queda primero en una carpeta temporal junto a su destino; si 
 | sh, dash, ksh | `~/.profile` |
 | otra (tcsh, nu, PowerShell) | `~/.profile`, que no lee: `testigo setup` avisa que hay que copiar las variables a mano |
 
-`env.sh` define solo lo que falta en tu terminal: `JAVA_HOME` si `bin/testigo` tuvo que buscar Java, `ANDROID_HOME` si no estaba, las cuatro variables `MAESTRO_*` de la [política local-only](#política-local-only), y en el PATH las carpetas de `maestro`, `adb` y `testigo` que falten, sin repetirlas. Para `testigo`, si es la versión activa de `install.sh`, la carpeta es `~/.testigo/cli/current/bin`, que sigue a cada actualización sin otro `testigo setup`; si no, la `bin/` de esa instalación. Al volver a ejecutarse, conserva lo que ya manejaba y actualiza las rutas. Antes de cambiar el perfil guarda una copia: la primera, en `<perfil>.testigo-backup`; las siguientes llevan la fecha. Para quitarlo todo, borra el bloque del perfil y `~/.testigo/env.sh`.
+`env.sh` define solo lo que falta en tu terminal: `JAVA_HOME` si `bin/testigo` tuvo que buscar Java, `ANDROID_HOME` si no estaba, las variables `MAESTRO_*` de la [política local-only](#política-local-only), y en el PATH las carpetas de `maestro`, `adb` y `testigo` que falten, sin repetirlas. Para `testigo`, si es la versión activa de `install.sh`, la carpeta es `~/.testigo/cli/current/bin`, que sigue a cada actualización sin otro `testigo setup`; si no, la `bin/` de esa instalación. Al volver a ejecutarse, conserva lo que ya manejaba y actualiza las rutas. Antes de cambiar el perfil guarda una copia: la primera, en `<perfil>.testigo-backup`; las siguientes llevan la fecha. Para quitarlo todo, borra el bloque del perfil y `~/.testigo/env.sh`.
 
 **Sin poder editar el perfil.** Si el perfil no se puede escribir, `testigo setup` lo dice y deja `~/.testigo/env.sh`: se carga con `. ~/.testigo/env.sh` en cada terminal o desde otro archivo de inicio. `testigo` también funciona sin nada de eso: encuentra Java, Maestro y el SDK en sus carpetas por defecto aunque no estén en el PATH.
 
@@ -273,7 +273,7 @@ Lista los flows de la suite: el archivo, el nombre (el `name` del header o, si n
 | `--config` | ruta | el `testigo.yaml` más cercano | Lista la suite de otro `testigo.yaml`. |
 | `--flows` | archivo o carpeta, repetible | `flows` de `testigo.yaml`; si no, `flows/` | Qué listar. Una carpeta se recorre entera, salvo `subflows/`, `config.yaml` y lo oculto, igual que en `testigo run`. |
 | `--tags` | lista separada por comas, repetible | todos los flows | Solo los flows con alguno de estos tags. |
-| `--exclude-tags` | lista separada por comas | ninguno | Quita los flows con alguno de estos tags. |
+| `--exclude-tags` | lista separada por comas, repetible | ninguno | Quita los flows con alguno de estos tags. |
 
 ```
 Flows · flows/ (flows en testigo.yaml) · 3
@@ -414,7 +414,7 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
 
 Cada entrada de `flows`: `name`, `file`, `status` (`passed` o `failed`), `duration_s`, `reason` (por qué falló), `timed_out`, `crash`, `network` (`requests`, `failed`, `slow` y `alerts`, cada una con `method`, `host`, `path`, `status`, `duration_ms`, `error`, `slow` y `error_type`), `videos`, `leaks` (`file`, `line` y `rule`, sin el valor) y las notas de lo que no se pudo guardar: `network_note`, `logs_note`, `video_note` y `device_note`. Con `--repeat`, también `attempt` y `dir`.
 
-**Evidencia que falta.** Si algo que pediste no se pudo guardar entero (la red de un build que no es debuggable, un video cortado, un logcat que no se pudo leer), la consola y `summary.md` lo dicen, con el motivo y en qué flows: una carpeta sin `network.txt` no quiere decir que la app no llamó a nada.
+**Evidencia que falta.** Si algo que pediste no se pudo guardar entero (la red de un build que no es debuggable, un video cortado, un logcat que no se pudo leer), la consola y `summary.md` lo dicen, con el motivo y en qué flows (con `--repeat`, la consola dice en cuántas corridas): una carpeta sin `network.txt` no quiere decir que la app no llamó a nada.
 
 **Resumen.** Las alertas son las llamadas a `network.hosts` con status ≥ 400, sin respuesta o más lentas que `alerts.slow_ms`, más los crashes. Las iguales se agrupan con su cantidad. `summary.md` no lleva bodies ni query strings. El branch y el commit salen del repo de git del artefacto (el de la app) o, si no está en uno, del de la suite; solo se lee git local (`rev-parse` y `status`).
 
@@ -544,6 +544,8 @@ Cada proceso de Maestro se lanza con `MAESTRO_CLI_NO_ANALYTICS=1`, `MAESTRO_DISA
 | `ANDROID_SDK_HOME` | La carpeta que contiene `.android/`, con la debug key, si no es la de tu usuario |
 | `MAESTRO_DIR` | La carpeta de Maestro, si no es `~/.maestro` |
 | `TESTIGO_HOME` | La carpeta de `testigo`, si no es `~/.testigo`. La que usaste al instalar se recuerda; `install.sh`, por el enlace de `~/.local/bin`: si también cambiaste `TESTIGO_BIN_DIR`, repítela |
+| `CLAUDE_CONFIG_DIR` | La carpeta de Claude Code donde `setup` copia la skill, si no es `~/.claude` |
+| `ZDOTDIR`, `XDG_CONFIG_HOME` | Dónde está la configuración de zsh y de fish, si no es tu carpeta de usuario y `~/.config` |
 | `TESTIGO_BUNDLETOOL` | Otro jar de `bundletool`, en lugar del incluido |
 | `JAVA_OPTS`, `TESTIGO_OPTS` | Opciones de la JVM para `testigo` |
 | `NO_COLOR` | Sin colores |
@@ -570,7 +572,7 @@ unzip testigo-0.4.0.zip -d ~/herramientas
 
 En Windows (todavía sin probar) se descomprime igual, se agrega `testigo-0.4.0\bin` al PATH y el comando es `testigo` (`bin\testigo.bat`).
 
-**Actualizar.** Con `install.sh`, la misma línea: deja la versión nueva al lado de la anterior, mueve `cli/current` y borra las más viejas, así que quedan la activa y la anterior. La terminal ya apunta a `cli/current`, y si `testigo` es el de esta instalación y `~/.testigo/env.sh` ya usa `cli/current`, el instalador termina con «Listo: tu terminal ya usa esta versión». Si otro `testigo` va antes en el PATH (un zip a mano, o la carpeta de una versión que puso un setup anterior a la 0.3.0), lo avisa y pide `testigo setup` con la ruta completa. Para volver a la anterior, `TESTIGO_VERSION=<versión>`: funciona sin red, porque sigue en la máquina. Una instalación a mano se actualiza borrando su carpeta y descomprimiendo el archivo nuevo en el mismo lugar; con otra carpeta, su `bin/testigo setup` actualiza el PATH. El estado del runner, el Java descargado y la configuración de la terminal viven aparte, en `~/.testigo/`, y no cambian. Detalle en la [guía](GUIA.md#actualizar-el-cli).
+**Actualizar.** Con `install.sh`, la misma línea: deja la versión nueva al lado de la anterior, mueve `cli/current` y borra las más viejas, así que quedan la activa y la anterior. La terminal ya apunta a `cli/current`, y si `testigo` es el de esta instalación y `~/.testigo/env.sh` ya usa `cli/current`, el instalador termina con «Listo: tu terminal ya usa esta versión». Si otro `testigo` va antes en el PATH (un zip a mano, o la carpeta de una versión que puso un setup anterior a la 0.3.0), lo avisa y pide `testigo setup` con la ruta completa. Para volver a la anterior, `TESTIGO_VERSION=<versión>`: no la descarga otra vez, porque sigue en la máquina (con una copia de `install.sh`, funciona sin red). Una instalación a mano se actualiza borrando su carpeta y descomprimiendo el archivo nuevo en el mismo lugar; con otra carpeta, su `bin/testigo setup` actualiza el PATH. El estado del runner, el Java descargado y la configuración de la terminal viven aparte, en `~/.testigo/`, y no cambian. Detalle en la [guía](GUIA.md#actualizar-el-cli).
 
 **Desinstalar.** `curl -fsSL https://raw.githubusercontent.com/Hacybeyker/testigo/HEAD/install.sh | bash -s -- --uninstall` (o `sh install.sh --uninstall`) quita las versiones de `~/.testigo/cli` y el enlace, si es suyo; lo que no es de testigo queda, y lo dice. No toca Java, Maestro, el Android SDK, las suites ni `~/.testigo/env.sh`.
 
@@ -591,7 +593,7 @@ sh scripts/test-install.sh build/distributions   # prueba install.sh con ese bui
 
 Antes de compilar, `./scripts/check-env.sh` revisa que la máquina tenga Java, Maestro y el Android SDK.
 
-**CI.** En cada push a `master` y en cada pull request, [`.github/workflows/ci.yml`](https://github.com/Hacybeyker/testigo/blob/master/.github/workflows/ci.yml) compila y corre los tests, revisa los scripts con ShellCheck (también que ninguna `$VAR` quede pegada a una letra no ASCII, que el bash 3.2 de macOS lee mal) y corre `scripts/test-install.sh` con el build en Linux x64 y arm64 y en macOS Apple Silicon e Intel. Cada action está fijada por el SHA de su commit; Dependabot propone las actualizaciones una vez por semana.
+**CI.** En cada push a `master` y en cada pull request, [`.github/workflows/ci.yml`](https://github.com/Hacybeyker/testigo/blob/master/.github/workflows/ci.yml) compila y corre los tests, revisa los scripts con ShellCheck (también que ninguna `$VAR` quede pegada a una letra no ASCII, que el bash 3.2 de macOS lee mal) y corre `scripts/test-java-check.sh` y `scripts/test-install.sh` con el build en Linux x64 y arm64 y en macOS Apple Silicon e Intel. Cada action está fijada por el SHA de su commit; Dependabot propone las actualizaciones una vez por semana.
 
 **Versión.** Está en un solo lugar: `version` de `build.gradle.kts`. La tarea `generateBuildInfo` la escribe en `build/generated/` como una constante que leen `testigo --version`, `metadata.json` y el HAR, y los archivos de la distribución toman su nombre. Entre un release y el siguiente lleva `-dev` (por ejemplo `0.5.0-dev`); para lanzar una versión se le quita el sufijo y su sección `Sin publicar` del `CHANGELOG.md` pasa a llevar el número y la fecha.
 

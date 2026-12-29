@@ -8,7 +8,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 
 - Si un flow supera el tiempo máximo, el motivo dice en qué paso se quedó (`Assert that "Mi cuenta" is visible`), o que Maestro no llegó a ejecutar ninguno.
 - Los errores de `testigo.yaml` salen en español, con lo que se acepta en ese lugar y, si parece un error de tipeo, la sugerencia: «no existe la clave «netwrok». ¿Querías escribir network?».
-- La consola y `summary.md` dicen qué evidencia falta, por qué y en qué flows (la red de un build que no es debuggable, un video cortado, un logcat que no se pudo leer). Antes estaba solo en `metadata.json`.
+- `summary.md` dice qué evidencia falta, por qué y en qué flows (la red de un build que no es debuggable, un video cortado, un logcat que no se pudo leer). Antes solo lo decían la consola y `metadata.json`, y con `--repeat` la consola tampoco.
 - Si Android rechaza la app al instalar, el error explica el código y cómo seguir: otra arquitectura, `minSdk` o `targetSdk`, sin espacio, versión más vieja, un provider repetido, un APK sin firma o incompleto.
 - Maestro corre con un proxy local cerrado: lo que un flow pida por HTTP o HTTPS a otra máquina no sale, aunque la revisión de los flows no lo haya visto. `localhost` sigue funcionando. También en `maestro-local.sh`.
 
@@ -16,7 +16,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 
 - Dependencias al día: Kotlin 2.5.0, Clikt 5.2.1, kotlinx.serialization 1.13.0 y sqlite-jdbc 3.55.0.0.
 - El preset `base` de `--redact` suma `newPassword`, `oldPassword`, `currentPassword`, `confirmPassword` y `passwordConfirmation`.
-- Volver a una versión que ya está en la máquina, o repetir la línea de `install.sh`, ya no la descarga otra vez: funciona también sin red.
+- Volver a una versión que ya está en la máquina, o repetir la línea de `install.sh`, ya no la descarga otra vez. Con una copia de `install.sh` y `TESTIGO_VERSION`, funciona también sin red.
 - El plan de `run` y `testigo doctor` avisan si el valor de una variable trae un `${…}`: Maestro lo ejecuta y al flow no llega ese texto.
 
 ### Corregido
@@ -71,7 +71,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - `testigo doctor` avisa de un AAB cuyas libs nativas quedarían sin alinear a 16 KB en los APKs que saca `bundletool`.
 - Tras un `kill -9`, la corrida siguiente borra también el video que quedó en el dispositivo, y Ctrl+C durante la instalación ya no deja archivos temporales.
 - La skill `testigo-flows`: `validar.py` ya no da por bueno un flow que no existe y revisa también los subflows llamados con `{ file: … }` o con `retry`.
-- La skill `testigo-flows`: `maestro-local.sh` solo ejecuta los comandos de Maestro que no envían datos (`hierarchy`, `check-syntax`, `test` y `--version`); con `cloud`, `record`, `login` o `test --analyze` termina con código 3.
+- La skill `testigo-flows`: `maestro-local.sh` solo ejecuta los comandos de Maestro que no envían datos (`hierarchy`, `check-syntax`, `test` y `--version`); con `cloud`, `record`, `login` o `test --analyze` termina con código 3. `test` acepta solo archivos y antes los pasa por la misma política que `testigo run`.
 - La skill `testigo-flows`: `pantalla.py` rechaza una opción mal escrita en vez de mostrar los textos que se querían ocultar, y `mapa.py` entiende claves con comentarios o entre comillas.
 - La política revisa también las expresiones `${…}` en los valores de `.env.testigo` y `--env`, porque Maestro las ejecuta.
 - La política detecta una credencial escrita como respaldo de una variable (`PASSWORD: ${PASSWORD || '…'}`).
