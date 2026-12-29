@@ -110,7 +110,7 @@ En este orden, sin saltar niveles. Los dos primeros no usan el dispositivo.
    - **Estado inicial distinto:** arregla el inicio del flow (`clearState`, subflow de preparación).
    - **Dato de prueba que no sirve:** pregúntale al dev.
    - **Bug de la app** (crash en `crash.txt`, ANR en `anr.txt`, 4xx o 5xx inesperado, pantalla incorrecta): no toques el flow; repórtalo.
-   - **Entorno** (el driver de Maestro no se instala, el dispositivo se desconecta, «Corrida interrumpida», «el dispositivo se reinició», «superó el tiempo máximo»): no es el flow. Ver «Problemas del dispositivo» en [references/testigo.md](references/testigo.md).
+   - **Entorno** (el driver de Maestro no se instala, el dispositivo se desconecta, «Corrida interrumpida», «el dispositivo se reinició», «la pantalla estaba apagada», «adb perdió la conexión», «superó el tiempo máximo»): no es el flow. Ver «Problemas del dispositivo» en [references/testigo.md](references/testigo.md).
 4. Como máximo tres intentos por flow. Si no pasa, entrégalo marcado como pendiente, con la causa y lo que falta.
 
 ## Fase 6. Entregar

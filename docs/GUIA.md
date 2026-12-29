@@ -676,6 +676,8 @@ Si los tienes en otras carpetas, carga antes el entorno que dejó `testigo setup
 | `No hay dispositivos conectados` | Conecta el teléfono con depuración USB o inicia el emulador; revisa con `adb devices`. |
 | `no autorizó la depuración` | Acepta el aviso "¿Permitir depuración USB?" en el teléfono. |
 | `Hay 2 dispositivos conectados` | Elige uno con `--device <serial>` (el serial sale en `adb devices`), o con `export ANDROID_SERIAL=<serial>` para toda la terminal. |
+| `la pantalla estaba apagada al terminar este flow` | El teléfono la apagó mientras el flow esperaba. Dale 30 minutos: `adb shell settings put system screen_off_timeout 1800000`. |
+| `la app dejó de responder (ANR)` | La app se congeló más de 5 segundos: `anr.txt` dice esperando qué. Si pasa en varios flows y el emulador va lento, es falta de CPU. |
 | `No se encontró maestro` | Instálalo con `testigo setup` ([sección 3](#3-preparar-la-máquina-con-testigo-setup)). |
 | `No se encontró adb` o `aapt2` | Instálalos con `testigo setup`, o en el SDK Manager de Android Studio. En Linux ARM, Google no los publica: usa los de tu distribución (en Debian y Ubuntu, `sudo apt install adb aapt`). |
 | `Maestro … no arranca` (`testigo doctor` o `testigo setup`) | Al lado dice por qué. Si lo instaló `testigo setup`, vuelve a ejecutarlo: ofrece reinstalar la misma versión. |
