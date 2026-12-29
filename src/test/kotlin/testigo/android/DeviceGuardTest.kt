@@ -78,6 +78,7 @@ class DeviceGuardTest {
     }
 
     private var clock = 0L
+    private val waits = mutableListOf<String>()
 
     private fun guard(device: FakeDevice, readyTimeout: Duration = 3.minutes, sdk: Int? = null) = AdbDeviceGuard(
         adb = Adb(Path.of("adb"), device),
@@ -85,6 +86,7 @@ class DeviceGuardTest {
         packageName = "com.empresa.app",
         sdk = sdk,
         readyTimeout = readyTimeout,
+        onWait = { waits += it },
         sleep = { clock += it.inWholeMilliseconds },
         now = { clock },
     )
@@ -97,6 +99,7 @@ class DeviceGuardTest {
         assertFalse(check.restarted)
         assertTrue(check.notes.isEmpty(), check.notes.toString())
         assertEquals(0L, clock, "no espera si ya está listo")
+        assertEquals(emptyList<String>(), waits)
     }
 
     @Test
@@ -107,6 +110,7 @@ class DeviceGuardTest {
 
         assertNull(check.problem)
         assertEquals(6_000L, clock, "tres sondeos de 2 s antes de que sys.boot_completed diga 1")
+        assertEquals(listOf("Android todavía está arrancando"), waits, "avisa una vez, no en cada sondeo")
     }
 
     @Test

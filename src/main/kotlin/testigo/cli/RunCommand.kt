@@ -381,7 +381,10 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
             stale = stale,
             space = place::problem,
             staleLogs = { logCapture(preflight.device.serial).closeStale() },
-            guard = AdbDeviceGuard(Adb(preflight.adb, ProcessCommandRunner()), preflight.device.serial, preflight.app.packageName, preflight.device.sdk, preflight.device.user),
+            guard = AdbDeviceGuard(
+                Adb(preflight.adb, ProcessCommandRunner()), preflight.device.serial, preflight.app.packageName, preflight.device.sdk, preflight.device.user,
+                onWait = { echo("    … espero al dispositivo (hasta 3 minutos): $it") },
+            ),
             screenshot = Screenshot(preflight.adb, preflight.device.serial)::take,
             progress = { echo("  $it") },
         ).run(

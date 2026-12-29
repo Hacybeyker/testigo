@@ -31,8 +31,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.text.Normalizer
-import java.time.LocalDateTime
-import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.CopyOnWriteArrayList
@@ -219,7 +217,8 @@ class FlowExecutor(
     private val staleLogs: () -> List<String> = { emptyList() },
     /** Lo que se espera a que se guarde lo de un flow interrumpido. */
     private val saveLimit: Duration = SAVE_LIMIT,
-    private val now: () -> LocalDateTime = LocalDateTime::now,
+    /** Con su zona: en la hora que se repite al cambiar el horario, la fecha sola no dice cuál es. */
+    private val now: () -> ZonedDateTime = ZonedDateTime::now,
     private val progress: (String) -> Unit = {},
 ) {
     /** Al último Maestro hubo que matarlo: su sesión sigue anotada en el dispositivo por un rato. */
@@ -273,7 +272,7 @@ class FlowExecutor(
             keepRaw = keepRaw,
             sanitized = rules != null,
             presets = rules?.presets.orEmpty(),
-            startedAt = startedAt.atZone(ZoneId.systemDefault()),
+            startedAt = startedAt,
             repeat = repeat,
             aborted = aborted,
             notRun = if (aborted != null) total - ledger.results.size - (if (ledger.running != null) 1 else 0) else 0,

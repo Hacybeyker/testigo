@@ -55,8 +55,10 @@ class AdbDeviceGuard(
     private val pollInterval: Duration = 2.seconds,
     /** Cuánto se insiste en que Android resuelva una Activity de la app antes de aceptar que no tiene ninguna. */
     private val activityGrace: Duration = 15.seconds,
+    /** Se llama una vez por revisión, solo si hay que esperar, con el motivo: la espera puede durar [readyTimeout]. */
+    private val onWait: (String) -> Unit = {},
     private val sleep: (Duration) -> Unit = { Thread.sleep(it.inWholeMilliseconds) },
-    private val now: () -> Long = System::currentTimeMillis,
+    private val now: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : DeviceGuard {
     private var knownBoot: String? = null
 
@@ -66,6 +68,7 @@ class AdbDeviceGuard(
         var waiting: String
         var boot: String?
         var opens = true
+        var announced = false
         while (true) {
             boot = bootId()
             waiting = when {
@@ -88,6 +91,8 @@ class AdbDeviceGuard(
                         },
                 )
             }
+            if (!announced) onWait(waiting)
+            announced = true
             sleep(pollInterval)
         }
         val restarted = knownBoot != null && boot != knownBoot
@@ -211,7 +216,7 @@ class BootWait(
     private val timeout: Duration = 3.minutes,
     private val pollInterval: Duration = 2.seconds,
     private val sleep: (Duration) -> Unit = { Thread.sleep(it.inWholeMilliseconds) },
-    private val now: () -> Long = System::currentTimeMillis,
+    private val now: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     /** [onWait] se llama una vez, solo si hay que esperar. */
     fun await(onWait: () -> Unit) {

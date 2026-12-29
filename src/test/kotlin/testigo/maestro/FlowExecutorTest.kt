@@ -28,7 +28,8 @@ import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
-import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import java.util.concurrent.CopyOnWriteArrayList
@@ -88,6 +89,7 @@ class FlowExecutorTest {
             echo "<html>reporte</html>" > "${'$'}report"
             status=0
             case "${'$'}name" in
+              *sin_reporte*) rm "${'$'}report"; echo "[Passed] ${'$'}name (1s)";;
               *falla*) echo "Input text Secreto123"; echo "[Failed] ${'$'}name (2s) (Assertion is false: \"Hola\" is visible)"; status=1;;
               *jwt*)
                 echo "Respuesta: $JWT"
@@ -121,7 +123,7 @@ class FlowExecutorTest {
     @Test
     fun `cada flow tiene su carpeta con report y lo de Maestro, y un fallo da codigo 1`() {
         val maestro = MaestroCli(fakeMaestro())
-        val executor = FlowExecutor(maestro, rules = RedactRules.DEFAULT, now = { LocalDateTime.of(2026, 10, 16, 14, 30, 12) })
+        val executor = FlowExecutor(maestro, rules = RedactRules.DEFAULT, now = { ZonedDateTime.of(2026, 10, 16, 14, 30, 12, 0, ZoneId.systemDefault()) })
 
         val result = executor.run(
             flows = listOf(flow("ok.yaml", "abrir_app"), flow("falla.yaml", null)),
@@ -153,7 +155,7 @@ class FlowExecutorTest {
 
     @Test
     fun `la carpeta de la corrida lleva ticket y commit despues de la fecha`() {
-        val executor = FlowExecutor(MaestroCli(fakeMaestro()), now = { LocalDateTime.of(2026, 10, 16, 14, 30, 12) })
+        val executor = FlowExecutor(MaestroCli(fakeMaestro()), now = { ZonedDateTime.of(2026, 10, 16, 14, 30, 12, 0, ZoneId.systemDefault()) })
 
         val result = executor.run(listOf(flow("ok.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app", "_PROJ-123_a1b2c3d")
 
@@ -331,6 +333,43 @@ class FlowExecutorTest {
     }
 
     @Test
+    fun `una violacion de la politica no se cuenta como un problema del dispositivo`() {
+        val collector = object : LogCollector {
+            override fun start(dir: Path) = throw TestigoException("Política local-only: maestro cloud está prohibido", ExitCode.POLICY)
+
+            override fun finish(dir: Path, redactor: Redactor) = error("no se llega")
+        }
+
+        val error = assertThrows(TestigoException::class.java) {
+            FlowExecutor(MaestroCli(fakeMaestro()), logs = { collector })
+                .run(listOf(flow("ok.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+        }
+
+        assertEquals(ExitCode.POLICY, error.exitCode)
+    }
+
+    @Test
+    fun `sin el reporte de Maestro no hay flow en verde, aunque haya terminado con 0`() {
+        val result = FlowExecutor(MaestroCli(fakeMaestro()))
+            .run(listOf(flow("sin_reporte.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+
+        assertEquals("Maestro terminó sin generar report.html", result.flows.single().reason)
+        assertEquals(ExitCode.FLOW_FAILED, result.exitCode)
+    }
+
+    @Test
+    fun `el codigo de salida dice primero lo mas grave`() {
+        val clean = FlowExecutor(MaestroCli(fakeMaestro()))
+            .run(listOf(flow("falla.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+        val leaked = clean.copy(flows = clean.flows.map { it.copy(leaks = listOf(Leak(it.dir.resolve("logcat.txt"), 1, "jwt"))) })
+
+        assertEquals(ExitCode.FLOW_FAILED, clean.exitCode)
+        assertEquals(ExitCode.ENVIRONMENT, clean.copy(aborted = "adb no responde").exitCode)
+        assertEquals(ExitCode.LEAK, leaked.copy(aborted = "adb no responde").exitCode, "la evidencia que ya quedó no es apta para compartir")
+        assertEquals(ExitCode.CANCELLED, leaked.copy(aborted = "se cortó", cancelled = true).exitCode)
+    }
+
+    @Test
     fun `sin espacio para otro flow se detiene, con lo que ya corrio`() {
         val full = ArrayDeque(listOf(null, "Quedan 3 MB libres en el disco de la evidencia (/e). Libera espacio y vuelve a correr."))
         val result = FlowExecutor(MaestroCli(fakeMaestro()), space = { full.removeFirst() })
@@ -400,7 +439,7 @@ class FlowExecutorTest {
     fun `con repeat corre la lista en rondas, cada corrida en su carpeta, y distingue los intermitentes`() {
         val script = fakeMaestro()
         val progress = mutableListOf<String>()
-        val executor = FlowExecutor(MaestroCli(script), now = { LocalDateTime.of(2026, 10, 16, 14, 30, 12) }, progress = { progress += it })
+        val executor = FlowExecutor(MaestroCli(script), now = { ZonedDateTime.of(2026, 10, 16, 14, 30, 12, 0, ZoneId.systemDefault()) }, progress = { progress += it })
 
         val result = executor.run(
             flows = listOf(flow("ok.yaml", "Abrir la app"), flow("intermitente.yaml", null)),
@@ -1089,7 +1128,7 @@ class FlowExecutorTest {
 
     @Test
     fun `dos corridas que empiezan en el mismo segundo no comparten carpeta`() {
-        val executor = FlowExecutor(MaestroCli(fakeMaestro()), now = { LocalDateTime.of(2026, 10, 16, 14, 30, 12) })
+        val executor = FlowExecutor(MaestroCli(fakeMaestro()), now = { ZonedDateTime.of(2026, 10, 16, 14, 30, 12, 0, ZoneId.systemDefault()) })
         val dirs = List(2) { executor.run(listOf(flow("ok.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app").dir.fileName.toString() }
 
         assertEquals(listOf("20261016-143012", "20261016-143012-2"), dirs)
