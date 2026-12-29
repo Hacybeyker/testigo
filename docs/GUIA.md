@@ -676,6 +676,7 @@ Si los tienes en otras carpetas, carga antes el entorno que dejó `testigo setup
 | `No hay dispositivos conectados` | Conecta el teléfono con depuración USB o inicia el emulador; revisa con `adb devices`. |
 | `no autorizó la depuración` | Acepta el aviso "¿Permitir depuración USB?" en el teléfono. |
 | `Hay 2 dispositivos conectados` | Elige uno con `--device <serial>` (el serial sale en `adb devices`), o con `export ANDROID_SERIAL=<serial>` para toda la terminal. |
+| `Otra corrida de testigo (pid …) está usando …` | Dos corridas en el mismo dispositivo se dañan la evidencia. Espera a que termine la otra o ciérrala con `kill <pid>`; en otro dispositivo sí puedes correr a la vez, con `--device`. |
 | `la pantalla estaba apagada al terminar este flow` | El teléfono la apagó mientras el flow esperaba. Dale 30 minutos: `adb shell settings put system screen_off_timeout 1800000`. |
 | `la app dejó de responder (ANR)` | La app se congeló más de 5 segundos: `anr.txt` dice esperando qué. Si pasa en varios flows y el emulador va lento, es falta de CPU. |
 | `No se encontró maestro` | Instálalo con `testigo setup` ([sección 3](#3-preparar-la-máquina-con-testigo-setup)). |
@@ -697,5 +698,6 @@ Si los tienes en otras carpetas, carga antes el entorno que dejó `testigo setup
 | `INSTALL_FAILED_USER_RESTRICTED`, o en Xiaomi Maestro no instala su driver | El teléfono pidió confirmar la instalación y nadie tocó *Instalar*. Activa *Instalar vía USB* en las opciones de desarrollador; `testigo doctor` dice si está activado. |
 | `… tu usuario de Linux no tiene permiso para usarlo` | Faltan las reglas de udev de Android: en Debian y Ubuntu, instala el paquete `android-sdk-platform-tools-common`, y vuelve a conectar el teléfono. |
 | «Android App Compatibility» tapa la app y los flows fallan a veces | El dispositivo usa páginas de 16 KB y el build trae libs nativas sin alinear; `testigo doctor` dice cuáles. Usa un dispositivo o emulador de 4 KB, o alinea el build (AGP 8.5.1+, NDK r28+). |
+| `algo cerró a Maestro antes de que terminara el flow (código 137…)` | A tu máquina se le acabó la memoria y el sistema cerró Maestro. Cierra lo que no uses (otro emulador, un build en marcha) y repite el flow. |
 
 Si el problema no está aquí, `testigo doctor` casi siempre dice qué falta.
