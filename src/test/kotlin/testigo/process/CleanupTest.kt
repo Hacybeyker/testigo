@@ -1,5 +1,9 @@
 package testigo.process
 
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
+import kotlin.concurrent.thread
+import java.util.concurrent.CopyOnWriteArrayList
+import java.time.Duration
 import testigo.maestro.FlowFile
 import testigo.maestro.FlowHeader
 import testigo.video.Recorder
@@ -62,6 +66,27 @@ class CleanupTest {
 
         VideoSession(IdleRecorder(), FlowFile(flow, FlowHeader()), "com.empresa.app").close()
 
+        assertEquals(0, Cleanup.pending())
+    }
+
+    @Test
+    fun `una accion puede esperar a un hilo que todavia registra o quita algo, y lo registrado tarde tambien se deshace`() {
+        Cleanup.runAll()
+        val order = CopyOnWriteArrayList<String>()
+        // Como el video: cerrar la grabación registra un ajuste del dispositivo mientras la limpieza espera a que termine.
+        Cleanup.register("grabador") {
+            val closing = thread {
+                Cleanup.register("tarde") { order += "tarde" }
+                Cleanup.register("bien") { order += "bien" }
+                Cleanup.unregister("bien")
+            }
+            closing.join()
+            order += "grabador"
+        }
+
+        assertTimeoutPreemptively(Duration.ofSeconds(10)) { Cleanup.runAll() }
+
+        assertEquals(listOf("grabador", "tarde"), order)
         assertEquals(0, Cleanup.pending())
     }
 }
