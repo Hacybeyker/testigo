@@ -264,7 +264,7 @@ class FlowExecutorTest {
             """
             #!/bin/sh
             while [ "${'$'}#" -gt 0 ]; do case "${'$'}1" in --output) report="${'$'}2"; shift 2;; *) flow="${'$'}1"; shift;; esac; done
-            echo "<td>${'$'}(basename "${'$'}flow")</td>" > "${'$'}report"
+            echo "File Name: ${'$'}(basename "${'$'}flow" .yaml)<br>${'$'}(basename "${'$'}flow")<br>" > "${'$'}report"
             """.trimIndent() + "\n",
         )
         script.toFile().setExecutable(true)
@@ -272,7 +272,7 @@ class FlowExecutorTest {
         val result = FlowExecutor(MaestroCli(script), recorder = { FakeRecorder() })
             .run(listOf(flow), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
 
-        assertTrue("<td>ok.yaml</td>" in result.flows.single().dir.resolve("report.html").readText())
+        assertTrue("File Name: ok<br>ok.yaml<br>" in result.flows.single().dir.resolve("report.html").readText())
     }
 
     @Test

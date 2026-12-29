@@ -381,7 +381,7 @@ class FlowExecutor(
             val commands = commandsJson(rawOutput)
             stepsFile = stepNetwork(name, networkOutcome, dir, commands, redactor)
             bodySkipped = outcome.exitCode == 0 && commands != null && FlowBody.skipped(commands, flow.path)
-            collect(dir, work, redactor, copyName = video?.wrapper?.fileName?.toString(), flowName = flow.path.fileName.toString())
+            collect(dir, work, redactor, copyName = video?.wrapper?.nameWithoutExtension, flowName = flow.path.nameWithoutExtension)
         } finally {
             deleteTree(work)
             Cleanup.unregister(work)
@@ -462,7 +462,7 @@ class FlowExecutor(
      * Pasa lo de Maestro a la carpeta del flow, sanitizado: `report.html` (además autocontenido) y, en
      * `<flow>/maestro/`, lo que escribió en `--test-output-dir` (que agrega una carpeta con fecha) y su consola.
      * Los binarios (capturas) se copian tal cual: no se pueden sanitizar. Sin `--redact`, todo: lo que no es UTF-8 se perdería.
-     * Al grabar, Maestro corrió [copyName]: el reporte dice el nombre del flow de verdad, [flowName].
+     * Al grabar, Maestro corrió [copyName]: el reporte dice el nombre del flow de verdad, [flowName]. Sin extensión, que es como lo escribe Maestro.
      */
     private fun collect(dir: Path, work: Path, redactor: Redactor, copyName: String?, flowName: String): String {
         val target = dir.resolve("maestro").createDirectories()
