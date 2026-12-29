@@ -10,7 +10,6 @@ import kotlin.io.path.extension
 import kotlin.io.path.inputStream
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.moveTo
-import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 
 /**
@@ -59,8 +58,8 @@ object EvidenceFiles {
         return head.none { it == 0.toByte() }
     }
 
-    /** UTF-8; si el archivo no lo es, byte a byte, para no perder nada que revisar. */
-    fun read(file: Path): String = runCatching { file.readText() }.getOrElse { String(file.readBytes(), Charsets.ISO_8859_1) }
+    /** Como UTF-8. Un byte que no lo es se lee como `U+FFFD`: el resto se revisa igual. */
+    fun read(file: Path): String = file.readText()
 }
 
 /** Datos crudos sin sanitizar. Con `--keep-raw` quedan en `<flow>/raw/` para depurar; si no, se borran. */
