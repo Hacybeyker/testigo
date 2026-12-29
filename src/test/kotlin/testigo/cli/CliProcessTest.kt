@@ -14,6 +14,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteIfExists
+import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readBytes
@@ -66,7 +68,7 @@ class CliProcessTest {
             """
             D='$device'
             echo "${'$'}*" >>"${'$'}D/adb.log"
-            [ "${'$'}1" = devices ] && { printf 'List of devices attached\nemulator-5554 device product:x model:Pixel_10 device:y\n\n'; exit 0; }
+            [ "${'$'}1" = devices ] && { printf 'List of devices attached\nemulator-5554 device product:x model:Pixel_10 device:y\nemulator-5556 device product:x model:Pixel_9 device:y\n\n'; exit 0; }
             shift 2
             case "${'$'}*" in
                 install*) if [ -f "${'$'}D/slow" ]; then echo ${'$'}${'$'} >"${'$'}D/slow"; exec sleep 60; fi; cat "${'$'}D/install" ;;
@@ -89,7 +91,7 @@ class CliProcessTest {
     }
 
     private fun run(vararg args: String, env: Map<String, String> = emptyMap(), input: String = "") =
-        testigo("run", "--profile", "dev", "--out", "evidence", *args, env = env, input = input)
+        testigo("run", "--profile", "dev", "--device", "emulator-5554", "--out", "evidence", *args, env = env, input = input)
 
     /** Código y salida. [input] llega por un pipe, no por una terminal. */
     private fun testigo(vararg args: String, env: Map<String, String> = emptyMap(), input: String = ""): Pair<Int, String> {
@@ -98,26 +100,26 @@ class CliProcessTest {
         return end(process)
     }
 
-    private fun end(process: Process): Pair<Int, String> {
+    private fun end(process: Process, output: String = "output"): Pair<Int, String> {
         assertTrue(process.waitFor(90, TimeUnit.SECONDS), "testigo no terminó")
-        return process.exitValue() to tmp.resolve("output").readText()
+        return process.exitValue() to tmp.resolve(output).readText()
     }
 
     /** Espera a que [condition] se cumpla mientras testigo corre. */
     private fun await(what: String, condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
         while (!condition()) {
-            assertTrue(System.nanoTime() < deadline, "$what: ${tmp.resolve("output").readText()}")
+            assertTrue(System.nanoTime() < deadline) { "$what: ${tmp.resolve("output").takeIf { it.exists() }?.readText()}" }
             Thread.sleep(20)
         }
     }
 
-    private fun start(vararg args: String, env: Map<String, String> = emptyMap()): Process {
+    private fun start(vararg args: String, env: Map<String, String> = emptyMap(), output: String = "output"): Process {
         val java = Path.of(System.getProperty("java.home"), "bin/java").toString()
         return ProcessBuilder(
             java, "-Duser.home=${tmp.resolve("home")}", "-Djava.io.tmpdir=${tmp.resolve("tmp")}", "-cp", System.getProperty("java.class.path"),
             "testigo.MainKt", *args,
-        ).directory(suite.toFile()).redirectErrorStream(true).redirectOutput(tmp.resolve("output").toFile()).apply {
+        ).directory(suite.toFile()).redirectErrorStream(true).redirectOutput(tmp.resolve(output).toFile()).apply {
             environment().clear()
             environment() += mapOf("PATH" to "${tmp.resolve("bin")}:/usr/bin:/bin", "HOME" to "${tmp.resolve("home")}", "ANDROID_HOME" to "${tmp.resolve("sdk")}", "TESTIGO_HOME" to "$state") + env
         }.start()
@@ -236,7 +238,7 @@ class CliProcessTest {
     @Test
     fun `cortarlo mientras instala no deja a adb instalando solo, ni muestra un error`() {
         val slow = device.resolve("slow").also { it.writeText("") }
-        val process = start("run", "--profile", "smoke", "--out", "evidence")
+        val process = start("run", "--profile", "smoke", "--device", "emulator-5554", "--out", "evidence")
         await("adb install") { slow.readText().isNotBlank() }
         val install = ProcessHandle.of(slow.readText().trim().toLong()).get()
 
@@ -264,7 +266,7 @@ class CliProcessTest {
         suite.resolve("flows/otro.yaml").writeText("appId: com.empresa.app\n---\n- launchApp\n")
         val hung = device.resolve("hung")
         device.resolve("maestro.sh").writeText("case \"$*\" in *otro.yaml) echo Abrir; echo $$ >'$hung'; exec sleep 60 ;; esac\n")
-        val process = start("run", "--profile", "dev", "--out", "evidence", "--ci")
+        val process = start("run", "--profile", "dev", "--device", "emulator-5554", "--out", "evidence", "--ci")
         await("el segundo flow") { hung.isRegularFile() && hung.readText().isNotBlank() }
         val maestro = ProcessHandle.of(hung.readText().trim().toLong()).get()
 
@@ -281,5 +283,16 @@ class CliProcessTest {
         assertTrue("corrida interrumpida" in files.getValue("junit.xml").readText())
         assertEquals("Abrir\n", evidence().single { it.endsWith("otro/maestro/console.txt") }.readText())
         assertEquals(emptyList<Path>(), tmp.resolve("tmp").listDirectoryEntries())
+    }
+
+    @Test
+    fun `si Maestro no arranca, lo dice antes de instalar la app`() {
+        script("bin/maestro", "echo 'Unsupported class file major version'; exit 1\n")
+
+        val (code, output) = run()
+
+        assertEquals(2, code, output)
+        assertTrue("Maestro no arranca: terminó con código 1: Unsupported class file major version" in output, output)
+        assertFalse("install" in device.resolve("adb.log").takeIf { it.exists() }?.readText().orEmpty())
     }
 }

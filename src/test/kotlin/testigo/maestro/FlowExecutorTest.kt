@@ -331,6 +331,18 @@ class FlowExecutorTest {
     }
 
     @Test
+    fun `sin espacio para otro flow se detiene, con lo que ya corrio`() {
+        val full = ArrayDeque(listOf(null, "Quedan 3 MB libres en el disco de la evidencia (/e). Libera espacio y vuelve a correr."))
+        val result = FlowExecutor(MaestroCli(fakeMaestro()), space = { full.removeFirst() })
+            .run(listOf(flow("ok.yaml", null), flow("dos.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+
+        assertEquals(listOf("ok"), result.flows.map { it.name })
+        assertEquals(1, result.notRun)
+        assertTrue(result.aborted!!.startsWith("Quedan 3 MB libres"), result.aborted)
+        assertEquals(ExitCode.ENVIRONMENT, result.exitCode)
+    }
+
+    @Test
     fun `al terminar bien informa una sola vez, y el cierre de la JVM ya no vuelve a hacerlo`() {
         Cleanup.runAll()
         val reported = mutableListOf<RunResult>()

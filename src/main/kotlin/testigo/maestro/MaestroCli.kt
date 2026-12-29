@@ -80,7 +80,7 @@ class MaestroCli(
         val process = try {
             Cleanup.start(builder::start) { close(it.toHandle(), closeGrace) }
         } catch (e: IOException) {
-            throw TestigoException("No se pudo ejecutar Maestro (${executable.fileName}): ${e.message}. Revisa testigo doctor.")
+            throw TestigoException("No se pudo ejecutar Maestro: ${e.message}. Revísalo con testigo doctor.")
         }
         onStart(process.toHandle())
         try {

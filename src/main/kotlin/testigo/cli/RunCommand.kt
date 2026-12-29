@@ -34,6 +34,7 @@ import testigo.config.RunPlanner
 import testigo.logs.LogCapture
 import testigo.maestro.FlowExecutor
 import testigo.maestro.MaestroCli
+import testigo.maestro.MaestroNotStarting
 import testigo.maestro.RunResult
 import testigo.maestro.StaleMaestro
 import testigo.maestro.YamlFlowHeaderReader
@@ -45,6 +46,7 @@ import testigo.policy.FlowLinter
 import testigo.policy.FlowVariable
 import testigo.policy.MaestroEnvironment
 import testigo.policy.PolicyReport
+import testigo.preflight.EvidencePlace
 import testigo.preflight.TestigoHome
 import testigo.preflight.Preflight
 import testigo.process.Cleanup
@@ -241,16 +243,23 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
 
         Cleanup.watch()
         echo("\nPreflight")
+        val place = EvidencePlace(plan.out.value)
+        val version: Result<String>
         val (maestro, preflight) = try {
             preflightStep.checkArtifact(plan)
+            place.check()
             val maestro = MaestroCli.locate()
+            // Antes de instalar la app: si Maestro no arranca, no hay nada que correr.
+            version = runCatching { maestro.checkedVersion() }
+            version.exceptionOrNull()?.let {
+                if (it is MaestroNotStarting) throw TestigoException("Maestro no arranca: ${it.message}. Revísalo con testigo doctor.")
+            }
             maestro to preflightStep.run(plan)
         } catch (e: TestigoException) {
             Cleanup.settle()
             echo("Error: ${e.message}", err = true)
             throw ProgramResult(e.exitCode.code)
         }
-        val version = runCatching { maestro.checkedVersion() }
         val installed = version.getOrNull()
         echo("  Maestro        ${installed ?: "versión desconocida: ${version.exceptionOrNull()?.message}"}")
         val pinned = plan.project.config.maestro.version
@@ -268,7 +277,7 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
         } else {
             null
         }
-        val warnings = preflight.warnings + proxy?.warnings.orEmpty() +
+        val warnings = place.warnings() + preflight.warnings + proxy?.warnings.orEmpty() +
             listOfNotNull(pinned?.takeIf { installed != null && it != installed }?.let { "Maestro $installed instalado, pero testigo.yaml fija $it." })
         val config = plan.project.config
         // El repo del artefacto (la app, con el branch del ticket) y, si no, el de la suite. Solo lectura local.
@@ -366,6 +375,7 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
             stale = StaleMaestro.of(TestigoHome.dir().resolve("run"), preflight.device.serial) { remote ->
                 ScreenRecorder.deleteLeftover(preflight.adb, preflight.device.serial, ProcessCommandRunner(), remote)
             },
+            space = place::problem,
             staleLogs = { logCapture(preflight.device.serial).closeStale() },
             guard = AdbDeviceGuard(Adb(preflight.adb, ProcessCommandRunner()), preflight.device.serial, preflight.app.packageName, preflight.device.sdk, preflight.device.user),
             screenshot = Screenshot(preflight.adb, preflight.device.serial)::take,

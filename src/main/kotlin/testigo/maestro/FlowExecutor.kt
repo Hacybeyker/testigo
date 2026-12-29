@@ -209,6 +209,8 @@ class FlowExecutor(
     private val sessionTtl: Duration = MaestroCli.SESSION_TTL,
     /** null: no se revisa el dispositivo. Si no, se revisa antes y después de cada flow. */
     private val guard: DeviceGuard? = null,
+    /** Se pregunta antes de cada flow: por qué no hay espacio para otro, o null. */
+    private val space: () -> String? = { null },
     /** null: sin captura. Si no, guarda la pantalla en el archivo que recibe; false si no pudo. */
     private val screenshot: ((Path) -> Boolean)? = null,
     /** null: no se anota el Maestro en curso ni se busca el de una corrida anterior. */
@@ -301,6 +303,12 @@ class FlowExecutor(
                     progress("  ! Maestro se cortó sin soltar el dispositivo: espero ${format(sessionTtl)}")
                     Thread.sleep(sessionTtl.inWholeMilliseconds)
                     heldSession = false
+                }
+                val full = space()
+                if (full != null) {
+                    aborted = full
+                    progress("  ✗ $full")
+                    break@rounds
                 }
                 val check = guard?.beforeFlow()
                 check?.notes?.forEach { progress("  ! $it") }
