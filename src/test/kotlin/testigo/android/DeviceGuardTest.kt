@@ -1,5 +1,6 @@
 package testigo.android
 
+import testigo.TestigoException
 import testigo.process.CommandResult
 import testigo.process.CommandRunner
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -309,7 +310,14 @@ class DeviceGuardTest {
         }
 
         assertEquals(listOf(0, 1), listOf(await(0), await(5)))
-        val error = org.junit.jupiter.api.Assertions.assertThrows(testigo.TestigoException::class.java) { await(1_000) }
+        val hangs = object : CommandRunner {
+            var calls = 0
+            override fun run(command: List<String>, timeout: Duration): CommandResult =
+                if (calls++ == 0) throw TestigoException("adb shell no terminó en 30s.") else CommandResult(0, "1\npackage:/system/framework/framework-res.apk\n", "")
+        }
+        BootWait(Adb(Path.of("adb"), hangs), "emulator-5554", sleep = { clock += it.inWholeMilliseconds }, now = { clock }).await {}
+        assertEquals(2, hangs.calls, "un adb que se cuelga una vez no corta la espera")
+        val error = org.junit.jupiter.api.Assertions.assertThrows(TestigoException::class.java) { await(1_000) }
         assertTrue("emulator-5554 no terminó de arrancar en 3m" in error.message!!, error.message)
     }
 
