@@ -486,7 +486,7 @@ Antes de tocar el dispositivo o Maestro, `testigo run` revisa cada flow, sus sub
 
 - comandos de IA (`assertWithAI`, `assertNoDefectsWithAI`, `extractTextWithAI`);
 - `http` en JavaScript hacia un host que no sea localhost, o con una URL que no se puede verificar;
-- credenciales escritas en el YAML: valores fijos en `env` para claves como `PASSWORD` o `TOKEN`, texto fijo en un campo de contraseña, o tokens JWT;
+- credenciales escritas en el YAML: valores fijos en `env` para claves como `PASSWORD` o `TOKEN`, también como respaldo (`${PASSWORD || '…'}`), texto fijo en un campo de contraseña, o tokens JWT;
 - lo que no se puede revisar: una ruta dinámica, un archivo que no existe, un YAML inválido, o un script que no se entiende o que llega a `http` por otro camino (`globalThis[…]`, `constructor`, `eval`, `load`).
 
 **Lo que no cubre.** La revisión evita descuidos; no es un aislamiento contra código escrito para esquivarla. Tampoco mira lo que hacen la app y el navegador: la red de la propia app sigue igual, y un `openLink` a una web abre esa web, con lo que lleve el enlace.
