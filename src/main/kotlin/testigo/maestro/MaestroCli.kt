@@ -31,7 +31,10 @@ data class MaestroTest(
     val sessionDir: Path,
     /** Salida de consola de Maestro. */
     val console: Path,
-    /** El driver se instala en el primer flow de la corrida; los siguientes lo reutilizan. */
+    /**
+     * true en el primer flow de la corrida: Maestro instala su driver y lo quita al cerrarse. Con false lo instala si falta y lo
+     * deja, así que se reutiliza desde el tercero.
+     */
     val reinstallDriver: Boolean,
     val timeout: Duration,
 ) {

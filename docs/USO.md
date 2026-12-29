@@ -450,7 +450,9 @@ Cada entrada de `flows`: `name` (el de su carpeta), `file`, `status` (`passed` o
 
 **Alertas iguales.** Se agrupan, con su cantidad. `summary.md` no lleva bodies ni query strings. El branch y el commit salen del repo de git del artefacto (el de la app) o, si no está en uno, del de la suite; solo se lee git local (`rev-parse`, `symbolic-ref` y `status`). Un repo que ocupa toda tu carpeta personal (dotfiles) no cuenta.
 
-El primer flow instala el driver de Maestro y los siguientes lo reutilizan. Si un flow falla, los demás igual se ejecutan.
+Cada flow corre en su propio Maestro. El del primero instala el driver de Maestro (`dev.mobile.maestro`) y lo quita al terminar; el del segundo lo instala otra vez y lo deja, y desde el tercero se reutiliza. Al final de la corrida queda en el dispositivo. Tras un timeout o un reinicio del dispositivo, el flow siguiente lo reinstala. Si un flow falla, los demás igual se ejecutan.
+
+En una Mac, una suite larga se detiene a la mitad si el equipo se duerme. Para que no pase mientras corre: `caffeinate -i testigo run …` (cerrar la tapa la duerme igual).
 
 ### Red sin Chucker
 
