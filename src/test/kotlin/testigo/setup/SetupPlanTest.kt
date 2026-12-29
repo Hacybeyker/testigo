@@ -249,6 +249,20 @@ class SetupPlanTest {
         assertEquals("0.3.0", Machine.activeVersion(version, state))
     }
 
+    @Test
+    fun `en una terminal que no lee el perfil ninguna fila pide abrir otra`() {
+        installEverything()
+        executable(tmp.resolve("otro/testigo"))
+        val env = clean() + mapOf("SHELL" to "/bin/tcsh", "TESTIGO_JAVA_IGNORED" to "/no/existe", "PATH" to "${tmp.resolve("otro")}:/usr/bin:/bin")
+        val first = inspect(env)
+        home.resolve(".testigo").createDirectories().resolve("env.sh").writeText(SetupPlan.rendered(first, SetupPlan.envEntries(first)))
+        first.shell.profile!!.writeText(ShellEnv.block(home.resolve(".testigo/env.sh"), home) + "\n")
+
+        val checks = SetupPlan.checks(inspect(env))
+
+        assertTrue("no lee" in checks.of("Terminal").detail, checks.toString())
+        assertTrue(checks.none { "terminal nueva" in "${it.detail} ${it.fix}" }, checks.toString())
+    }
 
     @Test
     fun `avisa si otro testigo va antes en el PATH, pero no por un enlace a esta instalacion`() {

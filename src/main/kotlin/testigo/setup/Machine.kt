@@ -377,11 +377,16 @@ object SetupPlan {
         val where = "${s.javaVersion} · ${s.show(s.javaHome)}"
         s.javaIgnored?.let { ignored ->
             val fixed = s.shell.profile?.let { ShellEnv.display(it, s.shellHome) }.takeIf { terminalUpToDate(s, envEntries(s)) }
+            val fix = when {
+                !ShellEnv.readsProfile(s.shell.kind, s.env) -> "Corrige JAVA_HOME en el archivo de inicio de tu terminal, o quítalo de ahí."
+                fixed != null -> "Ya quedó corregido en $fixed: abre una terminal nueva."
+                else -> "La configuración de la terminal de testigo setup lo corrige."
+            }
             return Check(
                 "Java",
                 CheckStatus.WARN,
                 "$where · tu JAVA_HOME ($ignored) no es un Java 17 o más",
-                fixed?.let { "Ya quedó corregido en $it: abre una terminal nueva." } ?: "La configuración de la terminal de testigo setup lo corrige.",
+                fix,
             )
         }
         return when (s.javaOrigin) {
@@ -466,7 +471,7 @@ object SetupPlan {
         if (s.windows) return null
         val other = Machine.foreignTestigo(s) ?: return null
         val entries = plannedEntries(s)
-        val writesFirst = entries.any { it is EnvEntry.PathDir && it.tag == ShellEnv.TAG_TESTIGO }
+        val writesFirst = ShellEnv.readsProfile(s.shell.kind, s.env) && entries.any { it is EnvEntry.PathDir && it.tag == ShellEnv.TAG_TESTIGO }
         val fix = when {
             writesFirst && !terminalUpToDate(s, entries) ->
                 "La configuración de la terminal de testigo setup pone esta instalación primero. Después puedes borrar la otra."
@@ -482,6 +487,13 @@ object SetupPlan {
         val profile = s.shell.profile ?: s.shell.envFile
         return when {
             s.windows -> Check("Terminal", CheckStatus.SKIP, "en Windows, testigo setup todavía no configura la terminal")
+            missing.isNotEmpty() && terminalUpToDate(s, entries) && !ShellEnv.readsProfile(s.shell.kind, s.env) -> Check(
+                "Terminal",
+                CheckStatus.WARN,
+                "tu terminal (${s.env["SHELL"]?.substringAfterLast('/')}) no lee ${ShellEnv.display(profile, s.shellHome)}",
+                "Copia las variables de ${ShellEnv.display(s.shell.envFile, s.shellHome)} a su archivo de inicio, con su sintaxis. " +
+                    "Sin ellas testigo también funciona, con su ruta completa.",
+            )
             missing.isNotEmpty() && terminalUpToDate(s, entries) -> Check(
                 "Terminal",
                 CheckStatus.WARN,

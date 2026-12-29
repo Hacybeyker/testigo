@@ -5,7 +5,9 @@ import testigo.android.VersionOrder
 import testigo.process.Cleanup
 import testigo.util.deleteTree
 import testigo.util.ensureDirectory
+import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import kotlin.io.path.exists
@@ -63,13 +65,31 @@ class MaestroInstaller(private val downloader: Fetcher, private val progress: (S
             // Igual que el instalador oficial (cp -rf maestro/* ~/.maestro), pero sin dejar jars de otra versión en lib/.
             val files = Files.walk(source).use { paths -> paths.filter { it.isRegularFile() }.map { source.relativize(it) }.toList() }
             if (!previous) files.firstOrNull { dir.resolve(it).exists() }?.let { throw TestigoException(foreign(dir, it.toString())) }
-            jars(dir).forEach { Files.delete(it) }
-            files.forEach { file ->
-                val destination = dir.resolve(file)
-                destination.parent.ensureDirectory()
-                Files.move(source.resolve(file), destination, StandardCopyOption.REPLACE_EXISTING)
-            }
+            Cleanup.uninterrupted { replace(dir, source, files, aside = work.resolve("anterior")) }
             dir.resolve("bin/maestro")
+        }
+    }
+
+    /** Pone [files] de [source] en [dir]. Lo que había va a [aside] y, si algo falla a la mitad, vuelve a su lugar. */
+    private fun replace(dir: Path, source: Path, files: List<Path>, aside: Path) {
+        val old = (jars(dir).map { dir.relativize(it) } + files).distinct().filter { dir.resolve(it).exists(LinkOption.NOFOLLOW_LINKS) }
+        val placed = mutableListOf<Path>()
+        val moved = mutableListOf<Path>()
+        try {
+            old.forEach { file ->
+                aside.resolve(file).parent.ensureDirectory()
+                Files.move(dir.resolve(file), aside.resolve(file))
+                moved.add(file)
+            }
+            files.forEach { file ->
+                dir.resolve(file).parent.ensureDirectory()
+                Files.move(source.resolve(file), dir.resolve(file))
+                placed.add(file)
+            }
+        } catch (e: IOException) {
+            placed.forEach { file -> runCatching { Files.delete(dir.resolve(file)) }.onFailure(e::addSuppressed) }
+            moved.forEach { file -> runCatching { Files.move(aside.resolve(file), dir.resolve(file)) }.onFailure(e::addSuppressed) }
+            throw e
         }
     }
 
