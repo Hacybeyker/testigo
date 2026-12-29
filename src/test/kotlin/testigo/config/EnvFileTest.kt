@@ -61,6 +61,12 @@ class EnvFileTest {
     }
 
     @Test
+    fun `avisa de un comentario tras un valor vacio y respeta las comillas de adentro`() {
+        assertEquals(1, EnvFile.warnings("USER= # pendiente\n", ".env.testigo").size)
+        assertEquals("say \"hi\" # now", EnvFile.parse("P=\"say \"hi\" # now\"\n", ".env.testigo")["P"])
+    }
+
+    @Test
     fun `un archivo guardado con BOM se lee igual`() {
         assertEquals(mapOf("USER" to "qa"), EnvFile.parse("\uFEFFUSER=qa\n", ".env.testigo"))
     }
