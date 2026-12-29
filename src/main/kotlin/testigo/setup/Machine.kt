@@ -172,7 +172,7 @@ object Machine {
      */
     fun pathBin(appHome: Path?, state: Path): Path? {
         appHome ?: return null
-        return if (installKind(appHome, state) == InstallKind.SCRIPT) state.resolve(INSTALLER_DIR).resolve(CURRENT).resolve("bin") else appHome.resolve("bin")
+        return if (installKind(appHome, state) == InstallKind.SCRIPT) cliDir(appHome, state).resolve(CURRENT).resolve("bin") else appHome.resolve("bin")
     }
 
     /**
@@ -181,7 +181,7 @@ object Machine {
      */
     fun installKind(appHome: Path?, state: Path): InstallKind {
         appHome ?: return InstallKind.SOURCE
-        val cli = state.resolve(INSTALLER_DIR)
+        val cli = cliDir(appHome, state)
         val current = cli.resolve(CURRENT)
         return runCatching {
             val real = appHome.toRealPath()
@@ -193,9 +193,20 @@ object Machine {
         }.getOrDefault(InstallKind.MANUAL)
     }
 
-    /** La versión a la que apunta `cli/current`, o null si install.sh no instaló ninguna. */
-    fun activeVersion(state: Path): String? = runCatching {
-        state.resolve(INSTALLER_DIR).resolve(CURRENT).toRealPath().name
+    /**
+     * Donde install.sh dejó [appHome]. Una instalación compartida, en la que este usuario no puede escribir, no está en su
+     * [state], pero su `cli/current` es igual de estable.
+     */
+    private fun cliDir(appHome: Path, state: Path): Path {
+        val mine = state.resolve(INSTALLER_DIR)
+        val parent = runCatching { appHome.toRealPath().parent }.getOrNull() ?: return mine
+        val shared = parent.name == INSTALLER_DIR && Files.isSymbolicLink(parent.resolve(CURRENT)) && runCatching { mine.toRealPath() }.getOrNull() != parent
+        return if (shared) parent else mine
+    }
+
+    /** La versión a la que apunta el `cli/current` de [appHome], o null si install.sh no instaló ninguna. */
+    fun activeVersion(appHome: Path, state: Path): String? = runCatching {
+        cliDir(appHome, state).resolve(CURRENT).toRealPath().name
     }.getOrNull()
 
     /**

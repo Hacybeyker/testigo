@@ -7,12 +7,26 @@ export TESTIGO_APP_HOME
 # Instalado por install.sh con otra TESTIGO_HOME: esa variable solo valió durante la instalación. Sin recordarla, el JDK y
 # la configuración irían a ~/.testigo, y el PATH quedaría fijo en esta versión en vez de en cli/current.
 testigo_cli=${APP_HOME%/*}
+testigo_shared=
+# Si es de otra persona y no se puede escribir ahí, lo de este usuario va a su ~/.testigo.
 if [ -z "$TESTIGO_HOME" ] && [ "${testigo_cli##*/}" = cli ] && [ -h "$testigo_cli/current" ] &&
     [ "$testigo_cli" != "$( cd -P -- "$HOME/.testigo/cli" 2>/dev/null && pwd )" ]
 then
-    TESTIGO_HOME=${testigo_cli%/cli}
-    export TESTIGO_HOME
+    if [ -w "${testigo_cli%/cli}" ] ; then
+        TESTIGO_HOME=${testigo_cli%/cli}
+        export TESTIGO_HOME
+    else
+        testigo_shared=${testigo_cli%/cli}    # su JDK sí se puede leer
+    fi
 fi
+# Igual que install.sh: absoluta, y con la ~ que llega escrita cuando la variable va entre comillas.
+# shellcheck disable=SC2088 # la ~ se compara tal cual: aquí nadie la expandió
+case $TESTIGO_HOME in
+    "" | /*) ;;
+    "~")     TESTIGO_HOME=$HOME ;;
+    "~/"*)   TESTIGO_HOME=$HOME/${TESTIGO_HOME#??} ;;
+    *)       TESTIGO_HOME=$PWD/${TESTIGO_HOME#./} ;;
+esac
 testigo_state=${TESTIGO_HOME:-$HOME/.testigo}
 case $testigo_state in
     "$HOME"/*) testigo_show="~${testigo_state#"$HOME"}" ;;
@@ -184,6 +198,7 @@ if "$testigo_need" ; then
     for testigo_dir in \
         "$( testigo_path_home )" \
         "$testigo_state/jdk/current" \
+        "${testigo_shared:+$testigo_shared/jdk/current}" \
         "$( "$darwin" && /usr/libexec/java_home -v 17+ 2>/dev/null )" \
         "/Applications/Android Studio"*.app/Contents/jbr/Contents/Home \
         "$HOME/Applications/Android Studio"*.app/Contents/jbr/Contents/Home \
@@ -219,7 +234,11 @@ if "$testigo_need" ; then
         else
             echo "Error: testigo necesita Java 17 o más y no encontré ninguno (ni en el PATH, ni el de Android Studio)." >&2
         fi
-        echo "Ejecuta \`$( testigo_command ) setup\` en una terminal: descarga Java 21 en $testigo_show/jdk, sin root." >&2
+        if [ -f /etc/alpine-release ] ; then
+            echo "Alpine usa musl y el Java que descarga testigo setup no funciona aquí. Instálalo con: apk add openjdk17" >&2
+        else
+            echo "Ejecuta \`$( testigo_command ) setup\` en una terminal: descarga Java 21 en $testigo_show/jdk, sin root." >&2
+        fi
         echo "O apunta JAVA_HOME a un JDK 17 o más nuevo, por ejemplo el que trae Android Studio (jbr)." >&2
         echo >&2
         exit 2
