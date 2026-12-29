@@ -78,5 +78,18 @@ class NativeLibsTest {
         assertEquals(listOf("base/lib/arm64-v8a/liba.so", "base/lib/x86_64/liba.so"), libs.map { it.path })
         assertEquals(listOf(true, false), libs.map { it.aligned })
         assertTrue(libs.all { it.zipAligned == null })
+        assertEquals(listOf(false, false), NativeLibs.scan(aab, ArtifactFormat.AAB, null, bundleAligned = false).map { it.aligned })
+    }
+
+    @Test
+    fun `la configuracion del AAB dice si sus APKs quedan en 16 KB`() {
+        fun aligned(version: String, libs: String) =
+            NativeLibs.bundleAligned("""{"bundletool": {"version": "$version"}, "optimizations": {"uncompressNativeLibraries": {$libs}}}""")
+
+        assertEquals(true, aligned("1.18.3", """"enabled": true, "alignment": "PAGE_ALIGNMENT_16K""""))
+        assertEquals(false, aligned("1.18.3", """"enabled": true, "alignment": "PAGE_ALIGNMENT_4K""""))
+        assertEquals(listOf(false, false, true, true), listOf("1.15.6", "1.16.1", "1.17.0", "1.18.3").map { aligned(it, """"enabled": true""") })
+        assertEquals(null, aligned("1.15.6", ""), "comprimidas: Android las extrae y la alineación del zip no importa")
+        assertEquals(null, NativeLibs.bundleAligned("no es JSON"))
     }
 }

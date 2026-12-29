@@ -43,6 +43,7 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 enum class CheckStatus { OK, WARN, FAIL, SKIP }
@@ -463,7 +464,7 @@ class Doctor(
         if (!result.ok || lines.firstOrNull()?.toLongOrNull() != NativeLibs.PAGE_16K) return null
         val abi = lines.getOrNull(1)?.takeIf { it.isNotEmpty() }
         val libs = try {
-            NativeLibs.scan(app.artifact.path, app.artifact.format, abi)
+            NativeLibs.scan(app.artifact.path, app.artifact.format, abi, bundleAligned(app))
         } catch (e: java.io.IOException) {
             return Check("16 KB", CheckStatus.WARN, "el dispositivo usa páginas de 16 KB y no pude leer las libs nativas del build: ${e.message}")
         }
@@ -483,6 +484,17 @@ class Doctor(
             "Usa un dispositivo o emulador de 4 KB (una imagen de sistema sin «16 KB»), o alinea el build: AGP 8.5.1 o más, " +
                 "NDK r28 o más, y dependencias con esas libs ya alineadas. Mientras tanto, los flows tienen que cerrar el aviso.",
         )
+    }
+
+    /** Solo para un AAB: null si no lo es o no se pudo leer su configuración. */
+    private fun bundleAligned(app: ArtifactInfo): Boolean? {
+        if (app.artifact.format != ArtifactFormat.AAB) return null
+        val result = try {
+            bundletool?.run(listOf("dump", "config", "--bundle=${app.artifact.path}"), 1.minutes)
+        } catch (_: TestigoException) {
+            null
+        }
+        return result?.takeIf { it.ok }?.let { NativeLibs.bundleAligned(it.stdout) }
     }
 
     private fun installed(packageName: String?, app: ArtifactInfo?): Pair<Check, InstalledPackage?> {
