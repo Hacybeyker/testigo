@@ -217,6 +217,22 @@ class RunReportTest {
     }
 
     @Test
+    fun `el summary dice que evidencia falta, por que y en que flows`() {
+        val noNetwork = NetworkOutcome(note = "run-as falló en com.empresa.app")
+        val run = result().copy(
+            flows = listOf(
+                flow("uno", FlowStatus.PASSED, noNetwork),
+                flow("dos", FlowStatus.PASSED, noNetwork).copy(videoNote = "no se pudo traer el video del dispositivo"),
+            ),
+        )
+
+        val summary = RunReport.summary(run, context(), tmp)
+
+        assertTrue("### Evidencia que falta\n- **Red** (en todos): run-as falló en com.empresa.app\n- **Video** (dos): no se pudo traer" in summary, summary)
+        assertFalse("Evidencia que falta" in RunReport.summary(result(), context(), tmp))
+    }
+
+    @Test
     fun `si no entran todas las alertas nombra el archivo que si se escribio`() {
         val alerts = Array(30) { NetworkSummary.Alert("GET", "api.qa.example.com", "/v1/recurso$it", 500, 90, error = true, slow = false) }
         fun summary(outcome: NetworkOutcome): String {
