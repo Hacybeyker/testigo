@@ -1,5 +1,6 @@
 package testigo.redact
 
+import testigo.BuildInfo
 import testigo.config.RedactConfig
 import testigo.config.RedactPreset
 import testigo.util.Json
@@ -232,6 +233,43 @@ class RedactorTest {
         val redacted = all.hides(multipart, "hunter2")
         assertTrue("\r\n\r\n***\r\n--x" in redacted && "basico" in redacted, redacted)
         assertEquals("<s:login><s:password>***</s:password><plan>1</plan></s:login>", all.hides("<s:login><s:password>hunter2</s:password><plan>1</plan></s:login>", "hunter2"))
+    }
+
+    @Test
+    fun `un multipart bien enmascarado no es un hallazgo en network txt, que lleva sangria`() {
+        val body = "--x\nContent-Disposition: form-data; name=\"email\"\n\nqa@test.com\n--x\nContent-Disposition: form-data; name=\"pin\"\n\n\n--x--"
+        val file = all.text(body).lines().joinToString("\n") { "  $it" } + "\n\nResponse headers\n  Content-Type: text/plain\n"
+
+        assertTrue("  ***\n  --x" in file, file)
+        assertEquals(emptyList<Finding>(), all.leaks(file))
+        assertEquals(1, all.leaks(file.replace("***", "secreto")).size)
+    }
+
+    @Test
+    fun `una variable igual a una palabra que escribe testigo no deja la evidencia como no apta`() {
+        val har = """{"log":{"creator":{"name":"testigo"},"entries":[{"request":{"method":"GET","url":"https://a.b/c","headers":[]}}]}}"""
+        val text = "2 llamadas · 0 con error\nHora del dispositivo. Datos\n\n#1  GET  200  10 ms\nhttps://a.b/c\n\nRequest headers\n  a: b\n\nResponse body (text/plain)\n  hola\n"
+        for (word in listOf("test", "testigo", "GET", "headers", "request", "Response", "dispositivo")) {
+            val redactor = Redactor(RedactRules.NONE, mapOf("AMBIENTE" to word))
+            assertEquals(emptyList<Finding>(), redactor.leaks(har), word)
+            assertEquals(emptyList<Finding>(), redactor.leaks(text), word)
+            assertEquals(1, redactor.leaks(text.replace("hola", "hola $word")).size, word)
+            assertEquals(1, redactor.leaks(har.replace("a.b/c", "a.b/$word")).size, word)
+        }
+        val notes = "Request headers\n  (ninguno registrado)\n\nResponse body (image/png)\n  (imagen: no se incluye)\n\nRequest body\n  (binario: Chucker no lo guarda como texto)\n\nResponse body\n  (vacío)\n"
+        val comments = """{"content":{"comment":"imagen: no se incluye en el HAR"},"postData":{"comment":"cuerpo binario: Chucker no lo guarda como texto"}}"""
+        for (word in listOf("vacío", "ninguno", "imagen", "binario", "texto", "incluye")) {
+            val redactor = Redactor(RedactRules.NONE, mapOf("TIPO" to word))
+            assertEquals(emptyList<Finding>(), redactor.leaks(notes) + redactor.leaks(comments), word)
+            assertEquals(1, redactor.leaks("$notes\n  hay $word").size, word)
+        }
+        assertEquals("""{"app":{"name":"****"}}""", Redactor(RedactRules.NONE, mapOf("TIPO" to "app")).document("""{"app":{"name":"app"}}"""))
+        val dated = """{"log":{"version":"1.2","creator":{"version":"${BuildInfo.VERSION}"},"entries":[{"startedDateTime":"2026-12-29T01:02:03.123Z","request":{"httpVersion":"HTTP/2.0","url":"https://a.b/c"}}]}}"""
+        for (value in listOf("2026", "123", "2.0", "1.2", "0.5", "HTTP")) {
+            val redactor = Redactor(RedactRules.NONE, mapOf("DATO" to value))
+            assertEquals(emptyList<Finding>(), redactor.leaks(dated), value)
+            assertEquals(1, redactor.leaks(dated.replace("a.b/c", "a.b/$value")).size, value)
+        }
     }
 
     @Test
