@@ -86,7 +86,11 @@ class FlowExecutorTest {
                 echo "Respuesta: $JWT"
                 echo '{"session":"$JWT"}' > "${'$'}out/2026-10-16_143012/${'$'}name/commands.json"
                 echo "[Passed] ${'$'}name (1s)";;
-              *cuelga*) sleep 30; echo "[Passed] ${'$'}name (1s)";;
+              *cuelga*)
+                mkdir -p "${'$'}out/2026-10-16_143012/${'$'}name/logs"
+                printf '%s\n' "x.onCommandStart: Input text s3cret-99 RUNNING" \
+                  > "${'$'}out/2026-10-16_143012/${'$'}name/logs/maestro.log"
+                sleep 30; echo "[Passed] ${'$'}name (1s)";;
               *intermitente*)
                 # Falla la primera vez y pasa las siguientes.
                 if [ -f "${'$'}(dirname "${'$'}0")/intermitente.ok" ]; then echo "[Passed] ${'$'}name (1s)"
@@ -366,7 +370,7 @@ class FlowExecutorTest {
         val result = executor.run(
             flows = listOf(flow("uno.yaml", null), flow("cuelga.yaml", null), flow("tres.yaml", null)),
             device = "emulator-5554",
-            env = emptyMap(),
+            env = mapOf("PASSWORD" to "s3cret-99"),
             evidenceRoot = tmp.resolve("evidence"),
             appId = "com.empresa.app",
         )
@@ -375,6 +379,7 @@ class FlowExecutorTest {
         val hung = result.flows[1]
         assertTrue(hung.timedOut)
         assertTrue(hung.reason!!.contains("superó el tiempo máximo") && hung.reason.contains("--flow-timeout"), hung.reason)
+        assertTrue("se quedó en el paso «Input text \${PASSWORD}»" in hung.reason, hung.reason)
         assertTrue(progress.any { "cortado por el tiempo máximo" in it }, progress.toString())
         val calls = script.resolveSibling("calls.txt").readLines()
         assertTrue(calls[1].contains("--no-reinstall-driver"), "tras un flow que pasó se reutiliza el driver")
