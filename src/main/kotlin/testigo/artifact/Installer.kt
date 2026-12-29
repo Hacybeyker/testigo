@@ -91,7 +91,8 @@ class Installer(
             outcome = InstallOutcome.REINSTALLED
         }
         if (!succeeded(result)) {
-            throw TestigoException("No se pudo instalar ${app.artifact.path.fileName} en $serial: ${failureReason(result)}")
+            val reason = InstallFailures.explain(result.reason, app.artifact.format, packageName, serial)
+            throw TestigoException("No se pudo instalar ${app.artifact.path.fileName} en $serial: $reason")
         }
 
         val after = adb.installedPackage(serial, packageName)
@@ -130,7 +131,7 @@ class Installer(
             2.minutes,
         )
         if (!specResult.ok) {
-            throw TestigoException("bundletool no pudo leer las características de ${device.serial}: ${failureReason(specResult)}")
+            throw TestigoException("bundletool no pudo leer las características de ${device.serial}: ${specResult.reason}")
         }
 
         // La firma entra en la clave: si cambia la debug key, se vuelven a generar los APKs.
@@ -172,7 +173,7 @@ class Installer(
                 ) + signingArgs,
                 10.minutes,
             )
-            if (!result.ok) throw TestigoException("bundletool no pudo generar los APKs: ${failureReason(result)}")
+            if (!result.ok) throw TestigoException("bundletool no pudo generar los APKs: ${result.reason}")
             if (DebugKeystore.UNSIGNED_WARNING in result.output) throw TestigoException(NO_SIGNING_KEY)
             Files.move(tmp, apks, StandardCopyOption.REPLACE_EXISTING)
         } finally {
@@ -186,7 +187,6 @@ class Installer(
 
     companion object {
         private const val SIGNATURE_MISMATCH = "INSTALL_FAILED_UPDATE_INCOMPATIBLE"
-        private const val USER_RESTRICTED = "INSTALL_FAILED_USER_RESTRICTED"
 
         internal val NO_SIGNING_KEY =
             "No hay con qué firmar los APKs que bundletool genera desde el AAB: testigo.yaml no tiene app.signing y no existe " +
@@ -195,18 +195,6 @@ class Installer(
 
         /** adb antiguos devuelven 0 aunque fallen: también se revisa `Failure [`. */
         private fun succeeded(result: CommandResult) = result.ok && "Failure [" !in result.output
-
-        private fun failureReason(result: CommandResult): String {
-            val reason = result.reason
-            return when {
-                "NO_CERTIFICATES" in reason ->
-                    "$reason\n  Los APKs quedaron sin firma: no existe ~/.android/debug.keystore. Define app.signing en testigo.yaml."
-                USER_RESTRICTED in reason ->
-                    "$reason\n  El teléfono pidió confirmar la instalación y nadie tocó Instalar. En un Xiaomi, activa «Instalar vía USB» " +
-                        "en las opciones de desarrollador; testigo doctor lo revisa."
-                else -> reason
-            }
-        }
 
         private fun safeName(serial: String) = serial.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
