@@ -242,6 +242,7 @@ object RunReport {
                     "requests" to it.requests,
                     "failed" to it.failed,
                     "slow" to it.slow,
+                    "pending" to it.pending,
                     "alerts" to it.alerts.map { alert ->
                         linkedMapOf(
                             "method" to alert.method,
@@ -252,6 +253,7 @@ object RunReport {
                             "error" to alert.error,
                             "slow" to alert.slow,
                             "error_type" to alert.errorType,
+                            "pending" to alert.pending,
                         )
                     },
                 )
@@ -308,6 +310,7 @@ object RunReport {
         val maxMs: Long?,
         val error: Boolean,
         val slow: Boolean,
+        val pending: Boolean,
     )
 
     private fun groups(alerts: List<NetworkSummary.Alert>): List<AlertGroup> {
@@ -321,6 +324,7 @@ object RunReport {
                 maxMs = calls.mapNotNull { it.durationMs }.maxOrNull(),
                 error = calls.any { it.error },
                 slow = calls.any { it.slow },
+                pending = calls.any { it.pending },
             )
         }
     }
@@ -329,7 +333,7 @@ object RunReport {
     private fun alertItems(flow: FlowResult): List<String> = buildList {
         flow.crash?.let { add("crash: " + it.substringBefore(':').substringAfterLast('.')) }
         groups(flow.network?.summary?.alerts.orEmpty()).forEach { group ->
-            val outcome = if (group.error) group.status else "${group.maxMs} ms"
+            val outcome = if (group.error || group.pending) group.status else "${group.maxMs} ms"
             add("${group.method} ${group.endpoint} → $outcome" + if (group.count > 1) " ×${group.count}" else "")
         }
     }

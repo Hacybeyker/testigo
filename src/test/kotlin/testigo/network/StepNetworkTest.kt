@@ -14,7 +14,7 @@ class StepNetworkTest {
 
     /** El reloj del dispositivo va 100 ms adelante del de la máquina: [host] es la hora de la máquina. */
     private fun call(id: Int, method: String, path: String, host: Long, status: Int? = 200, took: Long? = 120) =
-        NetworkCall(id, method, path, status, took, requestMs = host + 100, failed = status == null || status >= 400)
+        NetworkCall(id, method, path, status, took, requestMs = host + 100, failed = (status ?: 0) >= 400, pending = status == null)
 
     private val calls = listOf(
         call(1, "GET", "/config", host = 1_500),
@@ -57,7 +57,7 @@ class StepNetworkTest {
         assertTrue("  paso 4 · inputText · +2.0 s · 0.3 s · sin llamadas" in text, text)
         assertTrue("paso 8 · assertNotVisible \"Cargando\" [sin_spinner] · +42.2 s · 0.1 s · FALLÓ · sin llamadas" in text, text)
         assertTrue("#6 PUT /x → 500 · 120 ms" in text && "· error" in text, text)
-        assertTrue("Fuera de los pasos (1)\n  #5 GET /late → sin respuesta" in text, text)
+        assertTrue("Fuera de los pasos (1)\n  #5 GET /late → sin terminar" in text, text)
         assertFalse("Secreto123" in text, "el texto de inputText nunca sale")
     }
 

@@ -25,7 +25,7 @@ class ChuckerTest {
     @TempDir
     lateinit var tmp: Path
 
-    /** Base con el esquema de Chucker 4.x y tres llamadas: una anterior al flow, un GET 200 y un POST 500. */
+    /** Base con el esquema de Chucker 4.x, que guarda la URL decodificada, y tres llamadas: una anterior al flow, un GET 200 y un POST 500. */
     private fun chuckerDb(): Path {
         val db = tmp.resolve("device/chucker.db")
         Files.createDirectories(db.parent)
@@ -54,7 +54,7 @@ class ChuckerTest {
                 insert.executeUpdate()
             }
             add(1_000, 100, "GET", "https://api.qa.example.com/old", "/old", null, 200, "{}")
-            add(5_000, 120, "GET", "https://api.qa.example.com/movies?page=1&q=a%20b", "/movies?page=1&q=a%20b", null, 200, """{"ok":true}""")
+            add(5_000, 120, "GET", "https://api.qa.example.com/movies?page=1&q=a b", "/movies?page=1&q=a b", null, 200, """{"ok":true}""")
             add(6_000, 4_000, "POST", "https://api.qa.example.com/login", "/login", """{"user":"qa","password":"Secreto123"}""", 500, "error")
         }
         return db
@@ -64,7 +64,7 @@ class ChuckerTest {
     fun `lee solo las llamadas desde el inicio del flow`() {
         val transactions = ChuckerDatabase.read(chuckerDb(), since = 5_000)
 
-        assertEquals(listOf("/movies?page=1&q=a%20b", "/login"), transactions.map { it.path })
+        assertEquals(listOf("/movies?page=1&q=a b", "/login"), transactions.map { it.path })
         assertEquals(listOf(Header("Authorization", "Bearer abc")), transactions.first().requestHeaders)
         assertEquals(listOf(false, true), transactions.map { it.failed })
     }
@@ -86,12 +86,26 @@ class ChuckerTest {
         assertEquals(120L, get["time"])
         val request = get["request"] as Map<*, *>
         assertEquals("HTTP/2.0", request["httpVersion"])
+        assertEquals("https://api.qa.example.com/movies?page=1&q=a%20b", request["url"])
         assertEquals(listOf(mapOf("name" to "page", "value" to "1"), mapOf("name" to "q", "value" to "a b")), request["queryString"])
         assertEquals("""{"ok":true}""", ((get["response"] as Map<*, *>)["content"] as Map<*, *>)["text"])
         assertEquals(listOf(mapOf("name" to "Authorization", "value" to "***")), request["headers"])
         val postData = (post["request"] as Map<*, *>)["postData"] as Map<*, *>
         assertEquals("""{"user":"qa","password":"***"}""", postData["text"])
         assertEquals(500L, (post["response"] as Map<*, *>)["status"])
+    }
+
+    @Test
+    fun `el HAR codifica la URL otra vez, y la query dice los valores que mando la app`() {
+        val call = ChuckerDatabase.read(chuckerDb(), since = 5_000).first()
+            .copy(url = "https://api.qa.example.com/películas/50% off?tel=+51 999&q=50%25&vacio=&sola#1")
+        val request = (((Har.build(listOf(call), "1")["log"] as Map<*, *>)["entries"] as List<*>).single() as Map<*, *>)["request"] as Map<*, *>
+
+        assertEquals("https://api.qa.example.com/pel%C3%ADculas/50%25%20off?tel=%2B51%20999&q=50%2525&vacio=&sola%231", request["url"])
+        assertEquals(
+            listOf("tel" to "+51 999", "q" to "50%25", "vacio" to "", "sola#1" to ""),
+            (request["queryString"] as List<*>).map { (it as Map<*, *>)["name"] to it["value"] },
+        )
     }
 
     @Test
@@ -246,7 +260,7 @@ class ChuckerTest {
         val text = NetworkText.render(transactions, summary, redactor, java.time.ZoneOffset.UTC)
 
         assertTrue(text.startsWith("2 llamadas · 1 con error · 1 lentas (≥ 3000 ms)"), text)
-        assertTrue(text.contains("#1  GET  200  120 ms  00:00:05.000\nhttps://api.qa.example.com/movies?page=1&q=a%20b"), text)
+        assertTrue(text.contains("#1  GET  200  120 ms  00:00:05.000\nhttps://api.qa.example.com/movies?page=1&q=a b"), text)
         assertTrue(text.contains("#2  POST  500  4000 ms  00:00:06.000  ERROR LENTA"), text)
         assertTrue(text.contains("Request headers\n  Authorization: ***"), text)
         assertTrue(text.contains("Request body\n  {\n    \"user\": \"qa\",\n    \"password\": \"***\"\n  }"), text)
@@ -296,6 +310,25 @@ class ChuckerTest {
         val moved = ChuckerDatabase.read(db, since = 5_000).first().copy(responseCode = 302, responseHeaders = listOf(Header("location", "https://a.com/login")))
         val entry = (((Json.parse(Json.write(Har.build(listOf(moved), "1"))) as Map<*, *>)["log"] as Map<*, *>)["entries"] as List<*>).single() as Map<*, *>
         assertEquals("https://a.com/login", (entry["response"] as Map<*, *>)["redirectURL"])
+    }
+
+    @Test
+    fun `una llamada que seguia en curso al terminar el flow no cuenta como error, pero se dice`() {
+        val done = ChuckerDatabase.read(chuckerDb(), since = 5_000).first()
+        val waiting = done.copy(url = "https://api.qa.example.com/slow", path = "/slow", responseCode = null, responseDate = null, tookMs = null, responseBody = null)
+        val offline = waiting.copy(path = "/off", error = "java.net.UnknownHostException: x")
+        val calls = listOf(done, waiting, offline)
+
+        val summary = NetworkSummary.of(calls, emptyList(), slowMs = 3_000)
+        assertEquals(listOf(1, 1), listOf(summary.failed, summary.pending))
+        assertEquals(listOf("GET sin terminar · api.qa.example.com/slow", "GET sin respuesta (UnknownHostException) · api.qa.example.com/off"), summary.alertLines())
+        assertEquals(listOf(false to true, true to false), summary.alerts.map { it.error to it.pending })
+        assertEquals(mapOf("sin terminar" to 1), summary.endpoints.single { it.path == "/slow" }.statuses)
+
+        val text = NetworkText.render(calls, summary, Redactor.NONE, java.time.ZoneOffset.UTC)
+        assertTrue("1 con error · 0 lentas (≥ 3000 ms) · 1 sin terminar\n" in text, text)
+        assertTrue("#2  GET  sin terminar  -  00:00:05.000\nhttps://api.qa.example.com/slow\n${NetworkText.PENDING}\n" in text, text)
+        assertTrue("curl \\\n  'https://api.qa.example.com/slow'" in text, "para repetir justo la que no contestó")
     }
 
     @Test

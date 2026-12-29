@@ -15,6 +15,8 @@ data class NetworkCall(
     /** Hora del dispositivo en que salió el request, en milisegundos. */
     val requestMs: Long,
     val failed: Boolean,
+    /** Seguía en curso al terminar el flow. */
+    val pending: Boolean = false,
 )
 
 /**
@@ -83,7 +85,7 @@ object StepNetwork {
     private fun distance(step: Step, hostMs: Long): Long = if (hostMs < step.startMs) step.startMs - hostMs else abs(hostMs - step.endMs)
 
     private fun line(call: NetworkCall, afterMs: Long): String {
-        val outcome = call.status?.toString() ?: "sin respuesta"
+        val outcome = NetworkSummary.label(call.status, call.pending)
         val time = call.durationMs?.let { " · $it ms" }.orEmpty()
         return "#${call.number} ${call.method} ${call.path.ifEmpty { "/" }} → $outcome$time · ${if (afterMs >= 0) "+" else ""}$afterMs ms${if (call.failed) " · error" else ""}"
     }

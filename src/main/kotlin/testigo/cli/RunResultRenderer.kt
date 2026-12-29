@@ -58,7 +58,7 @@ object RunResultRenderer {
             flow.screenshot?.let { appendLine("      captura: ${it.displayFrom(cwd)}") }
             flow.network?.let { network ->
                 network.summary?.let { s ->
-                    appendLine("      red: ${s.requests} llamadas · ${s.failed} con error · ${s.slow} lentas (≥ ${s.slowMs} ms)")
+                    appendLine("      red: ${s.requests} llamadas · ${s.failed} con error · ${s.slow} lentas (≥ ${s.slowMs} ms)" + s.pendingNote())
                     network.highlights.take(MAX_HIGHLIGHTS).forEach { appendLine("        ! $it") }
                     if (network.highlights.size > MAX_HIGHLIGHTS) {
                         appendLine("        … y ${network.highlights.size - MAX_HIGHLIGHTS} más")

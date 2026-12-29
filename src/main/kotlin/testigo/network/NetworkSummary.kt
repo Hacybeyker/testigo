@@ -12,22 +12,25 @@ data class NetworkSummary(
     val hosts: List<String>,
     val endpoints: List<Endpoint>,
     val alerts: List<Alert> = emptyList(),
+    /** Las que seguían en curso cuando terminó el flow. */
+    val pending: Int = 0,
 ) {
-    /** Una llamada con error (status ≥ 400, sin respuesta o error de red) o lenta. Path sin query. */
+    /** Una llamada con error (status ≥ 400 o error de red), lenta o sin terminar. Path sin query. */
     data class Alert(
         val method: String,
         val host: String,
         val path: String,
-        /** null: sin respuesta. */
+        /** null: sin respuesta o sin terminar. */
         val status: Int?,
         val durationMs: Long?,
         val error: Boolean,
         val slow: Boolean,
         /** Sin respuesta: la excepción que guardó Chucker, como `UnknownHostException` o `SocketTimeoutException`. */
         val errorType: String? = null,
+        val pending: Boolean = false,
     ) {
-        /** `500`, `sin respuesta (UnknownHostException)` */
-        val statusLabel: String get() = status?.toString() ?: ("sin respuesta" + (errorType?.let { " ($it)" } ?: ""))
+        /** `500`, `sin respuesta (UnknownHostException)`, `sin terminar` */
+        val statusLabel: String get() = label(status, pending) + (errorType?.takeIf { status == null }?.let { " ($it)" } ?: "")
     }
 
     /**
@@ -40,6 +43,9 @@ data class NetworkSummary(
             listOfNotNull("${key.first} ${key.second}", maxMs?.let { "$it ms" }, key.third).joinToString(" · ") +
                 if (calls.size > 1) " ×${calls.size}" else ""
         }
+
+    /** ` · 2 sin terminar`, solo si las hay. */
+    fun pendingNote(): String = if (pending > 0) " · $pending sin terminar" else ""
 
     data class Endpoint(
         val method: String,
@@ -57,6 +63,7 @@ data class NetworkSummary(
         "requests" to requests,
         "failed" to failed,
         "slow" to slow,
+        "pending" to pending,
         "slow_ms" to slowMs,
         "hosts" to hosts,
         "endpoints" to endpoints.map {
@@ -82,18 +89,22 @@ data class NetworkSummary(
                 "error" to it.error,
                 "slow" to it.slow,
                 "error_type" to it.errorType,
+                "pending" to it.pending,
             )
         },
     )
 
     companion object {
+        /** El status o, sin él, si la llamada falló o si el flow terminó antes que ella. */
+        internal fun label(status: Int?, pending: Boolean): String = status?.toString() ?: if (pending) "sin terminar" else "sin respuesta"
+
         /** `java.net.UnknownHostException: Unable to resolve host…` → `UnknownHostException`. Nunca el mensaje. */
         internal fun exceptionName(error: String): String? =
             error.substringBefore(':').trim().substringAfterLast('.').takeIf { it.isNotEmpty() && it.length <= 80 && ' ' !in it }
 
         /**
          * Con [hosts] vacío entran todas las llamadas; si no, solo las de esos dominios y sus subdominios.
-         * Falla: sin respuesta, error de red o status ≥ 400. Lenta: dura [slowMs] o más.
+         * Falla: error de red o status ≥ 400. Lenta: dura [slowMs] o más.
          */
         fun of(transactions: List<ChuckerTransaction>, hosts: List<String>, slowMs: Long): NetworkSummary {
             val selected = transactions.filter { t ->
@@ -108,7 +119,7 @@ data class NetworkSummary(
                         host = key.second,
                         path = key.third,
                         count = calls.size,
-                        statuses = calls.groupingBy { it.responseCode?.toString() ?: "sin respuesta" }.eachCount().toSortedMap(),
+                        statuses = calls.groupingBy { label(it.responseCode, it.pending) }.eachCount().toSortedMap(),
                         failed = calls.count { it.failed },
                         slow = calls.count { (it.durationMs ?: 0) >= slowMs },
                         maxMs = durations.maxOrNull(),
@@ -123,8 +134,9 @@ data class NetworkSummary(
                 slowMs = slowMs,
                 hosts = hosts,
                 endpoints = endpoints,
+                pending = selected.count { it.pending },
                 alerts = selected
-                    .filter { it.failed || (it.durationMs ?: 0) >= slowMs }
+                    .filter { it.failed || it.pending || (it.durationMs ?: 0) >= slowMs }
                     .map {
                         Alert(
                             method = it.method ?: "GET",
@@ -135,6 +147,7 @@ data class NetworkSummary(
                             error = it.failed,
                             slow = (it.durationMs ?: 0) >= slowMs,
                             errorType = it.error?.let(::exceptionName),
+                            pending = it.pending,
                         )
                     },
             )

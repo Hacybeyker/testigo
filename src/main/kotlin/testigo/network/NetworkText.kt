@@ -13,6 +13,7 @@ import java.time.format.DateTimeFormatter
  */
 object NetworkText {
     private val TIME = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
+    internal const val PENDING = "Seguía en curso al terminar el flow: no hay respuesta que mostrar."
     private const val SEPARATOR = "────────────────────────────────────────────────────────────"
 
     fun render(
@@ -22,7 +23,7 @@ object NetworkText {
         redactor: Redactor,
         zone: ZoneId = ZoneId.systemDefault(),
     ): String = buildString {
-        appendLine("${transactions.size} llamadas · ${summary.failed} con error · ${summary.slow} lentas (≥ ${summary.slowMs} ms)")
+        appendLine("${transactions.size} llamadas · ${summary.failed} con error · ${summary.slow} lentas (≥ ${summary.slowMs} ms)" + summary.pendingNote())
         if (summary.hosts.isNotEmpty()) appendLine("Resumen de: ${summary.hosts.joinToString(", ")}")
         appendLine(
             if (redactor.active) {
@@ -34,7 +35,7 @@ object NetworkText {
         transactions.forEachIndexed { index, t ->
             appendLine()
             appendLine(SEPARATOR)
-            val status = t.responseCode?.toString() ?: "sin respuesta"
+            val status = NetworkSummary.label(t.responseCode, t.pending)
             val time = t.requestDate?.let { TIME.format(Instant.ofEpochMilli(it).atZone(zone)) } ?: "--:--:--"
             val flags = listOfNotNull(
                 "ERROR".takeIf { t.failed },
@@ -43,6 +44,7 @@ object NetworkText {
             appendLine("#${index + 1}  ${t.method ?: "GET"}  $status  ${t.durationMs?.let { "$it ms" } ?: "-"}  $time  $flags".trimEnd())
             appendLine(t.url.orEmpty())
             t.error?.let { appendLine("Error: $it") }
+            if (t.pending) appendLine(PENDING)
             section("Request headers", headers(t.requestHeaders))
             section("Request body", body(t.requestBody, t.requestContentType, t.requestBodyEncoded, image = false))
             section("Response headers", headers(t.responseHeaders))
@@ -51,7 +53,7 @@ object NetworkText {
                 body(t.responseBody, t.responseContentType, t.responseBodyEncoded, t.responseHasImage),
             )
             // Con un body raro, el leak scan puede ver algo en el curl que arriba no: un extra no debe dejar la evidencia no apta.
-            if (t.failed) Curl.of(t)?.takeIf { !redactor.active || redactor.leaks(it.command).isEmpty() }?.let { curl(it, redactor.active) }
+            if (t.failed || t.pending) Curl.of(t)?.takeIf { !redactor.active || redactor.leaks(it.command).isEmpty() }?.let { curl(it, redactor.active) }
         }
     }.trimEnd() + "\n"
 

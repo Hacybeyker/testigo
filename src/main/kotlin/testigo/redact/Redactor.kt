@@ -219,7 +219,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
     companion object {
         const val MASK = "***"
         const val ENV_MASK = "****"
-        internal val OWN_LINE = Regex("""─{20,}\n|#\d+  \S+  |\d+ llamadas · |Hora del dispositivo\. |(?:Request|Response) (?:headers|body)(?: \([^)\n]*\))?(?:\n|$)|""" +
+        internal val OWN_LINE = Regex("""─{20,}\n|#\d+  \S+  |\d+ llamadas · |Hora del dispositivo\. |Seguía en curso al terminar el flow: |(?:Request|Response) (?:headers|body)(?: \([^)\n]*\))?(?:\n|$)|""" +
             """  \((?:ninguno registrado|vacío|imagen: no se incluye|binario: Chucker no lo guarda como texto)\)(?:\n|$)|""" +
             """Para repetirla con curl(?: \([^)\n]*\))?(?:\n|$)|curl(?: (?:-X [A-Z]+|-I|--compressed))* \\\n""")
 

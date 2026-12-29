@@ -1,6 +1,5 @@
 package testigo.network
 
-import java.net.URLDecoder
 import java.time.Instant
 
 /**
@@ -29,11 +28,11 @@ object Har {
                 "request",
                 buildMap {
                     put("method", t.method ?: "GET")
-                    put("url", url)
+                    put("url", ChuckerUrl.encoded(url))
                     put("httpVersion", httpVersion)
                     put("cookies", emptyList<Any>())
                     put("headers", headers(t.requestHeaders))
-                    put("queryString", queryString(url))
+                    put("queryString", ChuckerUrl.parameters(url).map { (name, value) -> mapOf("name" to name, "value" to value) })
                     if (t.requestBody != null || t.requestContentType != null) {
                         put(
                             "postData",
@@ -80,16 +79,6 @@ object Har {
     }
 
     private fun headers(headers: List<Header>) = headers.map { mapOf("name" to it.name, "value" to it.value) }
-
-    internal fun queryString(url: String): List<Map<String, String>> {
-        val query = url.substringAfter('?', "").substringBefore('#')
-        if (query.isEmpty()) return emptyList()
-        return query.split('&').filter { it.isNotEmpty() }.map { pair ->
-            mapOf("name" to decode(pair.substringBefore('=')), "value" to decode(pair.substringAfter('=', "")))
-        }
-    }
-
-    private fun decode(value: String): String = runCatching { URLDecoder.decode(value, Charsets.UTF_8) }.getOrDefault(value)
 
     internal fun httpVersion(protocol: String?): String = when (protocol?.lowercase()) {
         null, "", "http/1.1" -> "HTTP/1.1"

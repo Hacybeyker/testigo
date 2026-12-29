@@ -37,8 +37,11 @@ data class ChuckerTransaction(
     val responseHasImage: Boolean,
     val graphQlOperationName: String?,
 ) {
-    /** Sin respuesta, con error de red o con status de error. */
-    val failed: Boolean get() = error != null || responseCode == null || responseCode >= 400
+    /** Seguía en curso cuando terminó el flow: ni respuesta ni error. No se sabe cómo iba a terminar. */
+    val pending: Boolean get() = error == null && responseCode == null
+
+    /** Con error de red o con status de error. */
+    val failed: Boolean get() = error != null || (responseCode ?: 0) >= 400
 
     /** Duración en ms: la que midió Chucker o, si no, la diferencia entre request y response. */
     val durationMs: Long? get() = tookMs ?: responseDate?.let { end -> requestDate?.let { end - it } }

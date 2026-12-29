@@ -12,6 +12,8 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 
 ### Corregido
 
+- `network.har` lleva la URL codificada, como la mandó la app. Chucker la guarda decodificada y así pasaba al HAR: con un espacio, una tilde, un `+` o un `%`, al repetir la llamada desde Charles o Proxyman salía otra. Los parámetros de `queryString` tampoco cambian ya un `+` por un espacio.
+- Una llamada que seguía en curso cuando terminó el flow sale como `sin terminar` y ya no cuenta como error. Antes se confundía con una que falló sin respuesta. En `metadata.json` y `network-summary.json` es `pending`.
 - Con `--redact`, la consola y `summary.md` dicen cuántas imágenes y videos quedaron sin enmascarar. Antes la evidencia salía como sanitizada sin mencionarlos.
 
 ## 0.5.0 - 2026-12-29

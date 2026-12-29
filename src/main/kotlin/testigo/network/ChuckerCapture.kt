@@ -129,7 +129,7 @@ class ChuckerCapture(
             val note = if (since == null) "no se pudo leer la hora del dispositivo: el HAR puede traer llamadas de flows anteriores" else null
             raw.listDirectoryEntries().forEach { RawEvidence.keepOrDelete(it, dir, it.fileName.toString(), keepRaw) }
             val calls = transactions.mapIndexedNotNull { index, t ->
-                t.requestDate?.let { NetworkCall(index + 1, t.method ?: "?", (t.path ?: "").substringBefore('?'), t.responseCode, t.durationMs, it, t.failed) }
+                t.requestDate?.let { NetworkCall(index + 1, t.method ?: "?", (t.path ?: "").substringBefore('?'), t.responseCode, t.durationMs, it, t.failed, t.pending) }
             }
             return NetworkOutcome(har, text, summaryFile, summary, note, summary.alertLines(), calls = calls, clock = clock)
         } catch (e: java.sql.SQLException) {

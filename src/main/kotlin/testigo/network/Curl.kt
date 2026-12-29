@@ -17,11 +17,6 @@ object Curl {
     private val OWN_HEADERS = setOf("host", "content-length", "connection", "transfer-encoding", "accept-encoding", "content-encoding")
     private val WITH_BODY = setOf("POST", "PUT", "PATCH")
 
-    /** Desde `://` hasta la ruta: el host no se codifica. */
-    private val ORIGIN = Regex("""^[^:/?]+://[^/?]+""")
-    private const val PATH_ENCODED = " \"<>^`{}|\\#%[]"
-    private const val QUERY_ENCODED = "$PATH_ENCODED'+"
-
     /** Linux no acepta un argumento de más de 128 KB, y Chucker guarda hasta 250 000 caracteres. */
     private const val MAX_BODY = 100_000
 
@@ -49,7 +44,7 @@ object Curl {
             if (headers.any { it.name.equals("Accept-Encoding", ignoreCase = true) }) add("--compressed")
         }
         val arguments = buildList {
-            add(quote(encoded(url)))
+            add(quote(ChuckerUrl.encoded(url)))
             headers.filter { it.name.lowercase() !in OWN_HEADERS }.forEach { add("-H " + quote(header(it))) }
             // OkHttp guarda el tipo con el body, no entre los headers. Sin ninguno, curl diría que es un formulario.
             if (headers.none { it.name.equals("Content-Type", ignoreCase = true) }) {
@@ -69,24 +64,6 @@ object Curl {
         // Un multipart separa sus líneas con CRLF, y al pegarlo la terminal lo cambia.
         body.any { it.isISOControl() && it != '\n' && it != '\t' } -> "tiene caracteres que la terminal cambia"
         else -> null
-    }
-
-    /**
-     * Chucker guarda la URL decodificada: tal cual, `curl` la rechazaría o mandaría otra cosa. OkHttp lee un `+` de la query como
-     * espacio, así que uno que quedó era `%2B`. Lo único que no se puede saber es si un `&` o un `/` era parte de un valor.
-     */
-    private fun encoded(url: String): String {
-        val origin = ORIGIN.find(url)?.value.orEmpty()
-        val path = url.removePrefix(origin).substringBefore('?')
-        val query = url.removePrefix(origin).substringAfter('?', "")
-        return origin + percent(path, PATH_ENCODED) + if (query.isEmpty()) "" else "?" + percent(query, QUERY_ENCODED)
-    }
-
-    private fun percent(text: String, encoded: String): String = buildString {
-        text.toByteArray().forEach { byte ->
-            val char = (byte.toInt() and 0xFF).toChar()
-            if (char.code > 0x7E || char in encoded) append("%%%02X".format(char.code)) else append(char)
-        }
     }
 
     /** Con `Nombre:` a secas, curl quita el header en vez de mandarlo vacío. */
