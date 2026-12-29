@@ -579,4 +579,21 @@ class FlowExecutorTest {
         assertEquals(listOf("a", "a-2", "a-3"), names("a", "a", "a"))
         assertEquals(listOf("flow", "summary.md-2"), names("..", "summary.md"), "ni salen de la carpeta de la corrida ni pisan sus archivos")
     }
+
+    @Test
+    fun `con keep-raw tambien hay network-steps`() {
+        val maestro = fakeMaestro()
+        tmp.resolve("bin/commands-pasos.json").writeText(CommandsFixture.JSON)
+        val network = object : NetworkCollector {
+            override fun start() = Unit
+
+            override fun finish(dir: Path, redactor: Redactor) = NetworkOutcome(calls = listOf(NetworkCall(1, "GET", "/config", 200, 80, requestMs = 1_600, failed = false)), clock = ClockOffset(0, 0))
+        }
+        val result = FlowExecutor(MaestroCli(maestro), network = { network }, keepRaw = true)
+            .run(listOf(flow("pasos.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+
+        val dir = result.flows.single().dir
+        assertTrue(dir.resolve("network-steps.txt").exists(), dir.listDirectoryEntries().toString())
+        assertTrue(dir.resolve("raw/maestro").exists())
+    }
 }

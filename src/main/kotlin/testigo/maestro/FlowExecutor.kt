@@ -299,7 +299,9 @@ class FlowExecutor(
         val networkOutcome = networkCollector?.let { orNote({ note -> NetworkOutcome(note = note) }) { it.finish(dir, redactor) } }
         var stepsFile: Path? = null
         val consoleText = try {
-            collect(dir, work, redactor).also { stepsFile = stepNetwork(name, networkOutcome, dir, work, redactor) }
+            // Antes de recoger: con --keep-raw, collect() mueve los crudos de donde se leen los pasos.
+            stepsFile = stepNetwork(name, networkOutcome, dir, work, redactor)
+            collect(dir, work, redactor)
         } finally {
             deleteTree(work)
             Cleanup.unregister(work)
@@ -421,16 +423,19 @@ class FlowExecutor(
         private const val MAESTRO_DEVICE_LOG = "device-logcat.txt"
         private const val COMMANDS_FILE = "commands.json"
         internal const val GITIGNORE = "# Generado por testigo: la evidencia no se sube al repo.\n*\n"
-        private const val RAW_OUTPUT = "output"
-        private const val RAW_CONSOLE = "console.txt"
 
         /** Lo que `RunReport` escribe en la carpeta de la corrida, junto a las de los flows. */
         private val RUN_FILES = setOf("summary.md", "metadata.json", "junit.xml")
+        private const val RAW_OUTPUT = "output"
+        private const val RAW_CONSOLE = "console.txt"
         private const val RAW_REPORT = "report.html"
         private val RUN_ID: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
         private val ANSI = Regex("\u001B\\[[0-9;?]*[A-Za-z]")
 
-        /** Nombre de la carpeta de cada flow: su `name` o el nombre del archivo, sin repetir. */
+        /**
+         * Nombre de la carpeta de cada flow: su `name` o el nombre del archivo, sin repetir. `Login` y `login` cuentan como
+         * iguales: el disco de macOS no los distingue y la evidencia de uno pisaría la del otro.
+         */
         internal fun uniqueNames(flows: List<FlowFile>): List<String> {
             val used = RUN_FILES.toMutableSet()
             return flows.map { flow ->
