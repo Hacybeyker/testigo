@@ -45,6 +45,19 @@ class StaleMaestroTest {
     }
 
     @Test
+    fun `si adb no contesta al borrar el video, lo dice y queda anotado para la siguiente`() {
+        leftBehind()
+
+        val notes = StaleMaestro.of(tmp, "emulator-5554", home = tmp) { null }.close().notes
+        assertTrue(notes.any { "no pude borrar del dispositivo el video" in it }, notes.toString())
+        assertEquals(1, folder.listDirectoryEntries().size)
+
+        assertTrue(state.close().notes.any { "borré del dispositivo el video" in it })
+        assertEquals(listOf("/sdcard/testigo-video-1a2b3c4d"), deleted)
+        assertEquals(0, folder.listDirectoryEntries().size)
+    }
+
+    @Test
     fun `cierra el Maestro que quedo sin dueño y borra lo que habia sin sanitizar`() {
         val work = leftBehind()
 

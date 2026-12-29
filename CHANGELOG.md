@@ -69,7 +69,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Un bloqueo de deslizar lento ya no se reporta como un PIN ni corta la corrida.
 - Se entiende el serial de la depuración inalámbrica con espacios, y con un teléfono sin permisos en Linux el mensaje dice cómo arreglarlo.
 - `testigo doctor` avisa de un AAB cuyas libs nativas quedarían sin alinear a 16 KB en los APKs que saca `bundletool`.
-- Tras un `kill -9`, la corrida siguiente borra también el video que quedó en el dispositivo, y Ctrl+C durante la instalación ya no deja archivos temporales.
+- Tras un `kill -9`, la corrida siguiente borra también el video que quedó en el dispositivo (si `adb` no contesta, lo dice y lo intenta la próxima), y Ctrl+C durante la instalación ya no deja archivos temporales.
 - La skill `testigo-flows`: `validar.py` ya no da por bueno un flow que no existe y revisa también los subflows llamados con `{ file: … }` o con `retry`.
 - La skill `testigo-flows`: `maestro-local.sh` solo ejecuta los comandos de Maestro que no envían datos (`hierarchy`, `check-syntax`, `test` y `--version`); con `cloud`, `record`, `login` o `test --analyze` termina con código 3. `test` acepta solo archivos y antes los pasa por la misma política que `testigo run`.
 - La skill `testigo-flows`: `pantalla.py` rechaza una opción mal escrita en vez de mostrar los textos que se querían ocultar, y `mapa.py` entiende claves con comentarios o entre comillas.

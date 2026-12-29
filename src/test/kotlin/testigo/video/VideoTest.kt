@@ -83,15 +83,23 @@ class VideoTest {
 
     @Test
     fun `borra la grabacion que dejo otra corrida, y solo si el nombre es de testigo`() {
-        val adb = FakeAdb()
+        val commands = mutableListOf<String>()
+        var answer = "borrado\n"
+        val adb = object : CommandRunner {
+            override fun run(command: List<String>, timeout: Duration) = CommandResult(if (answer.isEmpty()) 1 else 0, answer, "").also { commands += command.last() }
+        }
         fun delete(remote: String) = ScreenRecorder.deleteLeftover(Path.of("adb"), "emulator-5554", adb, remote)
 
-        assertTrue(delete("/sdcard/testigo-video-1a2b3c4d"))
-        val (kill, remove) = adb.commands.map { it.last() }
+        assertEquals(true, delete("/sdcard/testigo-video-1a2b3c4d"))
+        val (kill, remove) = commands.toList()
         assertTrue(kill.startsWith("pkill -INT -f") && "testigo-video-1a2b3c4d" !in kill, "si no, pkill -f cierra también su propio shell: $kill")
-        assertTrue(remove.endsWith("rm -f /sdcard/testigo-video-1a2b3c4d-*.mp4"), remove)
+        assertTrue("rm -f /sdcard/testigo-video-1a2b3c4d-*.mp4 " in remove, remove)
         assertEquals(listOf(false, false), listOf(delete("/sdcard/DCIM/fiesta"), delete("/sdcard/testigo-video-; rm -rf /sdcard")))
-        assertEquals(2, adb.commands.size)
+        assertEquals(2, commands.size)
+        answer = "nada\n"
+        assertEquals(false, delete("/sdcard/testigo-video-1a2b3c4d"))
+        answer = ""
+        assertEquals(null, delete("/sdcard/testigo-video-1a2b3c4d"), "adb no contestó: puede seguir ahí")
     }
 
     @Test
