@@ -1,10 +1,12 @@
-# Versiones estables verificadas el 2026-11-09.
-# Gradle 9.7.1 (wrapper) es la más nueva soportada oficialmente por Kotlin 2.4.21.
+# Versiones estables verificadas el 2026-12-28.
+# Gradle (wrapper) va con la versión más nueva que Kotlin soporta oficialmente, salvo por seguridad: Kotlin 2.5.0 llega hasta
+# 9.8.1, pero las 9.8.x tienen dos fallos críticos de ejecución de código que en la rama 9 solo corrige la 9.9.4.
 
 [versions]
 kotlin = "2.5.0"
 clikt = "5.2.1"
-# Clikt 5.1.0 trae Mordant 3.0.2, que falla en Java 21 al detectar la terminal. 3.1.0 lo corrige.
+# La misma que trae Clikt 5.2.1. Se declara porque el código usa Mordant directamente; nunca más vieja que 3.1.0, que
+# corrige un fallo en Java 21 al detectar la terminal.
 mordant = "3.1.1"
 kaml = "0.104.0"
 kotlinx-serialization = "1.13.0"
