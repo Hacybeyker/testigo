@@ -233,8 +233,22 @@ class SetupPlanTest {
         assertEquals(old.resolve("bin"), inspect(clean(), appHome = old).pathBin)
         assertEquals(InstallKind.MANUAL, Machine.installKind(app, state))
         assertEquals(app.resolve("bin"), inspect(clean()).pathBin)
-        assertEquals("0.3.0", Machine.activeVersion(state))
+        assertEquals("0.3.0", Machine.activeVersion(old, state))
     }
+
+    @Test
+    fun `una instalacion compartida, fuera de la carpeta del usuario, tambien pone cli current`() {
+        val shared = tmp.resolve("compartida/cli")
+        val version = executable(shared.resolve("0.3.0/bin/testigo")).parent.parent
+        Files.createSymbolicLink(shared.resolve("current"), Path.of("0.3.0"))
+        val state = home.resolve(".testigo")
+
+        assertEquals(InstallKind.SCRIPT, Machine.installKind(version, state))
+        assertEquals(shared.resolve("current/bin").toRealPath(), inspect(clean(), appHome = version).pathBin?.toRealPath())
+        assertEquals("current", inspect(clean(), appHome = version).pathBin?.parent?.fileName.toString())
+        assertEquals("0.3.0", Machine.activeVersion(version, state))
+    }
+
 
     @Test
     fun `avisa si otro testigo va antes en el PATH, pero no por un enlace a esta instalacion`() {

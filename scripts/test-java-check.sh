@@ -133,6 +133,20 @@ check "JAVA_HOME=$work/jdk21 APP_HOME=$work/otra/cli/1.0.0"
 expect "instalado en otra carpeta" 0 "HOME=$work/otra"
 check "JAVA_HOME=$work/jdk21 APP_HOME=$work/otra/cli/1.0.0 TESTIGO_HOME=$work/mia"
 expect "TESTIGO_HOME definida" 0 "HOME=$work/mia"
+# Una TESTIGO_HOME relativa o con ~ es la misma carpeta que entiende install.sh.
+# shellcheck disable=SC2088 # la ~ llega sin expandir, a propósito
+for given in '~/mia' './mia' mia; do
+    (cd "$home" && check "JAVA_HOME=$work/jdk21 TESTIGO_HOME=$given" && expect "TESTIGO_HOME=$given" 0 "HOME=$home/mia") || exit 1
+done
+# En una carpeta de otra persona, sin permiso de escritura, lo de este usuario va a su ~/.testigo. root escribe en cualquiera.
+if [ "$(id -u)" != 0 ]; then
+    jdk "$work/otra/jdk/current" 21.0.12
+    chmod 555 "$work/otra"
+    check "APP_HOME=$work/otra/cli/1.0.0"
+    chmod 755 "$work/otra"
+    expect "el Java de una instalación compartida" 0 "FOUND=$work/otra/jdk/current "
+    grep -q 'HOME=$' "$work/log" || fail "sin permiso de escritura no debía fijar TESTIGO_HOME"
+fi
 for place in "$home/.testigo" "$work/suelta"; do
     check "JAVA_HOME=$work/jdk21 APP_HOME=$place/cli/1.0.0"
     grep -q 'HOME=$' "$work/log" || fail "no debía fijar TESTIGO_HOME con testigo en $place"

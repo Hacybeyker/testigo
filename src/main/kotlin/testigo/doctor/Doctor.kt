@@ -122,7 +122,7 @@ class Doctor(
         val detail = when (Machine.installKind(app, state)) {
             InstallKind.SCRIPT -> "instalado con install.sh · ${tilde(app)}"
             InstallKind.SCRIPT_INACTIVE ->
-                "instalado con install.sh, pero la versión activa es ${Machine.activeVersion(state) ?: "otra"} · ${tilde(app)}"
+                "instalado con install.sh, pero la versión activa es ${Machine.activeVersion(app, state) ?: "otra"} · ${tilde(app)}"
             InstallKind.MANUAL, InstallKind.SOURCE -> "instalado a mano · ${tilde(app)}"
         }
         return Check("testigo", CheckStatus.OK, "$version · $detail")
