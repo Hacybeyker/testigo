@@ -117,6 +117,7 @@ Un perfil es un atajo para `--record`, `--network` y `--logs`. Sirve en scripts 
 | 3 | La política local-only bloqueó la corrida. Maestro no se ejecutó. |
 | 4 | Con `--redact`, el leak scan encontró datos sin enmascarar: la evidencia no es apta para compartir. |
 | 130 | Se canceló una pregunta del modo interactivo, o la corrida se cortó con Ctrl+C. |
+| 143, 129 | Algo cerró `testigo` a la mitad: un `kill` o CI al cancelar (143), o la terminal que se cerró (129). |
 
 Las alertas de red (status ≥ 400, sin respuesta, lentas, sin terminar) aparecen en la consola y en `summary.md`, pero no cambian el código.
 
@@ -435,7 +436,7 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
 | `passed`, `failed`, `exit_code` | Cuántos pasaron, cuántos fallaron y el código de salida |
 | `evidence_status` | `SIN_SANITIZAR`, `OK` (con `--redact`, sin hallazgos) o `NO_APTA` (quedaron datos sin enmascarar) |
 | `repeat`, `flaky` | Solo con `--repeat`: las rondas y los flows intermitentes |
-| `aborted`, `not_run` | Solo si la corrida se detuvo: el motivo y cuántas corridas no se ejecutaron |
+| `aborted`, `not_run`, `interrupted` | Solo si la corrida se detuvo: el motivo, cuántas corridas no se ejecutaron y, si se cortó con Ctrl+C o una señal, el flow que quedó a medias: lo mismo que una entrada de `flows`, con `status` en `interrupted` (`null` si no había ninguno). Con un corte así, `exit_code` dice 130 |
 
 Cada entrada de `flows`: `name` (el de su carpeta), `file`, `status` (`passed` o `failed`), `duration_s`, `reason` (por qué falló), `timed_out`, `timeout_screenshot` (la captura, si se agotó el tiempo), `crash`, `anr` (por qué el sistema dijo que la app no respondía), `network` (`requests`, `failed`, `slow`, `pending`, `cancelled`, `cached` y `alerts`, cada una con `method`, `host`, `path`, `operation`, `status`, `duration_ms`, `error`, `slow`, `error_type`, `pending`, `cancelled` e `incomplete`), `videos`, `leaks` (`file`, `line` y `rule`, sin el valor), `possible_leaks` (lo mismo, de lo que parece un dato y no es seguro) y las notas de lo que no se pudo guardar: `evidence_note` (lo de Maestro), `network_note`, `logs_note`, `video_note` y `device_note`. Con `--repeat`, también `attempt` y `dir`.
 
@@ -531,7 +532,9 @@ La consola resume cada flow en una línea y detalla solo las corridas que fallar
 
 **`.gitignore`.** La carpeta de cada corrida trae un `.gitignore` que la ignora entera: la evidencia trae tokens y datos de la app y nunca debe terminar en un commit, aunque falte en el `.gitignore` de la suite. Si la carpeta de evidencia no existía, `testigo` la crea con otro igual; en una que ya existía, como con `--out .`, no toca nada más.
 
-**Si la corrida se corta** (Ctrl+C), el runner borra lo temporal antes de salir: la copia del flow para grabar el video, los videos que quedaban en el dispositivo, logcat corriendo, los datos crudos en carpetas temporales y el archivo temporal con la clave del keystore. Termina con código 130; la carpeta de la corrida queda con lo que alcanzó a escribir, sin `summary.md`.
+**Si la corrida se corta** (Ctrl+C, un `kill`, CI al cancelar), los resultados de los flows que ya corrieron no se pierden: la consola muestra la tabla y se escriben `summary.md`, `metadata.json` y, con `--ci`, `junit.xml`. Del flow que estaba en marcha se guarda lo que haya (consola, pasos, logcat, video, red), sanitizado si pediste `--redact`, y sale como «quedó a medias»: no cuenta como fallido. Si no se puede guardar en unos 20 segundos, el resumen se escribe sin eso; con `--redact`, lo que no se llegó a revisar se borra. Un segundo Ctrl+C no acelera nada, y puede dejar incompleta la evidencia de ese flow.
+
+Antes de salir, el runner borra lo temporal: la copia del flow para grabar el video, los videos que quedaban en el dispositivo, logcat corriendo, los datos crudos en carpetas temporales y el archivo temporal con la clave del keystore. También cierra lo que estuviera corriendo, como un `adb install` o un `bundletool`. Termina con código 130 (143 o 129 si no fue Ctrl+C).
 
 ## Sanitización y leak scan (opcional)
 

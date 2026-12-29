@@ -34,6 +34,7 @@ import testigo.config.RunPlanner
 import testigo.logs.LogCapture
 import testigo.maestro.FlowExecutor
 import testigo.maestro.MaestroCli
+import testigo.maestro.RunResult
 import testigo.maestro.StaleMaestro
 import testigo.maestro.YamlFlowHeaderReader
 import testigo.network.ChuckerCapture
@@ -327,6 +328,30 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
         }
         val rules = if (plan.redact.value) RedactRules.of(config.redact) else null
         val terminalEnv = MaestroEnvironment.toMask(System.getenv())
+        var written = true
+        fun report(result: RunResult) {
+            val report = try {
+                RunReport.write(
+                    result,
+                    RunContext(
+                        profile = plan.profile.value.cliName,
+                        device = preflight.device,
+                        app = preflight.app,
+                        maestroVersion = installed,
+                        git = git,
+                        options = options(plan),
+                        ci = plan.ci,
+                    ),
+                    cwd,
+                    rules?.let { Redactor(it, terminalEnv + plan.env.values) } ?: Redactor.NONE,
+                )
+            } catch (e: IOException) {
+                written = false
+                echo("! No se pudo escribir el resumen de la corrida: ${e.detail(result.dir)}", err = true)
+                null
+            }
+            echo(RunResultRenderer.render(result, cwd, report?.summary))
+        }
         val result = FlowExecutor(
             maestro,
             recorder = recorder,
@@ -351,29 +376,10 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
             appId = preflight.app.packageName,
             runSuffix = Git.runSuffix(git),
             repeat = plan.repeat,
+            report = ::report,
         )
-        val report = try {
-            RunReport.write(
-                result,
-                RunContext(
-                    profile = plan.profile.value.cliName,
-                    device = preflight.device,
-                    app = preflight.app,
-                    maestroVersion = installed,
-                    git = git,
-                    options = options(plan),
-                    ci = plan.ci,
-                ),
-                cwd,
-                rules?.let { Redactor(it, terminalEnv + plan.env.values) } ?: Redactor.NONE,
-            )
-        } catch (e: IOException) {
-            echo("! No se pudo escribir el resumen de la corrida: ${e.detail(result.dir)}", err = true)
-            null
-        }
-        echo(RunResultRenderer.render(result, cwd, report?.summary))
         if (result.exitCode != ExitCode.OK) throw ProgramResult(result.exitCode.code)
-        if (report == null) throw ProgramResult(ExitCode.ENVIRONMENT.code)
+        if (!written) throw ProgramResult(ExitCode.ENVIRONMENT.code)
     }
 
     /** Sin flags de selección, con `--ci` apagado y en una terminal: se pregunta qué ejecutar. */

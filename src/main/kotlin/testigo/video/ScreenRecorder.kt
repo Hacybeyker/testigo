@@ -104,7 +104,8 @@ class ScreenRecorder(
             stopping = true
             current
         } ?: return
-        if (flush && process.isAlive) flushLastFrames()
+        // Al cerrarse testigo no hay tiempo para eso.
+        if (flush && !Cleanup.closing && process.isAlive) flushLastFrames()
         // SIGINT: screenrecord cierra el .mp4 bien. Matar el proceso de adb lo dejaría corrupto.
         runner.run(listOf(adb.toString(), "-s", serial, "shell", "pkill", "-INT", "screenrecord"), 15.seconds)
         if (!process.waitFor(15, TimeUnit.SECONDS)) process.destroyForcibly()
@@ -116,6 +117,7 @@ class ScreenRecorder(
         if (remotes.isEmpty()) return emptyList()
         // Se borra del dispositivo solo lo que ya está aquí: lo que no se pudo copiar es la única copia.
         val pulled = mutableListOf<String>()
+        val missing = mutableListOf<Pair<String, String>>()
         val videos = remotes.mapIndexedNotNull { index, remote ->
             val local = dir.resolve(if (remotes.size == 1) "video.mp4" else "video-${index + 1}.mp4")
             val copied = try {
@@ -123,12 +125,16 @@ class ScreenRecorder(
             } catch (_: TestigoException) {
                 false
             }
-            if (copied) pulled += remote else problems("no se pudo traer ${local.fileName}: sigue en el dispositivo, en $remote")
+            if (copied) pulled += remote else missing += "no se pudo traer ${local.fileName}" to remote
             local.takeIf { copied }
         }
         val deleted = runCatching { deleteFromDevice(pulled) }.getOrDefault(false)
-        // Si adb falló por la misma señal que cierra testigo, no sigue: el cierre borra el video, o deja anotado que quedó.
-        if (pulled.size < remotes.size || !deleted) Cleanup.settle()
+        // Si adb falló por la misma señal que cierra testigo, el cierre borra el video, o deja anotado que quedó.
+        if ((missing.isNotEmpty() || !deleted) && Cleanup.interrupted()) {
+            missing.forEach { (what, _) -> problems(what) }
+            return videos
+        }
+        missing.forEach { (what, remote) -> problems("$what: sigue en el dispositivo, en $remote") }
         if (!deleted) problems("no se pudo borrar del dispositivo: sigue en ${pulled.joinToString(" ")}")
         // Lo que no se pudo traer se queda a propósito, y la nota dice dónde.
         leftover = false
@@ -178,7 +184,9 @@ class ScreenRecorder(
         while (true) {
             val (process, startedAt) = synchronized(lock) { current to System.nanoTime() }
             process ?: return
-            process.waitFor()
+            // Con Ctrl+C, la señal mata también a este adb: ni es un error, ni hay que empezar otro segmento.
+            val code = process.waitFor()
+            if (Cleanup.closing || code >= SIGNALED && Cleanup.interrupted()) return
             synchronized(lock) {
                 if (stopping) return
                 // Si screenrecord terminó enseguida, no es el límite de tiempo sino un error: no se reintenta.
@@ -221,6 +229,9 @@ class ScreenRecorder(
     companion object {
         /** Menos que los 180 s que permite screenrecord en Android 13. */
         const val SEGMENT_SECONDS = 170
+
+        /** El código de un proceso al que lo terminó una señal: 128 más su número. */
+        private const val SIGNALED = 128
 
         private const val REMOTE_PREFIX = "/sdcard/testigo-video-"
         private const val POINTER_LOCATION = "pointer_location"

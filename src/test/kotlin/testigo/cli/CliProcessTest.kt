@@ -258,4 +258,28 @@ class CliProcessTest {
         assertTrue("No se pudo escribir el resumen de la corrida: " in output && "1 de 1 flows pasaron" in output, output)
         assertFalse("Exception" in output, output)
     }
+
+    @Test
+    fun `cortar la corrida deja el resumen de lo que corrio, y el dispositivo como estaba`() {
+        suite.resolve("flows/otro.yaml").writeText("appId: com.empresa.app\n---\n- launchApp\n")
+        val hung = device.resolve("hung")
+        device.resolve("maestro.sh").writeText("case \"$*\" in *otro.yaml) echo Abrir; echo $$ >'$hung'; exec sleep 60 ;; esac\n")
+        val process = start("run", "--profile", "dev", "--out", "evidence", "--ci")
+        await("el segundo flow") { hung.isRegularFile() && hung.readText().isNotBlank() }
+        val maestro = ProcessHandle.of(hung.readText().trim().toLong()).get()
+
+        process.destroy()
+        val (code, output) = end(process)
+
+        assertEquals(143, code, output)
+        assertFalse(maestro.isAlive)
+        assertEquals("256K", device.resolve("buffer").readText())
+        assertTrue("otro quedó a medias" in output && "1 de 1 flows pasaron" in output, output)
+        val files = evidence().associateBy { it.fileName.toString() }
+        assertTrue("**Quedó a medias:** otro" in files.getValue("summary.md").readText(), files.getValue("summary.md").readText())
+        assertTrue("\"exit_code\": 130" in files.getValue("metadata.json").readText(), files.getValue("metadata.json").readText())
+        assertTrue("corrida interrumpida" in files.getValue("junit.xml").readText())
+        assertEquals("Abrir\n", evidence().single { it.endsWith("otro/maestro/console.txt") }.readText())
+        assertEquals(emptyList<Path>(), tmp.resolve("tmp").listDirectoryEntries())
+    }
 }

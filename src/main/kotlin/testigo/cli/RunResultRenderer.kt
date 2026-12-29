@@ -24,6 +24,7 @@ object RunResultRenderer {
         appendLine()
         aborted(result)
         if (result.repeat > 1) repeated(result, cwd) else single(result, cwd)
+        interrupted(result, cwd)
         appendLine("Evidencia: ${result.dir.displayFrom(cwd)}")
         summary?.let { appendLine("Resumen:   ${it.displayFrom(cwd)}") }
         if (result.evidenceStatus == EvidenceStatus.NO_APTA) {
@@ -47,8 +48,17 @@ object RunResultRenderer {
     private fun StringBuilder.aborted(result: RunResult) {
         val reason = result.aborted ?: return
         appendLine("! Corrida interrumpida: $reason")
-        if (result.notRun > 0) appendLine("  No corrieron ${result.notRun} ${if (result.notRun == 1) "corrida" else "corridas"} por eso.")
+        if (result.notRun > 0) appendLine(if (result.notRun == 1) "  No corrió 1 corrida por eso." else "  No corrieron ${result.notRun} corridas por eso.")
         appendLine()
+    }
+
+    /** El flow que cortó el cierre de testigo: ni pasó ni falló. */
+    private fun StringBuilder.interrupted(result: RunResult, cwd: Path) {
+        val flow = result.interrupted ?: return
+        appendLine("  – ${result.label(flow)} quedó a medias, a los ${FlowExecutor.format(flow.duration)}: ${flow.dir.displayFrom(cwd)}")
+        flow.reason?.lines()?.forEach { appendLine("      $it") }
+        flow.videos.forEach { appendLine("      video: ${it.displayFrom(cwd)}") }
+        leaks(flow, "      ")
     }
 
     private fun StringBuilder.single(result: RunResult, cwd: Path) {

@@ -32,7 +32,7 @@ Otras opciones útiles: `--flows` se repite, una vez por ruta (`--flows flows/a 
 | 2 | Entorno, configuración o forma de un flow; también «Corrida interrumpida» si el dispositivo dejó de estar listo a mitad de la corrida | Si es forma, el mensaje dice qué agregar; si es entorno, `testigo doctor`; si es una corrida interrumpida, ver «Problemas del dispositivo» |
 | 3 | Política local-only | Quitar lo prohibido; nunca esquivar la regla |
 | 4 | Quedó un dato sin sanitizar en la evidencia | Avisar al dev; no es un problema del flow |
-| 130 | Cancelado | — |
+| 130, 143 | Cancelado: con Ctrl+C, o algo cerró testigo | `summary.md` tiene lo que alcanzó a correr; el flow «a medias» no es un fallo: repítelo |
 
 ## Forma (código 2)
 

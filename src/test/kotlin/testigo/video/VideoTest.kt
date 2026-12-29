@@ -289,8 +289,9 @@ class VideoTest {
             recorder.start()
             val run = thread { recorder.pull(tmp) }
             try {
-                Thread.sleep(600)
-                assertTrue(run.isAlive && recorder.leftover, "$killed: no sigue como si fuera un fallo común")
+                run.join(5_000)
+                assertTrue(!run.isAlive && recorder.leftover, "$killed: queda para el cierre, que lo borra")
+                assertFalse("sigue en" in recorder.problem.orEmpty(), recorder.problem)
                 Cleanup.runAll()
                 assertEquals(1, removed.size, killed)
                 assertFalse(recorder.leftover)

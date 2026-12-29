@@ -70,7 +70,12 @@ object RunReport {
         appendLine((listOf(device, "perfil ${context.profile}") + outcome(result) + FlowExecutor.format(result.duration)).joinToString(" · "))
         appendLine()
         result.aborted?.let { reason ->
-            appendLine("**Corrida interrumpida:** ${text(reason)}" + if (result.notRun > 0) " No corrieron ${quantity(result.notRun, "corrida", "corridas")}." else "")
+            appendLine("**Corrida interrumpida:** ${text(reason)}" + if (result.notRun > 0) " ${if (result.notRun == 1) "No corrió" else "No corrieron"} ${quantity(result.notRun, "corrida", "corridas")}." else "")
+            appendLine()
+        }
+        result.interrupted?.let { flow ->
+            val folder = result.dir.relativize(flow.dir).toString().replace('\\', '/')
+            appendLine("**Quedó a medias:** ${label(flow)}, a los ${FlowExecutor.format(flow.duration)}" + (flow.reason?.let { ": ${text(it.lines().first())}" } ?: "") + ". Lo que se pudo guardar está en `$folder/`.")
             appendLine()
         }
         if (result.repeat > 1) {
@@ -233,6 +238,7 @@ object RunReport {
         if (result.aborted != null) {
             put("aborted", result.aborted)
             put("not_run", result.notRun)
+            put("interrupted", result.interrupted?.let { flow(it, result, cwd) + ("status" to "interrupted") })
         }
     }
 

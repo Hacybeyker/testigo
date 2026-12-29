@@ -662,7 +662,7 @@ Si los tienes en otras carpetas, carga antes el entorno que dejó `testigo setup
 
 **¿`testigo run` cambia mi `testigo.yaml`?** Solo si se lo pides: en el modo interactivo pregunta antes de guardar la app o el perfil, y con flags solo con `--save`. Cambia esas líneas y nada más.
 
-**¿Y si corto con Ctrl+C a la mitad?** El runner borra lo temporal (el flow auxiliar que usa para el video, los videos que quedaban en el dispositivo y los datos crudos) y termina con código 130.
+**¿Y si corto con Ctrl+C a la mitad?** Espera unos segundos: el runner guarda lo que haya del flow que estaba corriendo, escribe el `summary.md` de lo que ya corrió, borra lo temporal (el flow auxiliar que usa para el video, los videos que quedaban en el dispositivo y los datos crudos) y termina con código 130.
 
 ## 13. Problemas comunes
 

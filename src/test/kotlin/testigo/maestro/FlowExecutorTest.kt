@@ -31,7 +31,10 @@ import java.nio.file.Path
 import java.time.LocalDateTime
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readLines
@@ -200,7 +203,7 @@ class FlowExecutorTest {
             val flow = result.flows.single()
             assertEquals(FlowStatus.PASSED, flow.status, "Maestro dijo que pasó: ${flow.reason}")
             assertTrue(flow.evidenceNote != null && "maestro)" in flow.evidenceNote, flow.evidenceNote)
-            assertEquals("la evidencia de abrir_app no se pudo guardar: ${flow.evidenceNote}", result.aborted)
+            assertEquals("la evidencia de abrir_app no se pudo guardar: ${flow.evidenceNote}.", result.aborted)
             assertEquals(2 * repeat - 1, result.notRun, "el que ya corrió no cuenta, y con --repeat faltan todas las rondas")
             assertEquals(ExitCode.ENVIRONMENT, result.exitCode)
             assertEquals(listOf("Maestro"), result.missing.map { it.what })
@@ -249,6 +252,99 @@ class FlowExecutorTest {
         val result = FlowExecutor(MaestroCli(maestro)).run(List(3) { flow("f$it.yaml", null) }, "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
 
         assertEquals(3, result.passed, "${result.aborted} ${result.flows.map { it.reason }}")
+    }
+
+    /** Corre y, cuando arranca el Maestro número [flows], hace lo que hace la JVM al recibir un Ctrl+C. Devuelve lo que se informó. */
+    private fun interrupted(executor: FlowExecutor, script: Path, files: List<FlowFile>, flows: Int, seen: (RunResult) -> Unit = {}): List<RunResult> {
+        val reported = CopyOnWriteArrayList<RunResult>()
+        val calls = script.resolveSibling("calls.txt")
+        val run = thread {
+            Cleanup.watch()
+            runCatching {
+                executor.run(files, "emulator-5554", mapOf("PASSWORD" to "s3cret-99"), tmp.resolve("evidence"), "com.empresa.app", report = { seen(it); reported += it })
+            }
+        }
+        try {
+            while (!calls.exists() || calls.readLines().size < flows) Thread.sleep(10)
+            // Lo que el flow alcanza a hacer antes de que lo corten.
+            Thread.sleep(500)
+            Cleanup.close()
+        } finally {
+            Cleanup.closing = false
+            Cleanup.beforeClosing(null)
+        }
+        run.join(20_000)
+        assertFalse(run.isAlive)
+        return reported
+    }
+
+    @Test
+    fun `al cortarse informa lo que ya corrio y guarda, sanitizado, lo que hay del flow en marcha`() {
+        Cleanup.runAll()
+        val script = fakeMaestro()
+        val progress = CopyOnWriteArrayList<String>()
+        val executor = FlowExecutor(MaestroCli(script), recorder = { FakeRecorder() }, rules = RedactRules.DEFAULT, progress = { progress += it })
+
+        val result = interrupted(executor, script, listOf(flow("uno.yaml", null), flow("cuelga.yaml", null), flow("tres.yaml", null)), flows = 2).single()
+
+        assertTrue(result.cancelled)
+        assertEquals(ExitCode.CANCELLED, result.exitCode)
+        assertEquals(listOf("uno"), result.flows.map { it.name }, "el que quedó a medias no cuenta como fallido")
+        assertEquals(1, result.notRun, "solo tres quedó sin correr")
+        assertTrue(result.aborted!!.startsWith("se cortó antes de terminar"), result.aborted)
+        val cut = result.interrupted!!
+        assertEquals("se quedó en el paso «Input text \${PASSWORD}»", cut.reason)
+        assertEquals(listOf(cut.dir.resolve("video.mp4")), cut.videos)
+        val log = cut.dir.resolve("maestro/cuelga/logs/maestro.log").readText()
+        assertTrue("Input text ****" in log, log)
+        assertEquals(2, result.unscanned, "los dos videos")
+        assertTrue(progress.any { "guardo lo que hay de cuelga" in it }, progress.toString())
+        assertEquals(0, Cleanup.pending())
+    }
+
+    @Test
+    fun `si lo del flow cortado no se alcanza a sanitizar, no se guarda`() {
+        Cleanup.runAll()
+        val left = CopyOnWriteArrayList<Boolean>()
+        for (redact in listOf(true, false)) {
+            val script = fakeMaestro()
+            script.resolveSibling("calls.txt").deleteIfExists()
+            val slow = object : LogCollector {
+                override fun start(dir: Path) = Unit
+
+                override fun finish(dir: Path, redactor: Redactor): LogOutcome {
+                    dir.resolve("logcat.txt").writeText("a medias")
+                    Thread.sleep(2_000)
+                    return LogOutcome(null, null, null)
+                }
+            }
+            val executor = FlowExecutor(MaestroCli(script), logs = { slow }, rules = RedactRules.DEFAULT.takeIf { redact }, saveLimit = 500.milliseconds)
+
+            val result = interrupted(executor, script, listOf(flow("cuelga.yaml", null)), flows = 1) { left += it.dir.resolve("cuelga/logcat.txt").exists() }.first()
+
+            assertNull(result.interrupted)
+            assertEquals(0, result.notRun, "sí corrió")
+            assertTrue("No se alcanzó a guardar la evidencia de cuelga" in result.aborted!!, result.aborted)
+        }
+        assertEquals(false, left.first(), "con --redact, lo que no pasó por el leak scan no se queda")
+        assertEquals(true, left.last(), "sin --redact queda lo que haya")
+    }
+
+    @Test
+    fun `al terminar bien informa una sola vez, y el cierre de la JVM ya no vuelve a hacerlo`() {
+        Cleanup.runAll()
+        val reported = mutableListOf<RunResult>()
+        val result = FlowExecutor(MaestroCli(fakeMaestro()))
+            .run(listOf(flow("ok.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app", report = { reported += it })
+
+        try {
+            Cleanup.close()
+        } finally {
+            Cleanup.closing = false
+        }
+
+        assertEquals(listOf(result), reported)
+        assertFalse(result.cancelled)
     }
 
     @Test

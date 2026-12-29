@@ -35,6 +35,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
@@ -45,6 +46,7 @@ import kotlin.io.path.nameWithoutExtension
 import kotlin.io.path.writeText
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.Duration.Companion.seconds
 
 enum class FlowStatus(val symbol: String, val label: String) {
     PASSED("✓", "pasó"),
@@ -111,17 +113,22 @@ data class RunResult(
     val aborted: String? = null,
     /** Corridas que no llegaron a ejecutarse por [aborted]. */
     val notRun: Int = 0,
+    /** La cortó Ctrl+C o una señal: [aborted] dice eso, y el proceso termina con el código de la señal. */
+    val cancelled: Boolean = false,
+    /** Con [cancelled]: el flow que quedó a medias, con lo que se pudo guardar. No cuenta en [flows]: no pasó ni falló. */
+    val interrupted: FlowResult? = null,
 ) {
     /** Nombre de la carpeta de la corrida: `20261016-201344_PROJ-123_a1b2c3d`. */
     val id: String get() = dir.fileName.toString()
     val failed: Int get() = flows.size - passed
 
     val passed: Int get() = flows.count { it.status == FlowStatus.PASSED }
-    val leaks: List<Leak> get() = flows.flatMap { it.leaks }
+    private val saved: List<FlowResult> get() = flows + listOfNotNull(interrupted)
+    val leaks: List<Leak> get() = saved.flatMap { it.leaks }
     val leakAdvice: LeakAdvice get() = LeakAdvice.of(leaks, presets)
 
     /** Con `--redact`: cuántas imágenes y videos hay, que nadie enmascaró ni revisó. */
-    val unscanned: Int get() = if (sanitized) flows.sumOf { it.unscanned.size } else 0
+    val unscanned: Int get() = if (sanitized) saved.sumOf { it.unscanned.size } else 0
 
     /** Cada flow con sus corridas, en el orden de la primera ronda. */
     val stability: List<FlowStability> get() = flows.groupBy { it.name }.map { (name, runs) -> FlowStability(name, runs, runs.first().title) }
@@ -153,6 +160,7 @@ data class RunResult(
     /** Un leak pesa más que un flow fallido: la evidencia no se puede compartir. Una corrida interrumpida es del entorno. */
     val exitCode: ExitCode
         get() = when {
+            cancelled -> ExitCode.CANCELLED
             leaks.isNotEmpty() -> ExitCode.LEAK
             aborted != null -> ExitCode.ENVIRONMENT
             passed == flows.size -> ExitCode.OK
@@ -207,6 +215,8 @@ class FlowExecutor(
     private val stale: StaleMaestro? = null,
     /** Cierra la captura de logcat que dejó una corrida anterior; también si esta no guarda logs. */
     private val staleLogs: () -> List<String> = { emptyList() },
+    /** Lo que se espera a que se guarde lo de un flow interrumpido. */
+    private val saveLimit: Duration = SAVE_LIMIT,
     private val now: () -> LocalDateTime = LocalDateTime::now,
     private val progress: (String) -> Unit = {},
 ) {
@@ -216,7 +226,8 @@ class FlowExecutor(
     /**
      * [appId] se usa en la copia para grabar cuando el flow no lo declara. [runSuffix] va después de la fecha en el
      * nombre de la carpeta de la corrida (ticket y commit). Con [repeat] mayor a 1, la lista entera corre esas veces, ronda
-     * tras ronda, y cada corrida deja su evidencia en `<flow>/<ronda>/`.
+     * tras ronda, y cada corrida deja su evidencia en `<flow>/<ronda>/`. [report] recibe el resultado una sola vez, también si
+     * testigo se cierra a la mitad: ahí, desde el hilo que lo cierra y con lo que ya corrió.
      */
     fun run(
         flows: List<FlowFile>,
@@ -226,6 +237,23 @@ class FlowExecutor(
         appId: String,
         runSuffix: String = "",
         repeat: Int = 1,
+        report: (RunResult) -> Unit = {},
+    ): RunResult = try {
+        runRounds(flows, device, env, evidenceRoot, appId, runSuffix, repeat, report)
+    } finally {
+        // Al salir bien también corre el cierre de la JVM: ya no hay nada que informar.
+        Cleanup.beforeClosing(null)
+    }
+
+    private fun runRounds(
+        flows: List<FlowFile>,
+        device: String,
+        env: Map<String, String>,
+        evidenceRoot: Path,
+        appId: String,
+        runSuffix: String,
+        repeat: Int,
+        report: (RunResult) -> Unit,
     ): RunResult {
         require(repeat >= 1) { "repeat debe ser 1 o más: $repeat" }
         val started = System.nanoTime()
@@ -235,12 +263,30 @@ class FlowExecutor(
         val titles = titles(flows, names)
         val redactor = rules?.let { Redactor(it, terminalEnv + env) } ?: Redactor.NONE
         val total = flows.size * repeat
+        val ledger = Ledger()
+        fun result(aborted: String?, cancelled: Boolean = false) = RunResult(
+            dir = runDir,
+            flows = ledger.results.toList(),
+            duration = (System.nanoTime() - started).nanoseconds,
+            keepRaw = keepRaw,
+            sanitized = rules != null,
+            presets = rules?.presets.orEmpty(),
+            startedAt = startedAt.atZone(ZoneId.systemDefault()),
+            repeat = repeat,
+            aborted = aborted,
+            notRun = if (aborted != null) total - ledger.results.size - (if (ledger.running != null) 1 else 0) else 0,
+            cancelled = cancelled,
+            interrupted = ledger.interrupted?.let { it.copy(title = titles[names.indexOf(it.name)]) },
+        )
+        Cleanup.beforeClosing {
+            report(result(saveInterrupted(ledger), cancelled = true))
+            if (Cleanup.pending() > 0) progress("! Dejo el dispositivo como estaba (si adb no contesta, puede tardar)")
+        }
         heldSession = stale?.close()?.let { closed ->
             closed.notes.forEach { progress("! $it") }
             closed.forced
         } == true
         staleLogs().forEach { progress("! $it") }
-        val results = mutableListOf<FlowResult>()
         var aborted: String? = null
         // Tras un timeout o un reinicio, el driver de Maestro puede haber quedado a medias: el flow siguiente lo reinstala.
         var freshDriver = false
@@ -270,21 +316,25 @@ class FlowExecutor(
                         reinstallDriver = position == 1 || freshDriver || check?.restarted == true,
                         attempt = attempt,
                         restartedBefore = check?.restarted == true,
+                        ledger = ledger,
                     ).copy(title = titles[index])
                 } catch (e: TestigoException) {
                     if (e.exitCode != ExitCode.ENVIRONMENT) throw e
                     // El flow no llegó a correr (adb no contesta, por ejemplo): los siguientes tampoco podrían.
+                    Cleanup.settle()
                     aborted = e.message
                     progress("  ✗ ${e.message}")
                     break@rounds
                 } catch (e: IOException) {
                     Cleanup.settle()
-                    aborted = "$name no se pudo empezar: ${e.detail(evidenceRoot)}"
+                    aborted = "$name no se pudo empezar: ${e.detail(evidenceRoot)}."
                     progress("  ✗ $aborted")
                     break@rounds
                 }
                 freshDriver = result.timedOut || result.deviceNote != null
-                results += result
+                ledger.results += result
+                ledger.running = null
+                Cleanup.saving = false
                 val crash = when {
                     result.crash != null -> " (crash de la app)"
                     result.anr != null -> " (la app dejó de responder)"
@@ -296,24 +346,52 @@ class FlowExecutor(
                 result.deviceNote?.let { progress("  ! $it") }
                 if (result.evidenceNote != null) {
                     // Un disco lleno o una carpeta de solo lectura: los siguientes tampoco se podrían guardar.
-                    aborted = "la evidencia de $name no se pudo guardar: ${result.evidenceNote}"
+                    aborted = "la evidencia de $name no se pudo guardar: ${result.evidenceNote}."
                     progress("  ✗ $aborted")
                     break@rounds
                 }
             }
         }
-        return RunResult(
-            dir = runDir,
-            flows = results,
-            duration = (System.nanoTime() - started).nanoseconds,
-            keepRaw = keepRaw,
-            sanitized = rules != null,
-            presets = rules?.presets.orEmpty(),
-            startedAt = startedAt.atZone(ZoneId.systemDefault()),
-            repeat = repeat,
-            aborted = aborted,
-            notRun = if (aborted != null) total - results.size else 0,
-        )
+        // Si testigo se está cerrando, ya lo informa el cierre, con lo mismo.
+        return result(aborted).also { done ->
+            Cleanup.uninterrupted {
+                Cleanup.beforeClosing(null)
+                report(done)
+            }
+        }
+    }
+
+    /** Lo que lleva la corrida. Lo escribe su hilo y lo lee el que cierra testigo. */
+    private class Ledger {
+        val results = CopyOnWriteArrayList<FlowResult>()
+
+        /** La carpeta del flow cuyo Maestro ya arrancó y que todavía no está en [results]. */
+        @Volatile
+        var running: Path? = null
+
+        @Volatile
+        var maestro: ProcessHandle? = null
+
+        @Volatile
+        var interrupted: FlowResult? = null
+    }
+
+    /**
+     * testigo se está cerrando con un flow en marcha: cierra Maestro y le da un momento al hilo de la corrida para que guarde
+     * lo que haya. Devuelve cómo contarlo. Lo que no se llegó a sanitizar y revisar no se queda.
+     */
+    private fun saveInterrupted(ledger: Ledger): String {
+        val cut = "se cortó antes de terminar, con Ctrl+C o porque algo cerró testigo."
+        val dir = ledger.running
+        if (dir == null) {
+            progress("! La corrida se cortó")
+            return cut
+        }
+        progress("! La corrida se cortó: guardo lo que hay de ${dir.fileName} (puede tardar unos segundos)")
+        ledger.maestro?.let { MaestroCli.close(it, MaestroCli.CLOSE_GRACE) }
+        if (Cleanup.awaitRun(saveLimit) && (ledger.interrupted != null || ledger.running == null)) return cut
+        if (rules != null) deleteTree(dir)
+        return "$cut No se alcanzó a guardar la evidencia de ${dir.fileName}, que estaba corriendo."
     }
 
     private fun runFlow(
@@ -327,6 +405,7 @@ class FlowExecutor(
         reinstallDriver: Boolean,
         attempt: Int,
         restartedBefore: Boolean,
+        ledger: Ledger,
     ): FlowResult {
         dir.createDirectories()
         // Maestro escribe fuera de evidence/: a la carpeta del flow solo entra lo ya sanitizado.
@@ -369,7 +448,12 @@ class FlowExecutor(
                     reinstallDriver = reinstallDriver,
                     timeout = timeout,
                 ),
-                onStart = { stale?.record(it, work, video?.remote, video?.wrapper) },
+                onStart = {
+                    stale?.record(it, work, video?.remote, video?.wrapper)
+                    ledger.maestro = it
+                    ledger.running = dir
+                    Cleanup.saving = true
+                },
                 onTimeout = { captured = capture(work.resolve(SCREENSHOT)) },
             )
         } catch (e: Exception) {
@@ -379,15 +463,18 @@ class FlowExecutor(
             deleteTree(work)
             Cleanup.unregister(work)
             if (recording?.leftover != true) stale?.clear()
+            ledger.running = null
+            Cleanup.saving = false
             throw e
         } finally {
             video?.close()
         }
-        Cleanup.stopIfClosing()
         val duration = (System.nanoTime() - started).nanoseconds
+        // Con Ctrl+C, Maestro termina un momento antes de que testigo empiece a cerrarse. Lo que haya se guarda como siempre.
+        val cut = !outcome.timedOut && outcome.exitCode != 0 && Cleanup.interrupted()
         heldSession = outcome.forced
-        val restartedDuring = guard?.restartedDuringFlow() == true
-        val screenOff = !restartedDuring && guard?.screenOff() == true
+        val restartedDuring = !cut && guard?.restartedDuringFlow() == true
+        val screenOff = !cut && !restartedDuring && guard?.screenOff() == true
         // El flow ya corrió: si adb deja de contestar al guardar su evidencia, falta esa parte y se anota, pero el resultado de
         // este flow y los de los anteriores no se pierden.
         val videoOutcome = video?.let { orNote({ note -> VideoOutcome(emptyList(), "no se pudo guardar el video: $note") }) { it.finish(dir) } }
@@ -411,7 +498,7 @@ class FlowExecutor(
             null
         }
         val screenshotFile = captured?.let { saving { Files.move(it, dir.resolve(SCREENSHOT), StandardCopyOption.REPLACE_EXISTING) } }
-        val lastStep = if (outcome.timedOut) LastStep.describe(rawOutput, terminalEnv + env, redactor::text) else null
+        val lastStep = if (outcome.timedOut || cut) LastStep.describe(rawOutput, terminalEnv + env, redactor::text) else null
         // Antes de recoger, que con --keep-raw mueve los crudos: el motivo de un fallo tiene que salir aunque no se pueda guardar nada.
         val consoleText = saving { console.takeIf { it.exists() }?.let { redactor.text(EvidenceFiles.read(it)) } }.orEmpty()
         var bodySkipped = false
@@ -429,6 +516,7 @@ class FlowExecutor(
         val report = dir.resolve("report.html")
         val hasReport = report.isRegularFile()
         val maestroReason = when {
+            cut -> lastStep
             outcome.timedOut -> "superó el tiempo máximo de ${format(timeout)}: " + (lastStep?.let { "$it. " } ?: "") +
                 "Maestro quedó colgado o el flow es más largo; si es lo segundo, sube --flow-timeout"
             bodySkipped -> "Maestro terminó bien, pero no ejecutó los comandos del flow (lo que va después de ---): solo los de onFlowStart y " +
@@ -460,7 +548,7 @@ class FlowExecutor(
             name = name,
             flow = flow,
             dir = dir,
-            status = if (reason == null) FlowStatus.PASSED else FlowStatus.FAILED,
+            status = if (reason == null && !cut) FlowStatus.PASSED else FlowStatus.FAILED,
             duration = duration,
             report = report.takeIf { hasReport },
             reason = reason,
@@ -481,7 +569,15 @@ class FlowExecutor(
             screenshot = screenshotFile,
             deviceNote = deviceNote,
             evidenceNote = evidenceNote,
-        )
+        ).also { if (cut) stopHere(it, ledger) }
+    }
+
+    /** testigo se está cerrando y ya tiene lo del flow: el que cierra sigue desde aquí, y este hilo no vuelve. */
+    private fun stopHere(result: FlowResult, ledger: Ledger): Nothing {
+        ledger.interrupted = result
+        Cleanup.saving = false
+        Cleanup.stopIfClosing()
+        error("testigo se estaba cerrando")
     }
 
     /** La pantalla de un flow que se va a cortar. Nada de lo que falle aquí puede impedir que se cierre Maestro. */
@@ -627,6 +723,9 @@ class FlowExecutor(
         }
 
         private const val MAX_NAME = 80
+
+        /** CI mata a testigo poco después de pedirle que se cierre: mejor el resumen sin este flow que nada. */
+        private val SAVE_LIMIT = 20.seconds
         private val FAILURE_MARKERS = listOf("[Failed]", "❌", "Assertion is false", "Element not found", "Error", "Exception")
 
         /** Lo que dice la consola de Maestro sobre el fallo: las líneas con error o, si no hay, las últimas. */
