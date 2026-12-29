@@ -115,7 +115,8 @@ object FlowHeaderText {
     fun extract(text: String): String {
         if (text.lines().none(YamlDocuments::isSeparator)) return ""
         val first = YamlDocuments.split(text).firstOrNull()?.text.orEmpty()
-        // Sin header: el archivo empieza directo con los comandos.
-        return if (first.lines().any { it.startsWith("-") }) "" else first
+        // Sin header: el archivo empieza directo con los comandos. Más abajo, un `- smoke` sin sangría es un tag.
+        val start = first.lines().firstOrNull { it.isNotBlank() && !it.trimStart().startsWith("#") }
+        return if (start?.startsWith("-") == true) "" else first
     }
 }
