@@ -36,7 +36,7 @@ data class PreflightResult(
 /** Carpeta del runner en la máquina del dev: estado de instalaciones y caché de APKs generados desde AAB. */
 object TestigoHome {
     fun dir(env: Map<String, String> = System.getenv()): Path =
-        env["TESTIGO_HOME"]?.let { Path.of(it) } ?: Path.of(System.getProperty("user.home"), ".testigo")
+        env["TESTIGO_HOME"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: Path.of(System.getProperty("user.home"), ".testigo")
 }
 
 /**
