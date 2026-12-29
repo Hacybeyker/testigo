@@ -128,6 +128,18 @@ class RunResultRendererTest {
     }
 
     @Test
+    fun `con redact dice cuantas imagenes y videos quedaron sin revisar`() {
+        val images = flow().copy(unscanned = listOf(Path.of("timeout.png"), Path.of("video.mp4")))
+        fun render(flow: FlowResult, sanitized: Boolean = true) =
+            RunResultRenderer.render(RunResult(cwd.resolve("evidence/1"), listOf(flow), 13.seconds, sanitized = sanitized), cwd)
+
+        assertTrue("! 2 imágenes o videos sin enmascarar: --redact no puede revisarlos. Míralos antes de compartir la evidencia." in render(images), render(images))
+        assertTrue("! 1 imagen o video sin enmascarar: --redact no puede revisarlo. Míralo" in render(images.copy(unscanned = images.unscanned.take(1))))
+        assertFalse("sin enmascarar" in render(flow()))
+        assertFalse("sin enmascarar" in render(images, sanitized = false), "sin --redact todo va tal cual")
+    }
+
+    @Test
     fun `sin leaks no hay aviso`() {
         val result = RunResult(cwd.resolve("evidence/20261016-170000"), listOf(flow()), 13.seconds)
 

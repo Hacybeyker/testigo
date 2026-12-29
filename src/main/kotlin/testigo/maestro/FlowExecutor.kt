@@ -105,6 +105,9 @@ data class RunResult(
     val leaks: List<Leak> get() = flows.flatMap { it.leaks }
     val leakAdvice: LeakAdvice get() = LeakAdvice.of(leaks, presets)
 
+    /** Con `--redact`: cuántas imágenes y videos hay, que nadie enmascaró ni revisó. */
+    val unscanned: Int get() = if (sanitized) flows.sumOf { it.unscanned.size } else 0
+
     /** Cada flow con sus corridas, en el orden de la primera ronda. */
     val stability: List<FlowStability> get() = flows.groupBy { it.name }.map { (name, runs) -> FlowStability(name, runs) }
 

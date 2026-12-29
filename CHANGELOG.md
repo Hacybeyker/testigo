@@ -10,6 +10,10 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - En `network.txt`, cada llamada que falló termina con un `curl` listo para pegar en la terminal, con su método, headers y body. Con `--redact` sale enmascarado.
 - Cuando el leak scan encuentra algo (código 4), la consola y `summary.md` dicen la línea exacta de `redact` que falta en `testigo.yaml`. Si `redact` ya lo cubría y no lo reconoció ahí, la consola lo dice en vez de mandarte a cambiar la configuración.
 
+### Corregido
+
+- Con `--redact`, la consola y `summary.md` dicen cuántas imágenes y videos quedaron sin enmascarar. Antes la evidencia salía como sanitizada sin mencionarlos.
+
 ## 0.5.0 - 2026-12-29
 
 Para actualizar desde 0.4.0: la misma línea de `install.sh`. Los comandos, los flags, las claves de `testigo.yaml` y los códigos de salida son los de 0.4.0, y `metadata.json` solo suma campos. Si usas `testigo` en un script, mira dos casos: `testigo run` termina con código 2 si una ruta de `--flows` no existe, e `install.sh --uninstall`, con 1 si algo no se pudo borrar. La primera corrida con cada AAB lo vuelve a instalar.

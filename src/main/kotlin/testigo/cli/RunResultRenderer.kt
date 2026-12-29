@@ -29,6 +29,11 @@ object RunResultRenderer {
             appendLine("! Evidencia NO APTA: el leak scan encontró datos sin enmascarar. No la compartas.")
             advice(result.leakAdvice)
         }
+        when (val count = result.unscanned) {
+            0 -> Unit
+            1 -> appendLine("! 1 imagen o video sin enmascarar: --redact no puede revisarlo. Míralo antes de compartir la evidencia.")
+            else -> appendLine("! $count imágenes o videos sin enmascarar: --redact no puede revisarlos. Míralos antes de compartir la evidencia.")
+        }
         if (result.keepRaw) appendLine("! raw/ de cada flow tiene datos sin sanitizar (--keep-raw): no compartas esas carpetas.")
     }.trimEnd()
 

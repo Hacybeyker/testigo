@@ -137,7 +137,11 @@ object RunReport {
         appendLine()
         appendLine(
             when (result.evidenceStatus) {
-                EvidenceStatus.OK -> "Evidencia sanitizada (`--redact`), sin hallazgos en el leak scan."
+                EvidenceStatus.OK -> "Evidencia sanitizada (`--redact`), sin hallazgos en el leak scan." + when (val count = result.unscanned) {
+                    0 -> ""
+                    1 -> " Trae 1 imagen o video, que no se puede enmascarar: míralo antes de compartirla."
+                    else -> " Trae $count imágenes o videos, que no se pueden enmascarar: míralos antes de compartirla."
+                }
                 EvidenceStatus.NO_APTA ->
                     "**Evidencia NO APTA:** el leak scan encontró ${quantity(result.leaks.size, "dato", "datos")} sin enmascarar. No la compartas." +
                         result.leakAdvice.let { advice -> advice.line?.let { " Para enmascarar ${advice.missing.joinToString()}: `$it` en `redact`, en `testigo.yaml`." } }.orEmpty()
