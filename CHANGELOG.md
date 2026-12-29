@@ -27,6 +27,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Después de un flow cortado por el tiempo máximo, los siguientes ya no fallan con `Device server died`, tampoco los de otra corrida: `testigo` le pide a Maestro que se cierre en vez de matarlo, así que suelta el dispositivo.
 - Un crash en un proceso propio de la app (`android:process=":push"`) también hace fallar el flow. Y si el dispositivo no deja limpiar logcat, el crash de un flow ya no se le carga al siguiente.
 - Un video incompleto lo dice (la grabación se cortó o una parte no se pudo traer), y lo que no se copió ya no se borra del dispositivo. Dos corridas con video de la misma suite, una por dispositivo, ya no se mezclan.
+- Si una corrida anterior murió sin poder limpiar (`kill -9`), la siguiente cierra también el Maestro que quedó tocando el dispositivo y borra sus archivos temporales.
 
 ## 0.4.0 - 2026-11-09
 

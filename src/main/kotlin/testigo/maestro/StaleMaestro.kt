@@ -1,0 +1,91 @@
+package testigo.maestro
+
+import testigo.logs.Identity
+import testigo.logs.Owner
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.deleteIfExists
+import kotlin.io.path.exists
+import kotlin.io.path.isDirectory
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.readLines
+import kotlin.io.path.writeText
+
+/** Lo que cerró [StaleMaestro.close]: una nota por cada Maestro, y si a alguno hubo que matarlo. */
+internal data class ClosedMaestro(val notes: List<String>, val forced: Boolean)
+
+/**
+ * El Maestro de una corrida que murió sin poder limpiar (`kill -9`) sigue tocando el dispositivo, y sus flows se mezclarían
+ * con los de la siguiente. Cada corrida anota el suyo en [dir] mientras corre; la siguiente cierra los que quedaron sin dueño y
+ * borra su carpeta temporal, que tiene lo de Maestro sin sanitizar. Con el dueño vivo es otra corrida en marcha: no se toca.
+ *
+ * Un pid solo no identifica un proceso, porque el sistema lo reusa: se compara también cuándo arrancó. Ver [Identity].
+ */
+class StaleMaestro(private val dir: Path) {
+    private val self = ProcessHandle.current()
+    private val file = dir.resolve("${self.pid()}.maestro")
+
+    internal fun record(process: ProcessHandle, work: Path) {
+        // Sin la anotación solo se pierde esta red de seguridad: no es motivo para no correr el flow.
+        val _ = runCatching {
+            Files.createDirectories(dir)
+            val values = listOf(
+                OWNER to self.pid(), OWNER_START to Identity.startOf(self),
+                PID to process.pid(), START to Identity.startOf(process), WORK to work,
+            )
+            file.writeText(values.filter { it.second != null }.joinToString("\n") { (key, value) -> "$key=$value" })
+        }
+    }
+
+    internal fun clear() {
+        val _ = runCatching { file.deleteIfExists() }
+    }
+
+    internal fun close(): ClosedMaestro {
+        if (!dir.isDirectory()) return ClosedMaestro(emptyList(), forced = false)
+        val notes = mutableListOf<String>()
+        var forced = false
+        runCatching { dir.listDirectoryEntries("*.maestro") }.getOrDefault(emptyList()).forEach { entry ->
+            val values = runCatching { entry.readLines() }.getOrDefault(emptyList())
+                .mapNotNull { line -> line.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+            val owner = values[OWNER]?.toLongOrNull()
+            if (owner != null && Owner.alive(owner, values[OWNER_START]?.toLongOrNull())) return@forEach
+            orphan(values)?.let { handle ->
+                if (!MaestroCli.close(handle, MaestroCli.CLOSE_GRACE)) forced = true
+                notes += "cerré el Maestro de una corrida anterior que seguía usando el dispositivo (pid ${handle.pid()})"
+            }
+            deleteWork(values[WORK])
+            val _ = runCatching { entry.deleteIfExists() }
+        }
+        return ClosedMaestro(notes, forced)
+    }
+
+    /** Sin saber cuándo arrancó no se cierra: mejor dejarlo que matar un proceso ajeno con el mismo pid. */
+    private fun orphan(values: Map<String, String>): ProcessHandle? {
+        val pid = values[PID]?.toLongOrNull() ?: return null
+        val recorded = values[START]?.toLongOrNull() ?: return null
+        val handle = ProcessHandle.of(pid).orElse(null)?.takeIf { it.isAlive } ?: return null
+        return handle.takeIf { Identity.startOf(it)?.let { actual -> Identity.sameStart(recorded, actual) } == true }
+    }
+
+    /** Solo una carpeta con el nombre que crea testigo: la anotación es un archivo editable. */
+    private fun deleteWork(recorded: String?) {
+        val work = recorded?.let { runCatching { Path.of(it) }.getOrNull() } ?: return
+        if (work.fileName?.toString()?.startsWith(WORK_PREFIX) != true || !work.exists()) return
+        val _ = runCatching {
+            Files.walk(work).use { stream -> stream.sorted(Comparator.reverseOrder()).forEach { it.deleteIfExists() } }
+        }
+    }
+
+    companion object {
+        internal const val WORK_PREFIX = "testigo-maestro-"
+        private const val OWNER = "owner"
+        private const val OWNER_START = "ownerStart"
+        private const val PID = "maestro"
+        private const val START = "maestroStart"
+        private const val WORK = "work"
+
+        /** El de [serial] dentro de [stateDir] (`~/.testigo/run`). */
+        fun of(stateDir: Path, serial: String) = StaleMaestro(stateDir.resolve("maestro-" + serial.replace(Regex("[^A-Za-z0-9._-]"), "_")))
+    }
+}

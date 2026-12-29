@@ -158,6 +158,8 @@ class FlowExecutor(
     private val sessionTtl: Duration = MaestroCli.SESSION_TTL,
     /** null: no se revisa el dispositivo. Si no, se revisa antes y después de cada flow. */
     private val guard: DeviceGuard? = null,
+    /** null: no se anota el Maestro en curso ni se busca el de una corrida anterior. */
+    private val stale: StaleMaestro? = null,
     private val now: () -> LocalDateTime = LocalDateTime::now,
     private val progress: (String) -> Unit = {},
 ) {
@@ -185,7 +187,10 @@ class FlowExecutor(
         val names = uniqueNames(flows)
         val redactor = rules?.let { Redactor(it, env) } ?: Redactor.NONE
         val total = flows.size * repeat
-        heldSession = false
+        heldSession = stale?.close()?.let { closed ->
+            closed.notes.forEach { progress("! $it") }
+            closed.forced
+        } == true
         val results = mutableListOf<FlowResult>()
         var aborted: String? = null
         // Tras un timeout o un reinicio, el driver de Maestro puede haber quedado a medias: el flow siguiente lo reinstala.
@@ -260,7 +265,7 @@ class FlowExecutor(
     ): FlowResult {
         dir.createDirectories()
         // Maestro escribe fuera de evidence/: a la carpeta del flow solo entra lo ya sanitizado.
-        val work = Files.createTempDirectory("testigo-maestro-")
+        val work = Files.createTempDirectory(StaleMaestro.WORK_PREFIX)
         Cleanup.register(work) { deleteTree(work) }
         val rawOutput = work.resolve(RAW_OUTPUT).createDirectories()
         val console = work.resolve(RAW_CONSOLE)
@@ -283,6 +288,7 @@ class FlowExecutor(
                     reinstallDriver = reinstallDriver,
                     timeout = timeout,
                 ),
+                onStart = { stale?.record(it, work) },
             )
         } catch (e: Exception) {
             // La corrida se corta aquí y no llega a finish(): sin esto logcat seguiría corriendo y los buffers del dispositivo
@@ -292,6 +298,7 @@ class FlowExecutor(
             Cleanup.unregister(work)
             throw e
         } finally {
+            stale?.clear()
             video?.close()
         }
         Cleanup.stopIfClosing()

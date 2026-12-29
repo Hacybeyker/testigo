@@ -32,6 +32,7 @@ import testigo.logs.LogCapture
 import testigo.logs.LogCollector
 import testigo.maestro.FlowExecutor
 import testigo.maestro.MaestroCli
+import testigo.maestro.StaleMaestro
 import testigo.maestro.YamlFlowHeaderReader
 import testigo.network.ChuckerCapture
 import testigo.network.NetworkCollector
@@ -284,6 +285,7 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
             rules = rules,
             keepRaw = plan.keepRaw.value,
             timeout = plan.flowTimeout.value.seconds,
+            stale = StaleMaestro.of(TestigoHome.dir().resolve("run"), preflight.device.serial),
             guard = AdbDeviceGuard(Adb(preflight.adb, ProcessCommandRunner()), preflight.device.serial, preflight.app.packageName, preflight.device.sdk),
             progress = { echo("  $it") },
         ).run(

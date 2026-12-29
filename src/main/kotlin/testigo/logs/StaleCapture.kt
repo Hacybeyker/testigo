@@ -94,9 +94,10 @@ internal class CaptureStore(private val dir: Path) {
 
 internal object Owner {
     /** El dueño sigue vivo. Si su pid lo tiene ahora otro proceso (arrancó en otro momento), el dueño ya no existe. */
-    fun alive(record: CaptureRecord): Boolean {
-        val handle = ProcessHandle.of(record.ownerPid).orElse(null)?.takeIf { it.isAlive } ?: return false
-        val recorded = record.ownerStart
+    fun alive(record: CaptureRecord): Boolean = alive(record.ownerPid, record.ownerStart)
+
+    fun alive(pid: Long, recorded: Long?): Boolean {
+        val handle = ProcessHandle.of(pid).orElse(null)?.takeIf { it.isAlive } ?: return false
         val actual = Identity.startOf(handle)
         // Si el sistema no dice cuándo arrancó, no se puede saber que el pid cambió de dueño: se supone el mismo.
         return recorded == null || actual == null || Identity.sameStart(recorded, actual)
