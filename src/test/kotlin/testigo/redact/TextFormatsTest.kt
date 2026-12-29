@@ -76,4 +76,48 @@ class TextFormatsTest {
             redactor = own,
         )
     }
+
+    @Test
+    fun `los pares de nombre y valor, en un JSON y dentro de un log`() {
+        check(
+            """{"key":"password","value":"Secreta1"}""" to """{"key":"password","value":"***"}""",
+            """{"id":"email","label":"Correo","value":"qa.uno"}""" to """{"id":"email","label":"Correo","value":"***"}""",
+            """[{"Name":"X-Api-Key","Value":"op4c0"},{"Name":"Accept","Value":"json"}]""" to
+                """[{"Name":"X-Api-Key","Value":"***"},{"Name":"Accept","Value":"json"}]""",
+            // El FormData de React Native.
+            """{"_parts":[["password","Secreta1"],["lang","es"]]}""" to """{"_parts":[["password","***"],["lang","es"]]}""",
+            """D Http: body {"name":"password","value":"Secreta1","ok":true}""" to """D Http: body {"name":"password","value":"***","ok":true}""",
+            """D Http: {\"name\":\"password\", \"value\":\"Secreta1\"}""" to """D Http: {\"name\":\"password\", \"value\":\"***\"}""",
+            """D Rn: {"_parts":[["password","Secreta1"],["lang","es"]]}""" to """D Rn: {"_parts":[["password","***"],["lang","es"]]}""",
+            "D Http: Header(name=Authorization, value=Bearer op4c0)" to "D Http: Header(name=Authorization, value=***)",
+            """{"obligatorios":["email","phone"],"campo":{"name":"password","type":"text"}}""" to
+                """{"obligatorios":["email","phone"],"campo":{"name":"password","type":"text"}}""",
+        )
+    }
+
+    @Test
+    fun `un objeto de Dart o de JavaScript, con su valor hasta el campo siguiente`() {
+        check(
+            "I flutter: {user: qa, password: mi clave larga, lang: es}" to "I flutter: {user: qa, password: ***, lang: es}",
+            "I flutter: {password: mi clave larga}" to "I flutter: {password: ***}",
+        )
+    }
+
+    @Test
+    fun `lo que se escribio en un campo queda enmascarado en la jerarquia de la pantalla`() {
+        fun node(attributes: String) = """{"attributes":{$attributes},"children":[]}"""
+        check(
+            node(""""text":"45678912","resource-id":"com.app:id/document_number","class":"android.widget.EditText"""") to
+                node(""""text":"***","resource-id":"com.app:id/document_number","class":"android.widget.EditText""""),
+            node(""""hintText":"Ingresa tu DNI","text":"45678912","accessibilityText":"45678912"""") to
+                node(""""hintText":"Ingresa tu DNI","text":"***","accessibilityText":"***""""),
+            node(""""resource-id":"com.app:id/etPhoneNumber","text":"987654321"""") to node(""""resource-id":"com.app:id/etPhoneNumber","text":"***""""),
+            node(""""resource-id":"password_input","text":"Secreta1"""") to node(""""resource-id":"password_input","text":"***""""),
+            // Un campo vacío muestra su ayuda, y un botón que nombra una clave no la lleva.
+            node(""""hintText":"DNI","text":"DNI"""") to node(""""hintText":"DNI","text":"DNI""""),
+            node(""""resource-id":"com.app:id/forgot_password_button","text":"Olvidé mi clave"""") to
+                node(""""resource-id":"com.app:id/forgot_password_button","text":"Olvidé mi clave""""),
+            node(""""resource-id":"com.app:id/title","text":"Bienvenido"""") to node(""""resource-id":"com.app:id/title","text":"Bienvenido""""),
+        )
+    }
 }

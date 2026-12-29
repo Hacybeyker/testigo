@@ -48,6 +48,21 @@ internal object TextKeys {
     /** En un `toString()`, donde empieza el campo siguiente. */
     private val NEXT_FIELD: Pattern = Pattern.compile(""",\s*[\p{L}_][$LETTERS.\-]*=""")
 
+    /** Lo mismo en un objeto de Dart o de JavaScript: `{user: qa, password: mi clave}`. */
+    private val NEXT_COLON_FIELD: Pattern = Pattern.compile(""",\s*['"]?[\p{L}_][$LETTERS.\-]*['"]?:\s""")
+
+    /** Un nombre y su valor por separado, desde la palabra `name`: `{"name":"token","value":"abc"}`, `Header(name=token, value=abc)`. */
+    private val PAIR: Pattern = Pattern.compile(
+        """(?:name|key|id|field)(?:(\\{0,9}")\s*:\s*\1([^"\\\n]{1,64})\1\s*,\s*\1value\1\s*:\s*|=([$LETTERS.\-]{1,64}), value=)""",
+        Pattern.CASE_INSENSITIVE,
+    )
+
+    private const val MAX_LIST_MARGIN = 60
+    private val PAIR_NAMES = setOf("name", "key", "id", "field")
+
+    /** Antes de la primera comilla de `[["token","abc"], …]`. */
+    private val PAIR_LIST = Regex("""[\[,]\s{0,20}\[\s{0,20}\\{0,9}$""")
+
     /** Una línea de log empieza con su hora: un valor no sigue en ella. */
     private val LOG_LINE: Pattern = Pattern.compile("""[\[(]?(?:\d{4}-)?(?:\d\d-\d\d[ T])?\d\d:\d\d:\d\d""")
 
@@ -79,12 +94,25 @@ internal object TextKeys {
         while (from < text.length && words.find(from)) {
             from = words.end()
             if (text.getOrNull(from) !in AFTER_KEY) continue
-            val normalized = rules.keyOf(text.substring(words.start(), from)) ?: continue
-            val hit = Finder(text, words.start(), words.end(), normalized, rules, line, cut).find() ?: continue
+            val word = text.substring(words.start(), from)
+            val normalized = rules.keyOf(word)
+            val hit = when {
+                normalized != null -> Finder(text, words.start(), words.end(), normalized, rules, line, cut).find()
+                word.lowercase() in PAIR_NAMES -> pair(text, words.start(), rules, line, cut)
+                else -> null
+            } ?: continue
             hits += hit
             from = hit.end
         }
         return (hits + multipart(text, rules) + xml(text, rules, cut)).sortedBy { it.start }
+    }
+
+    /** El par que empieza en la palabra `name` de [start], si nombra una clave declarada. */
+    private fun pair(text: String, start: Int, rules: RedactRules, line: LineState, cut: Boolean): KeyHit? {
+        val match = PAIR.matcher(text).region(start, text.length).takeIf { it.lookingAt() } ?: return null
+        val group = if (match.start(2) >= 0) 2 else 3
+        val normalized = rules.keyOf(KeyValues.field(match.group(group))) ?: return null
+        return Finder(text, match.start(group), match.end(group), normalized, rules, line, cut).valueAt(match.end(), quoted = group == 2)
     }
 
     /** El valor de un campo multipart empieza después de la línea en blanco que cierra sus headers, y termina en el separador. */
@@ -304,6 +332,9 @@ internal object TextKeys {
             val inBrackets = keyMark == null && text.getOrNull(start - 1) == '[' && text.getOrNull(end) == ']'
             p = blanks(end + (keyMark?.text?.length ?: if (inBrackets) 1 else 0))
             val separator = text.getOrNull(p) ?: return null
+            if (separator == ',' && keyMark != null && PAIR_LIST.containsMatchIn(text.subSequence(maxOf(0, start - MAX_LIST_MARGIN), start - keyMark.quote.length))) {
+                return valueAt(blanks(p + 1), quoted = true)
+            }
             if (separator != ':' && (separator != '=' || keyMark != null)) return null
             // `password := abc`: los dos son el separador.
             if (separator == ':' && text.getOrNull(p + 1) == '=') p++
@@ -318,7 +349,22 @@ internal object TextKeys {
                 text[p] == '{' || text[p] == '[' -> hit(if (keyMark == null) valueEnd(p) else blockEnd(p), keyMark)
                 keyMark != null -> hit(match(SCALAR, p) ?: return null, keyMark)
                 separator == '=' && !inBrackets && inFields() -> hit(fieldEnd(), null)
+                separator == ':' && !inBrackets && line.opened('}') && inFields() -> hit(fieldEnd(NEXT_COLON_FIELD), null)
                 else -> bare()
+            }
+        }
+
+        /** El valor que está en [from], lejos de su clave. [quoted]: es de un JSON. */
+        fun valueAt(from: Int, quoted: Boolean): KeyHit? {
+            p = from
+            if (p >= text.length) return null
+            line.moveTo(start)
+            val mark = markAt(p)
+            return when {
+                mark != null -> quoted(mark)
+                !quoted -> hit(fieldEnd(), null)
+                text[p] == '{' || text[p] == '[' -> hit(blockEnd(p), Mark(0, "\""))
+                else -> hit(match(SCALAR, p) ?: return null, Mark(0, "\""))
             }
         }
 
@@ -443,7 +489,7 @@ internal object TextKeys {
         }
 
         /** Hasta el campo siguiente o el cierre del objeto: un valor puede llevar espacios, `&` y comas. */
-        private fun fieldEnd(): Int {
+        private fun fieldEnd(next: Pattern = NEXT_FIELD): Int {
             var depth = 0
             var i = p
             while (i < text.length && text[i] != '\n' && text[i] != '\r' && !closesString(i)) {
@@ -451,7 +497,7 @@ internal object TextKeys {
                 if (c in OPENING) depth++
                 // `password=ab)cd)`: el primero es parte del valor.
                 if (c in CLOSING && depth-- == 0 && !(continues(i) && closedAfter(i))) return i
-                if (c == ',' && depth <= 0 && looksAt(NEXT_FIELD, i)) return i
+                if (c == ',' && depth <= 0 && looksAt(next, i)) return i
                 i++
             }
             return i

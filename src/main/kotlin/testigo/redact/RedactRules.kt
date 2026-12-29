@@ -32,6 +32,15 @@ data class RedactRules(
     /** La clave declarada que nombra [name], normalizada. null si ninguna. */
     fun keyOf(name: String): String? = normalize(name).takeIf { it in keys }
 
+    /** La clave que nombra el id o la ayuda de un campo de la pantalla: `etDocumentNumber`, `password_input`, `Ingresa tu DNI`. */
+    fun keyOfField(label: String): String? {
+        val words = WORD.findAll(label.substringAfterLast('/')).map { it.value }.toList()
+        if (words.any { it.lowercase() in NOT_FIELDS }) return null
+        return (minOf(words.size, MAX_KEY_WORDS) downTo 1).firstNotNullOfOrNull { size ->
+            words.windowed(size).firstNotNullOfOrNull { keyOf(it.joinToString("")) }
+        }
+    }
+
     companion object {
         /** Sin reglas: solo se enmascaran las variables de los flows. */
         val NONE = RedactRules()
@@ -54,6 +63,12 @@ data class RedactRules(
         /** Seguro por defecto: todos los presets activos. */
         val DEFAULT: RedactRules = of(RedactConfig())
 
+        /** Las palabras de un nombre: `documentNumber`, `document_number`, `N° de documento`. */
+        private val WORD = Regex("""\p{Lu}+(?!\p{Ll})|\p{Lu}?\p{Ll}+|\d+""")
+        private const val MAX_KEY_WORDS = 3
+
+        /** Nombran una clave sin llevar su valor: `forgot_password_button`, `emailLabel`. */
+        private val NOT_FIELDS = setOf("button", "btn", "label", "lbl", "title", "link", "icon", "ic", "image", "img", "error", "toggle", "forgot")
         private val ESCAPED = Regex("""\\+u([0-9A-Fa-f]{4})""")
         private val ACCENTS = Regex("""\p{M}+""")
 
