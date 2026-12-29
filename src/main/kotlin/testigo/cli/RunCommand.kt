@@ -57,7 +57,7 @@ import kotlin.io.path.name
 class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : CliktCommand(name = "run") {
 
     override fun help(context: Context): String =
-        "Ejecuta flows de Maestro y genera la evidencia de cada uno. Sin --profile, --flows, --tags ni --app, " +
+        "Ejecuta flows de Maestro y genera la evidencia de cada uno. Sin --profile, --flows, --tags, --exclude-tags ni --app, " +
             "pregunta qué ejecutar. Usa --dry-run para ver el plan sin ejecutar nada."
 
     private val config by option("--config", help = "Ruta a testigo.yaml. Por defecto se busca desde la carpeta actual hacia arriba.")
