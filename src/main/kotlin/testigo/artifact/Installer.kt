@@ -56,6 +56,9 @@ private const val PASSWORD_PREFIX = "testigo-ks-"
 /** El pid de la corrida que creó un archivo temporal: `testigo-ks-<pid>-….txt`, `<set>.<pid>.tmp.apks`. */
 private val CREATOR = Regex("""(?:^$PASSWORD_PREFIX|\.)(\d+)[-.]""")
 
+/** Con el mismo dispositivo, `get-device-spec` a veces lo informa y a veces no: no puede decidir si se reinstala. */
+private val SDK_RUNTIME = Regex(""""sdkRuntime"\s*:\s*\{[^}]*}""")
+
 /** Lo máximo que tarda `build-apks`: un archivo más nuevo puede ser de una corrida viva. */
 private val BUILD_LIMIT = 10.minutes
 
@@ -167,7 +170,7 @@ class Installer(
 
         // La firma entra en la clave: si cambia la debug key, se vuelven a generar los APKs.
         val signingId = signing?.id ?: "debug-key:${ArtifactInspector.sha256(debugKey!!)}"
-        return Splits(sha256("${app.sha256}\n${spec.readText()}\n$signingId").take(32), spec)
+        return Splits(sha256("${app.sha256}\n${spec.readText().replace(SDK_RUNTIME, "")}\n$signingId").take(32), spec)
     }
 
     /** Un set que quedó a medias no sirve: se genera de nuevo. */
