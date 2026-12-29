@@ -14,7 +14,7 @@ data class Step(
     val command: String,
     /** El `label` del paso, si lo tiene: es la forma de encontrarlo en la evidencia. */
     val label: String?,
-    /** El selector (`"Ingresar"`, `id=login_submit`), el subflow o el nombre de la captura. Nunca un texto escrito con `inputText`. */
+    /** El selector (`"Ingresar"`, `id=login_submit`), el punto, el subflow o el nombre de la captura. Nunca un texto escrito con `inputText`. */
     val detail: String?,
     val status: String,
     val startMs: Long,
@@ -27,6 +27,15 @@ data class Step(
 object StepTimeline {
     /** Maestro los agrega al empezar; no son pasos del flow. */
     private val INTERNAL = setOf("defineVariablesCommand", "applyConfigurationCommand")
+
+    private val RANDOM = mapOf(
+        "NUMBER" to "inputRandomNumber",
+        "TEXT_EMAIL_ADDRESS" to "inputRandomEmail",
+        "TEXT_PERSON_NAME" to "inputRandomPersonName",
+        "TEXT_CITY_NAME" to "inputRandomCityName",
+        "TEXT_COUNTRY_NAME" to "inputRandomCountryName",
+        "TEXT_COLOR" to "inputRandomColorName",
+    )
 
     /** Vacío si el archivo no es de Maestro 2.x o no se puede leer: la evidencia sigue sin la vista por paso. */
     fun parse(json: String): List<Step> {
@@ -56,17 +65,23 @@ object StepTimeline {
     fun isRecorderHook(command: Map<*, *>): Boolean =
         "?${VideoSession.TOKEN_QUERY}" in ((command["evalScriptCommand"] as? Map<*, *>)?.get("scriptString") as? String).orEmpty()
 
-    /** `extendedWaitUntil` y `assertVisible` son el mismo `assertConditionCommand`: los distingue el `timeout`. */
+    /** Maestro junta varios comandos del YAML en uno: a `extendedWaitUntil` y `assertVisible` los distingue el `timeout`. */
     private fun name(key: String, body: Map<*, *>): String = when (key) {
-        "tapOnElement" -> "tapOn"
+        "tapOnElement", "tapOnPointV2Command" -> when {
+            body["longPress"] == true -> "longPressOn"
+            ((body["repeat"] as? Map<*, *>)?.get("repeat") as? Number)?.toInt() == 2 -> "doubleTapOn"
+            else -> "tapOn"
+        }
         "backPressCommand" -> "back"
+        "copyTextCommand" -> "copyTextFrom"
+        "inputRandomTextCommand" -> RANDOM[body["inputType"]] ?: "inputRandomText"
         "assertConditionCommand" -> {
             val condition = body["condition"] as? Map<*, *>
             when {
                 body["timeout"] != null -> "extendedWaitUntil"
                 condition?.containsKey("notVisible") == true -> "assertNotVisible"
                 condition?.containsKey("visible") == true -> "assertVisible"
-                else -> "assert"
+                else -> "assertTrue"
             }
         }
         else -> key.removeSuffix("Command").replaceFirstChar { it.lowercase() }
@@ -77,7 +92,7 @@ object StepTimeline {
         return when (name) {
             "runFlow" -> (body["sourceDescription"] as? String)?.substringAfterLast('/')
             "takeScreenshot" -> body["path"] as? String
-            else -> null
+            else -> body["point"] as? String
         }
     }
 

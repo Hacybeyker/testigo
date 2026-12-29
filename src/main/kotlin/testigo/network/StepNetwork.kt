@@ -69,8 +69,13 @@ object StepNetwork {
                 val mine = owned[step].orEmpty()
                 val title = listOfNotNull(step.command, step.detail, step.label?.let { "[$it]" }).joinToString(" ")
                 val count = if (mine.isEmpty()) "sin llamadas" else "${mine.size} ${if (mine.size == 1) "llamada" else "llamadas"}"
-                val failed = if (step.status == "FAILED") " · FALLÓ" else ""
-                appendLine("${"  ".repeat(step.depth)}paso ${step.sequence} · $title · +${seconds(step.startMs - origin)} · ${seconds(step.durationMs)}$failed · $count")
+                val outcome = when (step.status) {
+                    "FAILED" -> " · FALLÓ"
+                    "WARNED" -> " · falló, pero es opcional"
+                    "SKIPPED" -> " · se saltó"
+                    else -> ""
+                }
+                appendLine("${"  ".repeat(step.depth)}paso ${step.sequence} · $title · +${seconds(step.startMs - origin)} · ${seconds(step.durationMs)}$outcome · $count")
                 mine.forEach { (hostMs, call) -> appendLine("${"  ".repeat(step.depth + 1)}${line(call, hostMs - step.startMs)}") }
             }
             val outside = owned[null].orEmpty()

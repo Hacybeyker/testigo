@@ -62,6 +62,15 @@ class StepNetworkTest {
     }
 
     @Test
+    fun `un paso opcional que fallo y uno que se salto no parecen los que pasaron`() {
+        val changed = steps.map { if (it.sequence == 5) it.copy(status = "WARNED") else if (it.sequence == 3) it.copy(status = "SKIPPED") else it }
+        val text = StepNetwork.render("login", changed, calls, clock)!!
+
+        assertTrue("· 8.0 s · falló, pero es opcional · 1 llamada" in text, text)
+        assertTrue(text.lines().single { "paso 3 · runFlow" in it }.contains(" · se saltó · "), text)
+    }
+
+    @Test
     fun `cuenta las llamadas por paso para atribuirlas`() {
         val text = StepNetwork.render("login", steps, calls, clock)!!
 

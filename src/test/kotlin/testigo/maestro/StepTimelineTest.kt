@@ -50,6 +50,27 @@ class StepTimelineTest {
         assertTrue(steps.none { "Secreto123" in it.toString() })
     }
 
+    /** Las claves y los campos son los de un `commands.json` de Maestro 2.11.0. */
+    @Test
+    fun `cada paso se llama como se escribe en el YAML`() {
+        mapOf(
+            """"tapOnElement":{"selector":{"textRegex":"Hola"},"longPress":false,"repeat":{"repeat":2,"delay":100}}""" to "doubleTapOn \"Hola\"",
+            """"tapOnElement":{"selector":{"textRegex":"Hola"},"longPress":true}""" to "longPressOn \"Hola\"",
+            """"tapOnElement":{"selector":{"textRegex":"Hola"},"longPress":false,"repeat":{"repeat":3,"delay":100}}""" to "tapOn \"Hola\"",
+            """"tapOnPointV2Command":{"point":"50%,50%","longPress":false}""" to "tapOn 50%,50%",
+            """"tapOnPointV2Command":{"point":"10,20","longPress":true}""" to "longPressOn 10,20",
+            """"copyTextCommand":{"selector":{"idRegex":"total"}}""" to "copyTextFrom id=total",
+            """"assertConditionCommand":{"condition":{"scriptCondition":"${'$'}{1 == 1}"}}""" to "assertTrue null",
+            """"inputRandomTextCommand":{"inputType":"TEXT_EMAIL_ADDRESS","length":8}""" to "inputRandomEmail null",
+            """"inputRandomTextCommand":{"inputType":"NUMBER","length":8}""" to "inputRandomNumber null",
+            """"inputRandomTextCommand":{"inputType":"TEXT","length":8}""" to "inputRandomText null",
+            """"scrollUntilVisible":{"selector":{"textRegex":"Hola"}}""" to "scrollUntilVisible \"Hola\"",
+        ).forEach { (command, expected) ->
+            val step = StepTimeline.parse("""[{"command":{$command},"metadata":{"timestamp":1,"sequenceNumber":1}}]""").single()
+            assertEquals(expected, "${step.command} ${step.detail}")
+        }
+    }
+
     @Test
     fun `un archivo que no es de Maestro 2 da una lista vacia`() {
         assertTrue(StepTimeline.parse("{}").isEmpty())
