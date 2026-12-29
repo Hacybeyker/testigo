@@ -44,7 +44,7 @@ class ArtifactInspector(
             }
             ArtifactFormat.AAB -> {
                 val result = bundletool.run(listOf("dump", "manifest", "--bundle=${artifact.path}"), 2.minutes)
-                if (!result.ok) throw TestigoException("bundletool no pudo leer el AAB: ${result.output.lines().firstOrNull().orEmpty()}")
+                if (!result.ok) throw TestigoException("bundletool no pudo leer el AAB: ${result.reason}")
                 ManifestParsers.manifestXml(result.stdout)
             }
         } ?: throw TestigoException("No se encontró el package en el manifest de ${artifact.path.fileName}.")

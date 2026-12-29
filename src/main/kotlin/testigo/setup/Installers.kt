@@ -180,7 +180,7 @@ class DebugKeystoreCreator(private val shell: SetupShell) {
             ),
             1.minutes,
         )
-        if (!result.ok || !file.isRegularFile()) throw TestigoException("keytool no pudo crear $file: ${result.output.lines().firstOrNull().orEmpty()}")
+        if (!result.ok || !file.isRegularFile()) throw TestigoException("keytool no pudo crear $file: ${result.reason}")
         // Solo para el usuario, como cualquier keystore.
         val _ = runCatching { file.setPosixFilePermissions(java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")) }
     }

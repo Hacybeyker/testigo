@@ -158,9 +158,28 @@ class InstallerTest {
         assertEquals(2, tools.count("bundletool", "build-apks"))
     }
 
+    private fun keystore(content: String) = tmp.resolve("release.jks").also { it.writeText(content) }
+
+    @Test
+    fun `si bundletool falla dice la causa, no el final del stack trace`() {
+        tools.buildApksError = """
+            Picked up JAVA_TOOL_OPTIONS: -Dx=y
+            [BT:1.18.3] Error: Incorrect keystore password.
+            com.android.tools.build.bundletool.model.exceptions.CommandExecutionException: Incorrect keystore password.
+            	at com.android.tools.build.bundletool.BundleToolMain.main(BundleToolMain.java:56)
+            Caused by: java.security.UnrecoverableKeyException: failed to decrypt safe contents entry
+            	... 9 more
+        """.trimIndent()
+
+        val error = assertThrows(TestigoException::class.java) { installer().ensureInstalled(device, app(ArtifactFormat.AAB)) }
+
+        assertEquals("bundletool no pudo generar los APKs: Incorrect keystore password.", error.message)
+        assertEquals(emptyList<Path>(), tmp.resolve("home/cache/apks").listDirectoryEntries())
+    }
+
     @Test
     fun `la clave del keystore nunca va en la linea de comandos`() {
-        val signing = AabSigning(tmp.resolve("release.jks"), "upload", "clave-super-secreta")
+        val signing = AabSigning(keystore("llave"), "upload", "clave-super-secreta")
 
         installer(signing = signing).ensureInstalled(device, app(ArtifactFormat.AAB))
 

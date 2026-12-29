@@ -28,6 +28,12 @@ class FakeAndroidTools(val adb: Path, val java: Path) : CommandRunner {
     /** El teléfono pide confirmar la instalación y nadie toca Instalar (MIUI sin «Instalar vía USB»). */
     var userRestricted = false
 
+    /** Idioma del dispositivo: entra en sus características, y de ahí en los APKs que bundletool saca del AAB. */
+    var locale = "en-US"
+
+    /** Si no es null, cómo falla `bundletool build-apks`. */
+    var buildApksError: String? = null
+
     private var clock = 0
 
     fun count(tool: String, subcommand: String): Int = commands.count { command ->
@@ -93,10 +99,10 @@ class FakeAndroidTools(val adb: Path, val java: Path) : CommandRunner {
         fun flag(name: String) = args.first { it.startsWith("--$name=") }.substringAfter('=')
         return when (args.first()) {
             "get-device-spec" -> {
-                Path.of(flag("output")).writeText("{\"supportedAbis\":[\"arm64-v8a\"],\"sdkVersion\":36}")
+                Path.of(flag("output")).writeText("{\"supportedAbis\":[\"arm64-v8a\"],\"supportedLocales\":[\"$locale\"],\"sdkVersion\":36}")
                 ok("")
             }
-            "build-apks" -> {
+            "build-apks" -> buildApksError?.let { CommandResult(1, "", it) } ?: run {
                 Path.of(flag("output")).writeText("apks")
                 ok("")
             }
