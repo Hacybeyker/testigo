@@ -40,6 +40,8 @@ class PreflightTest {
     private val runner = CommandRunner { command, timeout ->
         when {
             command.last().startsWith("getprop sys.boot_completed") -> CommandResult(0, "1\npackage:/system/framework/framework-res.apk\n", "")
+            // Sin datos: la salud del dispositivo se prueba aparte y aquí no debe sumar avisos.
+            command.last().startsWith("df -k /data") -> CommandResult(0, "", "")
             "badging" in command -> CommandResult(0, "package: name='com.empresa.app' versionCode='7' versionName='1.0'\n" + if (debuggable) "application-debuggable\n" else "", "")
             "manifest" in command -> CommandResult(0, """<manifest package="com.empresa.app" xmlns:android="x"><application android:debuggable="true"/></manifest>""", "")
             else -> tools.run(command, timeout)
@@ -90,7 +92,7 @@ class PreflightTest {
         val app = AppConfig(artifact = "app.apk")
 
         assertEquals(
-            listOf("flows/entrar.yaml usa appId com.empresa.otra, distinto de la app instalada (com.empresa.app)."),
+            listOf("flows/entrar.yaml usa appId com.empresa.otra, distinto de la app que se prueba (com.empresa.app). Maestro abriría la otra: corrige el appId del flow, o el build."),
             preflight(plan(app, NetworkMode.NONE, flowApp = "com.empresa.otra")).warnings,
         )
         for (appId in listOf("com.empresa.app", "\${APP_ID}", null)) {

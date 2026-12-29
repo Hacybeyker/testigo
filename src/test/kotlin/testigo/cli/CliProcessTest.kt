@@ -190,14 +190,13 @@ class CliProcessTest {
 
     @Test
     fun `con dos dispositivos usa el de ANDROID_SERIAL, y lo dice`() {
-        val adb = tmp.resolve("sdk/platform-tools/adb")
-        adb.writeText(adb.readText().replace("attached\\n", "attached\\nemulator-5556 device product:x model:Pixel_9 device:y\\n"))
+        fun run(env: Map<String, String> = emptyMap()) = testigo("run", "--profile", "dev", "--out", "evidence", env = env)
 
         val (several, ask) = run()
         assertEquals(2, several, ask)
         assertTrue("elige uno con --device" in ask, ask)
 
-        val (code, output) = run(env = mapOf("ANDROID_SERIAL" to "emulator-5554"))
+        val (code, output) = run(mapOf("ANDROID_SERIAL" to "emulator-5554"))
         assertEquals(0, code, output)
         assertTrue(Regex("Dispositivo +emulator-5554 +\\[ANDROID_SERIAL]").containsMatchIn(output) && "--device emulator-5554" in output, output)
     }
