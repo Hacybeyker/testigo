@@ -105,7 +105,7 @@ Opciones de los taps: `retryTapIfNoChange`, `waitUntilVisible`, `repeat`, `delay
 ## JavaScript
 
 - `${...}` evalúa JavaScript en el flow: `${USUARIO}`, `${maestro.copiedText}`, `${output.total}`.
-- `evalScript` y `runScript` pueden guardar valores en `output`. Sin red: testigo bloquea `fetch`, `XMLHttpRequest`, `WebSocket`, `http` (salvo hacia `localhost`), `eval`, `Function`, `Java` y `Packages`.
+- `evalScript` y `runScript` pueden guardar valores en `output`. Sin red: testigo bloquea `fetch`, `XMLHttpRequest`, `WebSocket`, `http` (salvo hacia `localhost`, con la URL escrita al menos hasta la primera `/` después del host: `'http://localhost:8080/pedidos/' + id`), `eval`, `Function`, `Java` y `Packages`.
 
 ## Ver lo que ve Maestro
 

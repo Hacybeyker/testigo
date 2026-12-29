@@ -4,7 +4,8 @@ import java.net.URI
 
 /**
  * Revisa el JavaScript de un flow: archivos de `runScript` y expresiones `${…}`.
- * Solo permite `http.<método>('<url fija>')` hacia localhost. Lo que no puede verificar, lo bloquea.
+ * Solo permite `http.<método>(…)` hacia localhost, con la URL escrita al menos hasta la primera `/` después del host. Lo que no
+ * puede verificar, lo bloquea.
  */
 internal object JsPolicy {
     data class Finding(val line: Int, val rule: PolicyRule, val message: String)
@@ -45,13 +46,14 @@ internal object JsPolicy {
             return listOf(Finding(e.line, PolicyRule.UNVERIFIABLE, "no se puede analizar el script (${e.message})"))
         }
         val findings = mutableListOf<Finding>()
+        val constants = constants(tokens)
         for ((i, token) in tokens.withIndex()) {
             when (token.kind) {
                 JsToken.Kind.IDENT -> {
                     if (isConstructorAccess(tokens, i)) findings += constructorFinding(token.line)
-                    if (isPropertyOfAnotherObject(tokens, i) || isObjectKey(tokens, i)) continue
+                    if (isPropertyOfAnotherObject(tokens, i) || isObjectKey(tokens, i) || isMethodDefinition(tokens, i)) continue
                     when (token.text) {
-                        "http" -> checkHttp(tokens, i)?.let(findings::add)
+                        "http" -> checkHttp(tokens, i, constants)?.let(findings::add)
                         // `globalThis.x` se sigue; guardarlo, `globalThis[…]` o `globalThis.valueOf` esconden a qué se accede.
                         "globalThis" -> if (!tokens.isSymbol(i + 1, ".") || tokens.getOrNull(i + 2)?.text.orEmpty().let { it in INHERITED || it.startsWith("__") }) {
                             findings += Finding(token.line, PolicyRule.UNVERIFIABLE, "uso de `globalThis` que no se puede verificar; usa el nombre directo")
@@ -78,7 +80,7 @@ internal object JsPolicy {
         return findings
     }
 
-    private fun checkHttp(tokens: List<JsToken>, i: Int): Finding? {
+    private fun checkHttp(tokens: List<JsToken>, i: Int, constants: Map<String, String>): Finding? {
         val line = tokens[i].line
         val method = tokens.getOrNull(i + 2)
         if (!tokens.isSymbol(i + 1, ".") || method?.kind != JsToken.Kind.IDENT || !tokens.isSymbol(i + 3, "(")) {
@@ -89,14 +91,70 @@ internal object JsPolicy {
             )
         }
         val call = "http.${method.text}"
-        val url = tokens.getOrNull(i + 4)
-        if (url?.kind != JsToken.Kind.STRING || url.interpolated || !(tokens.isSymbol(i + 5, ")") || tokens.isSymbol(i + 5, ","))) {
-            return Finding(line, PolicyRule.UNVERIFIABLE, "$call con una URL dinámica; debe ser un texto fijo hacia localhost")
+        val url = JsUrl.read(tokens, i + 4, constants)?.let { if (it.complete) it.text else AUTHORITY.find(it.text)?.groupValues?.get(1) }
+            ?: return Finding(
+                line,
+                PolicyRule.UNVERIFIABLE,
+                "$call con una URL dinámica: escribe el texto fijo hasta la primera / después del host, como 'http://localhost:8080/' + id",
+            )
+        val host = hostOf(url)
+            ?: return Finding(line, PolicyRule.EXTERNAL_NETWORK, "$call con una URL sin un host válido: usa http://localhost:<puerto>/…")
+        return if (host in LOCAL_HOSTS) {
+            null
+        } else {
+            Finding(
+                line,
+                PolicyRule.EXTERNAL_NETWORK,
+                "$call hacia $host; solo se permite localhost: pasa ese dato con --env, o sírvelo desde esta máquina",
+            )
         }
-        val host = hostOf(url.text)
-            ?: return Finding(line, PolicyRule.EXTERNAL_NETWORK, "$call con una URL sin un host válido")
-        return if (host in LOCAL_HOSTS) null else Finding(line, PolicyRule.EXTERNAL_NETWORK, "$call hacia $host; solo se permite localhost")
     }
+
+    /** Hasta donde ya no puede cambiar el host: lo que sigue a la primera `/` es la ruta. */
+    private val AUTHORITY = Regex("""^\s*(https?://[^/?#\\\s]+)/""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Las `const NOMBRE = '…'` de todo el script, para seguir `http.get(BASE + '/x')`. Solo si el nombre se usa para sumar, en una
+     * plantilla o como URL: en otro lugar podría ser un parámetro o una variable distinta que se llama igual.
+     */
+    private fun constants(tokens: List<JsToken>): Map<String, String> {
+        var depth = 0
+        val declared = mutableMapOf<String, Pair<Int, String>>()
+        for ((i, token) in tokens.withIndex()) {
+            if (token.kind == JsToken.Kind.PUNCT && token.text in OPENING) depth++
+            if (token.kind == JsToken.Kind.PUNCT && token.text in CLOSING) depth--
+            if (depth != 0 || token.kind != JsToken.Kind.IDENT || token.text != "const" || tokens.isSymbol(i - 1, ".")) continue
+            val name = tokens.getOrNull(i + 1)?.takeIf { it.kind == JsToken.Kind.IDENT } ?: continue
+            val value = tokens.getOrNull(i + 3)?.takeIf { it.kind == JsToken.Kind.STRING && it.template == null } ?: continue
+            val next = tokens.getOrNull(i + 4)
+            // En la línea que sigue, un símbolo seguiría la expresión: `'http://localhost'` y debajo `+ x`.
+            val ends = next == null || tokens.isSymbol(i + 4, ";") || (next.kind == JsToken.Kind.IDENT && next.startsLine && next.text !in setOf("in", "instanceof"))
+            if (tokens.isSymbol(i + 2, "=") && ends) declared[name.text] = i + 1 to value.text
+        }
+        return declared.filter { (name, declaration) ->
+            tokens.indices.all { i ->
+                i == declaration.first || tokens[i].kind != JsToken.Kind.IDENT || tokens[i].text != name || tokens.isSymbol(i - 1, ".") ||
+                    tokens.isSymbol(i + 1, "+") || isHttpArgument(tokens, i) || (tokens.getOrNull(i - 1)?.template != null && !tokens.isSymbol(i + 1, "="))
+            }
+        }.mapValues { it.value.second }
+    }
+
+    private fun isHttpArgument(tokens: List<JsToken>, i: Int): Boolean =
+        tokens.isSymbol(i - 1, "(") && tokens.isSymbol(i - 3, ".") && tokens.getOrNull(i - 4)?.text == "http"
+
+    /** `load() {` en una clase o en un objeto. En la misma línea: con un salto, sería una llamada y un bloque aparte. */
+    private fun isMethodDefinition(tokens: List<JsToken>, i: Int): Boolean {
+        if (!tokens.isSymbol(i + 1, "(")) return false
+        var depth = 0
+        for (index in i + 1 until tokens.size) {
+            if (tokens.isSymbol(index, "(")) depth++
+            if (tokens.isSymbol(index, ")") && --depth == 0) return tokens.isSymbol(index + 1, "{") && !tokens[index + 1].startsLine
+        }
+        return false
+    }
+
+    private val OPENING = setOf("(", "[", "{")
+    private val CLOSING = setOf(")", "]", "}")
 
     private fun hostOf(url: String): String? {
         val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return null
@@ -146,8 +204,90 @@ internal object JsExpressions {
 
 internal class JsSyntaxException(message: String, val line: Int) : Exception(message)
 
-/** Token de JavaScript. En los textos, [text] es el valor ya sin comillas ni escapes. */
-internal data class JsToken(val kind: Kind, val text: String, val line: Int, val interpolated: Boolean = false) {
+/** Lo fijo de una URL: entera si [complete]; si no, el comienzo, hasta lo primero que no se conoce. */
+internal data class JsUrl(val text: String, val complete: Boolean) {
+    companion object {
+        /**
+         * El argumento que empieza en [start], hasta su `,` o su `)`: textos, plantillas y [constants] unidos con `+`. null si es
+         * otra cosa: en `'http://localhost/' + x || otra`, el comienzo no dice adónde va.
+         */
+        fun read(tokens: List<JsToken>, start: Int, constants: Map<String, String>): JsUrl? {
+            val known = StringBuilder()
+            var complete = true
+            var i = start
+            while (true) {
+                val token = tokens.getOrNull(i) ?: return null
+                val value = if (token.kind == JsToken.Kind.IDENT) constants[token.text] else null
+                val fixed = when {
+                    token.kind == JsToken.Kind.STRING && token.template == null -> token.text to true
+                    token.kind == JsToken.Kind.STRING -> token.template!!.known(constants)
+                    value != null -> value to true
+                    else -> null
+                }
+                if (fixed != null) {
+                    if (complete) known.append(fixed.first)
+                    complete = complete && fixed.second
+                    i += 1 + (token.template?.size ?: 0)
+                } else {
+                    if (i == start) return null
+                    complete = false
+                    i = skipOperand(tokens, i) ?: return null
+                }
+                when {
+                    tokens.isSymbol(i, ",") || tokens.isSymbol(i, ")") -> return JsUrl(known.toString(), complete)
+                    tokens.isSymbol(i, "+") && !tokens.isSymbol(i + 1, "+") -> i++
+                    else -> return null
+                }
+            }
+        }
+
+        /** Un valor cualquiera, con sus propiedades y llamadas (`datos.id(1)[0]`): dónde termina. */
+        private fun skipOperand(tokens: List<JsToken>, start: Int): Int? {
+            var i = start
+            while (true) {
+                val token = tokens.getOrNull(i) ?: return null
+                i = when {
+                    token.kind == JsToken.Kind.STRING -> i + 1 + (token.template?.size ?: 0)
+                    token.kind != JsToken.Kind.PUNCT || token.text == "." -> i + 1
+                    token.text == "(" || token.text == "[" -> skipGroup(tokens, i) ?: return null
+                    else -> return i.takeIf { it > start }
+                }
+            }
+        }
+
+        private fun skipGroup(tokens: List<JsToken>, start: Int): Int? {
+            var depth = 0
+            for (i in start until tokens.size) {
+                if (tokens[i].kind != JsToken.Kind.PUNCT) continue
+                if (tokens[i].text in setOf("(", "[", "{")) depth++
+                if (tokens[i].text in setOf(")", "]", "}") && --depth == 0) return i + 1
+            }
+            return null
+        }
+    }
+}
+
+/** Una plantilla con `${…}`: los [texts] alrededor de sus [expressions], que siguen al token en la lista, separadas por `;`. */
+internal class JsTemplate(val texts: List<String>, val expressions: List<List<JsToken>>) {
+    /** Cuántos tokens de la lista son de sus expresiones. */
+    val size: Int get() = expressions.filter { it.isNotEmpty() }.let { filled -> filled.sumOf { it.size } + maxOf(filled.size - 1, 0) }
+
+    /** Su comienzo, hasta la primera expresión que no es una de [constants], y si con eso está entera. */
+    fun known(constants: Map<String, String>): Pair<String, Boolean> {
+        val text = StringBuilder(texts.first())
+        expressions.forEachIndexed { index, expression ->
+            val value = expression.singleOrNull()?.takeIf { it.kind == JsToken.Kind.IDENT }?.let { constants[it.text] } ?: return text.toString() to false
+            text.append(value).append(texts[index + 1])
+        }
+        return text.toString() to true
+    }
+}
+
+/** Token de JavaScript. En los textos, [text] es el valor ya sin comillas ni escapes; [template], solo si lleva `${…}`. */
+internal class JsToken(val kind: Kind, val text: String, val line: Int, val template: JsTemplate? = null) {
+    /** Es lo primero de su línea. JavaScript corta también con `\r`, U+2028 y U+2029, que [line] no cuenta. */
+    var startsLine: Boolean = false
+
     enum class Kind { IDENT, STRING, NUMBER, REGEX, PUNCT }
 }
 
@@ -173,6 +313,7 @@ internal object JsTokenizer {
         var out = mutableListOf<JsToken>()
         private var pos = 0
         private var line = 1
+        private var atLineStart = true
 
         /** Cuántos tokens había después del último `i++` o `i--`: una `/` justo ahí divide. */
         private var afterPostfix = -1
@@ -184,6 +325,9 @@ internal object JsTokenizer {
             var depth = 0
             while (pos < src.length) {
                 val c = src[pos]
+                val before = out.size
+                val startsLine = atLineStart
+                if (c in LINE_ENDS) atLineStart = true
                 when {
                     c == '\n' -> { line++; pos++ }
                     c.isWhitespace() || c == '\uFEFF' -> pos++
@@ -192,9 +336,13 @@ internal object JsTokenizer {
                     c == '\'' || c == '"' -> readString(c)
                     c == '`' -> readTemplate()
                     c == '/' && startsRegex() -> readRegex()
-                    // `<!--` y `-->` abren un comentario de línea, herencia de los navegadores.
-                    src.startsWith("<!--", pos) || src.startsWith("-->", pos) -> throw JsSyntaxException("comentario de HTML", line)
+                    // `<!--` y `-->` abren un comentario de línea, herencia de los navegadores. `-->`, solo si es lo primero de
+                    // la línea: en `n --> 0` es un `--` y un `>`.
+                    src.startsWith("<!--", pos) || (src.startsWith("-->", pos) && atLineStart) ->
+                        throw JsSyntaxException("comentario de HTML; usa //", line)
                     c.isLetter() || c == '_' || c == '$' -> readIdentifier()
+                    // Un campo privado, con el `#` en el nombre: `this.#return` no es la palabra reservada. Al empezar no puede haber uno.
+                    c == '#' && out.isNotEmpty() && peek(1).let { it != null && (it.isLetter() || it == '_' || it == '$') } -> readIdentifier()
                     c.isDigit() -> readNumber()
                     c == '\\' -> throw JsSyntaxException("escape fuera de un texto", line)
                     // Un token propio: `...globalThis` no es una propiedad.
@@ -223,6 +371,10 @@ internal object JsTokenizer {
                         pos++
                     }
                 }
+                if (out.size > before) {
+                    out[before].startsLine = startsLine
+                    atLineStart = false
+                }
             }
             if (untilBrace) throw JsSyntaxException("falta la } de una plantilla", line)
         }
@@ -237,7 +389,9 @@ internal object JsTokenizer {
             val startLine = line
             val end = src.indexOf("*/", pos + 2)
             if (end < 0) throw JsSyntaxException("comentario sin cerrar", startLine)
-            line += src.substring(pos, end).count { it == '\n' }
+            val comment = src.substring(pos, end)
+            line += comment.count { it == '\n' }
+            if (comment.any { it in LINE_ENDS }) atLineStart = true
             pos = end + 2
         }
 
@@ -310,6 +464,7 @@ internal object JsTokenizer {
 
         private fun readIdentifier() {
             val start = pos
+            pos++
             while (pos < src.length && (src[pos].isLetterOrDigit() || src[pos] == '_' || src[pos] == '$')) pos++
             if (peek(0) == '\\') throw JsSyntaxException("escape dentro de un identificador", line)
             out += JsToken(JsToken.Kind.IDENT, src.substring(start, pos), line)
@@ -354,7 +509,8 @@ internal object JsTokenizer {
             val startLine = line
             val value = StringBuilder()
             val inner = mutableListOf<JsToken>()
-            var interpolated = false
+            val texts = mutableListOf<String>()
+            val expressions = mutableListOf<List<JsToken>>()
             pos++
             while (true) {
                 val c = src.getOrNull(pos) ?: throw JsSyntaxException("plantilla sin cerrar", startLine)
@@ -365,7 +521,8 @@ internal object JsTokenizer {
                         break
                     }
                     c == '$' && peek(1) == '{' -> {
-                        interpolated = true
+                        texts += value.toString()
+                        value.clear()
                         pos += 2
                         val outer = out
                         // Cada `${…}` es una expresión aparte: con los tokens de la anterior a la vista, una `/` al empezar
@@ -376,8 +533,9 @@ internal object JsTokenizer {
                         scan(untilBrace = true)
                         out = outer
                         startExpression()
-                        if (inner.isNotEmpty()) inner += JsToken(JsToken.Kind.PUNCT, ";", line)
+                        if (inner.isNotEmpty() && expression.isNotEmpty()) inner += JsToken(JsToken.Kind.PUNCT, ";", line)
                         inner += expression
+                        expressions += expression
                     }
                     else -> {
                         if (c == '\n') line++
@@ -386,7 +544,8 @@ internal object JsTokenizer {
                     }
                 }
             }
-            out += JsToken(JsToken.Kind.STRING, value.toString(), startLine, interpolated)
+            texts += value.toString()
+            out += JsToken(JsToken.Kind.STRING, texts.joinToString(""), startLine, JsTemplate(texts, expressions).takeIf { expressions.isNotEmpty() })
             out += inner
         }
 
@@ -432,7 +591,6 @@ internal object JsTokenizer {
     }
 
     private val LINE_ENDS = setOf('\n', '\r', '\u2028', '\u2029')
-    // Sin `#` ni `@`: un campo privado puede llamarse como una palabra reservada (`this.#return`), y casi nadie los usa aquí.
     private const val SYMBOLS = "{}()[];,<>=!+-*/%&|^~?:."
     private val NUMBER = Regex("""0[xXbBoO][0-9a-fA-F_]+n?|[0-9][0-9_]*(?:\.[0-9_]*)?(?:[eE][+-]?[0-9_]+)?n?""")
     private val CONDITIONS = setOf("if", "while", "for", "with")

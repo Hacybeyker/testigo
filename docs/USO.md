@@ -606,7 +606,7 @@ Formato de Maestro: 1 archivo que no acepta
 Antes de tocar el dispositivo o Maestro, `testigo run` revisa cada flow, sus subflows (`runFlow` y `retry` con `file`), sus scripts (`runScript`) y cada expresión `${…}`, también en los valores de `.env.testigo`, de `--env` y de las variables `MAESTRO_*` de tu terminal, porque Maestro los ejecuta. Si encuentra algo de esto, la corrida termina con código 3, también con `--dry-run`:
 
 - comandos de IA (`assertWithAI`, `assertNoDefectsWithAI`, `extractTextWithAI`);
-- `http` en JavaScript hacia un host que no sea localhost, o con una URL que no se puede verificar;
+- `http` en JavaScript hacia un host que no sea localhost, o con una URL que no se puede verificar. El host va escrito en el script, en la llamada o en una `const`; lo que sigue a su primera `/` puede ser dinámico: `http.get('http://localhost:8080/pedidos/' + id)`;
 - credenciales escritas en el YAML: valores fijos en `env` para claves como `PASSWORD` o `TOKEN`, también como respaldo (`${PASSWORD || '…'}`), texto fijo en un campo de contraseña, o tokens JWT;
 - lo que no se puede revisar: una ruta dinámica, un archivo que no existe, un YAML inválido o con un salto de línea invisible (U+2028), o un script que no se entiende o que llega a `http` por otro camino (`globalThis[…]`, `constructor`, `eval`, `load`).
 
