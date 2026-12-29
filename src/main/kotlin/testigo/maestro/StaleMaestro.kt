@@ -27,7 +27,8 @@ class StaleMaestro(
     private val dir: Path,
     /** Maestro todavía da por viva una sesión en este dispositivo. Ver [MaestroCli.SESSION_TTL]. */
     private val heldSession: () -> Boolean = { false },
-    private val deleteVideo: (String) -> Boolean = { false },
+    /** false: no había ninguno. null: adb no contestó, y puede seguir ahí. */
+    private val deleteVideo: (String) -> Boolean? = { false },
 ) {
     private val self = ProcessHandle.current()
     private val file = dir.resolve("${self.pid()}.maestro")
@@ -68,7 +69,13 @@ class StaleMaestro(
             }
             deleteWork(values[WORK])
             deleteWrapper(values[WRAPPER])
-            if (values[VIDEO]?.let(deleteVideo) == true) notes += "borré del dispositivo el video que dejó una corrida anterior"
+            val video = values[VIDEO]
+            val deleted = if (video == null) false else deleteVideo(video)
+            if (deleted == true) notes += "borré del dispositivo el video que dejó una corrida anterior"
+            if (deleted == null) {
+                notes += "no pude borrar del dispositivo el video que dejó una corrida anterior (adb no contestó): lo intenta la siguiente"
+                return@forEach
+            }
             val _ = runCatching { entry.deleteIfExists() }
         }
         return ClosedMaestro(notes, forced)
@@ -114,7 +121,7 @@ class StaleMaestro(
             stateDir: Path,
             serial: String,
             home: Path = Path.of(System.getProperty("user.home")),
-            deleteVideo: (String) -> Boolean = { false },
+            deleteVideo: (String) -> Boolean? = { false },
         ) = StaleMaestro(
             stateDir.resolve("maestro-" + serial.replace(Regex("[^A-Za-z0-9._-]"), "_")),
             { heldSession(home.resolve(".maestro/sessions"), serial) },

@@ -226,15 +226,19 @@ class ScreenRecorder(
         private const val POINTER_LOCATION = "pointer_location"
 
         /**
-         * Termina y borra la grabación [remote] de una corrida que murió sin hacerlo. false si no quedaba nada, si no es un nombre de testigo o si adb no
-         * contestó. `pkill -f` mira también el comando del shell que lo ejecuta: por eso el corchete, y el borrado va en otro.
+         * Termina y borra la grabación [remote] de una corrida que murió sin hacerlo. false si no quedaba nada o si no es un nombre
+         * de testigo; null si adb no contestó o no pudo. `pkill -f` mira también el comando del shell que lo ejecuta: por eso el corchete, y el borrado va en otro.
          */
-        fun deleteLeftover(adb: Path, serial: String, runner: CommandRunner, remote: String): Boolean {
+        fun deleteLeftover(adb: Path, serial: String, runner: CommandRunner, remote: String): Boolean? {
             val id = remote.removePrefix(REMOTE_PREFIX)
             if (id == remote || !Regex("[0-9a-f]{8}").matches(id)) return false
-            fun shell(command: String) = runCatching { runner.run(listOf(adb.toString(), "-s", serial, "shell", command), 30.seconds).ok }.getOrDefault(false)
+            fun shell(command: String) = runCatching { runner.run(listOf(adb.toString(), "-s", serial, "shell", command), 30.seconds).stdout.trim() }.getOrNull()
             shell("pkill -INT -f '[t]estigo-video-$id' && sleep 1")
-            return shell("ls $remote-*.mp4 > /dev/null 2>&1 && rm -f $remote-*.mp4")
+            return when (shell("if ls $remote-*.mp4 > /dev/null 2>&1; then rm -f $remote-*.mp4 && echo borrado; else echo nada; fi")) {
+                "borrado" -> true
+                "nada" -> false
+                else -> null
+            }
         }
 
         /** Cada ciclo son 2 cambios de pantalla; los encoders de hardware retienen unos pocos cuadros. */
