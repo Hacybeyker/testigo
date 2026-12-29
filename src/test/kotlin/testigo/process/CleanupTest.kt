@@ -18,6 +18,8 @@ import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 class CleanupTest {
 
@@ -131,5 +133,45 @@ class CleanupTest {
 
         assertEquals(listOf("grabador", "tarde"), order)
         assertEquals(0, Cleanup.pending())
+    }
+
+    @Test
+    fun `al cerrarse primero guarda lo que ya corrio, y despues deshace lo que siga pendiente`() {
+        Cleanup.runAll()
+        val order = CopyOnWriteArrayList<String>()
+        Cleanup.register("flow") { order += "deshacer el flow" }
+        Cleanup.register("app") { order += "deshacer la app" }
+        val ready = CountDownLatch(1)
+        val run = thread {
+            Cleanup.watch()
+            Cleanup.saving = true
+            ready.countDown()
+            // Lo que hace la corrida cuando Maestro termina por el cierre: guarda lo del flow y se detiene.
+            while (!Cleanup.closing) Thread.sleep(5)
+            Thread.sleep(100)
+            order += "guardar"
+            Cleanup.unregister("flow")
+            Cleanup.saving = false
+            Cleanup.stopIfClosing()
+        }
+        Cleanup.beforeClosing { order += if (Cleanup.awaitRun(10.seconds)) "resumen" else "no llegó" }
+        try {
+            ready.await()
+            assertTimeoutPreemptively(Duration.ofSeconds(20)) { Cleanup.close() }
+        } finally {
+            Cleanup.closing = false
+            Cleanup.beforeClosing(null)
+        }
+        run.join(5_000)
+
+        assertEquals(listOf("guardar", "resumen", "deshacer la app"), order)
+    }
+
+    @Test
+    fun `si lo que hay que guardar no termina a tiempo, el cierre sigue`() {
+        Cleanup.runAll()
+        Cleanup.watch()
+
+        assertFalse(Cleanup.awaitRun(50.milliseconds))
     }
 }

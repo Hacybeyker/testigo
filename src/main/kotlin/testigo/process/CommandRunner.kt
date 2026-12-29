@@ -57,22 +57,33 @@ class ProcessCommandRunner(private val withoutEnv: Set<String> = emptySet()) : C
         // Si la corrida se corta aquí, el finally no llega a correr. No va en Cleanup: ahí también se ejecutan comandos.
         listOf(stdout, stderr).forEach { it.toFile().deleteOnExit() }
         try {
+            val builder = ProcessBuilder(command).redirectOutput(stdout.toFile()).redirectError(stderr.toFile())
+                .also { it.environment().keys.removeAll(withoutEnv) }
             val process = try {
-                ProcessBuilder(command).redirectOutput(stdout.toFile()).redirectError(stderr.toFile())
-                    .also { it.environment().keys.removeAll(withoutEnv) }
-                    .start()
+                // Un kill a testigo no le llega a este proceso: sin esto, un bundletool o un adb install seguiría sin él.
+                Cleanup.startCommand(builder::start, ::close)
             } catch (e: IOException) {
                 throw TestigoException("No se pudo ejecutar ${describe(command)}: ${e.message}")
             }
-            if (!process.waitFor(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) {
-                process.destroyForcibly()
-                throw TestigoException("${describe(command)} no terminó en $timeout.")
+            try {
+                if (!process.waitFor(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) {
+                    process.destroyForcibly()
+                    throw TestigoException("${describe(command)} no terminó en $timeout.")
+                }
+            } finally {
+                Cleanup.unregister(process)
             }
             return CommandResult(process.exitValue(), stdout.readText(), stderr.readText())
         } finally {
             stdout.deleteIfExists()
             stderr.deleteIfExists()
         }
+    }
+
+    /** Sin sus procesos hijos: el primer `adb` abre el servidor de adb, que es de toda la máquina. */
+    private fun close(process: Process) {
+        process.destroy()
+        if (!process.waitFor(2, TimeUnit.SECONDS)) process.destroyForcibly()
     }
 
     /** Programa y subcomando, sin el resto de argumentos (pueden ser rutas largas). */

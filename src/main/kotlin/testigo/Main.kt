@@ -12,6 +12,7 @@ import testigo.cli.InitCommand
 import testigo.cli.ListCommand
 import testigo.cli.RunCommand
 import testigo.cli.SetupCommand
+import testigo.process.Cleanup
 import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
@@ -29,10 +30,13 @@ internal fun execute(command: CliktCommand, args: Array<String>): Int = try {
     command.echoFormattedHelp(e)
     exitCode(e)
 } catch (e: TestigoException) {
+    Cleanup.settle()
     // Un problema esperado (adb que no responde, un archivo que falta) en medio de un comando: sin stacktrace.
     System.err.println("Error: ${e.message}")
     e.exitCode.code
 } catch (e: Throwable) {
+    // Con Ctrl+C, lo que falla es por el cierre: no es un error que mostrar, y el código es el de la señal.
+    Cleanup.settle()
     // También los Error (sin memoria, una librería nativa que no carga): la JVM saldría con 1, que es «un flow falló».
     System.err.println("Error inesperado del runner (no es un fallo de tus flows): $e")
     e.printStackTrace()

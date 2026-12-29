@@ -68,7 +68,7 @@ class CliProcessTest {
             [ "${'$'}1" = devices ] && { printf 'List of devices attached\nemulator-5554 device product:x model:Pixel_10 device:y\n\n'; exit 0; }
             shift 2
             case "${'$'}*" in
-                install*) cat "${'$'}D/install" ;;
+                install*) if [ -f "${'$'}D/slow" ]; then echo ${'$'}${'$'} >"${'$'}D/slow"; exec sleep 60; fi; cat "${'$'}D/install" ;;
                 "logcat -g") s=${'$'}(cat "${'$'}D/buffer"); for b in main system crash; do echo "${'$'}b: ring buffer is ${'$'}{s%?} ${'$'}{s#"${'$'}{s%?}"}iB (0 B consumed), max entry is 5120 B"; done ;;
                 logcat*-G*) for size; do :; done; printf %s "${'$'}size" >"${'$'}D/buffer" ;;
                 "logcat -v"*) exec sleep 60 ;;
@@ -92,17 +92,34 @@ class CliProcessTest {
 
     /** Código y salida. [input] llega por un pipe, no por una terminal. */
     private fun testigo(vararg args: String, env: Map<String, String> = emptyMap(), input: String = ""): Pair<Int, String> {
+        val process = start(*args, env = env)
+        process.outputStream.use { it.write(input.toByteArray()) }
+        return end(process)
+    }
+
+    private fun end(process: Process): Pair<Int, String> {
+        assertTrue(process.waitFor(90, TimeUnit.SECONDS), "testigo no terminó")
+        return process.exitValue() to tmp.resolve("output").readText()
+    }
+
+    /** Espera a que [condition] se cumpla mientras testigo corre. */
+    private fun await(what: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
+        while (!condition()) {
+            assertTrue(System.nanoTime() < deadline, "$what: ${tmp.resolve("output").readText()}")
+            Thread.sleep(20)
+        }
+    }
+
+    private fun start(vararg args: String, env: Map<String, String> = emptyMap()): Process {
         val java = Path.of(System.getProperty("java.home"), "bin/java").toString()
-        val process = ProcessBuilder(
+        return ProcessBuilder(
             java, "-Duser.home=${tmp.resolve("home")}", "-Djava.io.tmpdir=${tmp.resolve("tmp")}", "-cp", System.getProperty("java.class.path"),
             "testigo.MainKt", *args,
         ).directory(suite.toFile()).redirectErrorStream(true).redirectOutput(tmp.resolve("output").toFile()).apply {
             environment().clear()
             environment() += mapOf("PATH" to "${tmp.resolve("bin")}:/usr/bin:/bin", "HOME" to "${tmp.resolve("home")}", "ANDROID_HOME" to "${tmp.resolve("sdk")}", "TESTIGO_HOME" to "$state") + env
         }.start()
-        process.outputStream.use { it.write(input.toByteArray()) }
-        assertTrue(process.waitFor(90, TimeUnit.SECONDS), "testigo no terminó")
-        return process.exitValue() to tmp.resolve("output").readText()
     }
 
     private fun evidence(): List<Path> = Files.walk(suite.resolve("evidence")).use { paths -> paths.filter { it.isRegularFile() }.toList() }
@@ -213,5 +230,20 @@ class CliProcessTest {
 
         assertEquals(0, code, output)
         assertTrue("rama-suite" in evidence().single { it.fileName.toString() == "metadata.json" }.readText(), output)
+    }
+
+    @Test
+    fun `cortarlo mientras instala no deja a adb instalando solo, ni muestra un error`() {
+        val slow = device.resolve("slow").also { it.writeText("") }
+        val process = start("run", "--profile", "smoke", "--out", "evidence")
+        await("adb install") { slow.readText().isNotBlank() }
+        val install = ProcessHandle.of(slow.readText().trim().toLong()).get()
+
+        process.destroy()
+        val (code, output) = end(process)
+
+        assertEquals(143, code, output)
+        assertFalse(install.isAlive, "seguiría cambiando la app del dispositivo")
+        assertFalse("Error" in output || "Exception" in output, output)
     }
 }

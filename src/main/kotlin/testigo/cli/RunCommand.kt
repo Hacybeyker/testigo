@@ -46,6 +46,7 @@ import testigo.policy.MaestroEnvironment
 import testigo.policy.PolicyReport
 import testigo.preflight.TestigoHome
 import testigo.preflight.Preflight
+import testigo.process.Cleanup
 import testigo.process.ProcessCommandRunner
 import testigo.redact.RedactRules
 import testigo.redact.Redactor
@@ -235,12 +236,14 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
             throw ProgramResult(ExitCode.ENVIRONMENT.code)
         }
 
+        Cleanup.watch()
         echo("\nPreflight")
         val (maestro, preflight) = try {
             preflightStep.checkArtifact(plan)
             val maestro = MaestroCli.locate()
             maestro to preflightStep.run(plan)
         } catch (e: TestigoException) {
+            Cleanup.settle()
             echo("Error: ${e.message}", err = true)
             throw ProgramResult(e.exitCode.code)
         }
@@ -255,6 +258,7 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
                     plan.project.config.network.hosts, TestigoHome.dir(),
                 )
             } catch (e: TestigoException) {
+                Cleanup.settle()
                 echo("Error: ${e.message}", err = true)
                 throw ProgramResult(e.exitCode.code)
             }
