@@ -2,6 +2,7 @@ package testigo.android
 
 import testigo.TestigoException
 import testigo.process.CommandResult
+import testigo.util.shellQuote
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -73,7 +74,11 @@ class AdbDeviceGuard(
             if (now() - start >= readyTimeout.inWholeMilliseconds) {
                 return DeviceCheck(
                     problem = "$serial no estuvo listo en $readyTimeout: $waiting. No es un defecto de la app: " +
-                        "espera a que el dispositivo termine de arrancar, o reinícialo, y vuelve a correr.",
+                        if (boot == null) {
+                            "revisa el cable o la red, reinicia adb con `adb kill-server` y vuelve a correr."
+                        } else {
+                            "espera a que el dispositivo termine de arrancar, o reinícialo, y vuelve a correr."
+                        },
                 )
             }
             sleep(pollInterval)
@@ -126,7 +131,7 @@ class AdbDeviceGuard(
             return "$serial sigue con la pantalla bloqueada: no pude quitar el bloqueo de deslizar. Desbloquéalo a mano y vuelve a correr."
         }
         return "$serial tiene un bloqueo de pantalla con PIN, patrón o contraseña, y testigo no puede desbloquearlo. " +
-            "Desbloquéalo, o quítalo en el dispositivo de pruebas (adb -s $serial shell locksettings clear --old <PIN>) y vuelve a correr."
+            "Desbloquéalo, o quítalo en el dispositivo de pruebas (adb -s ${shellQuote(serial)} shell locksettings clear --old <PIN>) y vuelve a correr."
     }
 
     private fun shell(command: String): CommandResult? =

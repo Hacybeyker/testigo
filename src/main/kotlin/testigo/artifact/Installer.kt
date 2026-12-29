@@ -5,6 +5,7 @@ import testigo.android.Adb
 import testigo.android.DeviceInfo
 import testigo.process.Cleanup
 import testigo.process.CommandResult
+import testigo.util.shellQuote
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
@@ -113,7 +114,7 @@ class Installer(
             if (!confirm(question)) {
                 throw TestigoException(
                     "La app instalada en $serial tiene otra firma. Desinstálala (borra sus datos) y vuelve a ejecutar:\n" +
-                        "  adb -s $serial uninstall $packageName",
+                        "  adb -s ${shellQuote(serial)} uninstall $packageName",
                 )
             }
             progress("desinstalando $packageName…")

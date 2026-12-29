@@ -1,6 +1,7 @@
 package testigo.android
 
 import testigo.TestigoException
+import testigo.process.CommandResult
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -128,6 +129,56 @@ class AndroidToolsTest {
         assertTrue(none.message!!.contains("No hay dispositivos"), none.message)
         assertTrue(unauthorized.message!!.contains("depuración"), unauthorized.message)
         assertTrue(missing.message!!.contains("emulator-5554"), missing.message)
+    }
+
+    private fun refused(vararg devices: AdbDevice, requested: String? = null): String =
+        assertThrows(TestigoException::class.java) { DeviceSelector.select(devices.toList(), requested) }.message!!
+
+    @Test
+    fun `cada estado de adb dice que hacer`() {
+        fun state(name: String, serial: String = "NJ4") = refused(AdbDevice(serial, name, null))
+
+        assertTrue("acepta el aviso" in state("authorizing"))
+        assertTrue("vuelve a conectarlo" in state("connecting"))
+        assertTrue("`fastboot -s NJ4 reboot`" in state("bootloader"))
+        for (mode in listOf("recovery", "rescue", "sideload")) assertTrue("está en modo $mode" in state(mode) && "`adb -s NJ4 reboot`" in state(mode))
+        assertTrue("`adb -s 'adb-1A (2)._adb-tls-connect._tcp' attach`" in state("detached", "adb-1A (2)._adb-tls-connect._tcp"))
+        assertTrue("estado: raro" in state("raro"))
+    }
+
+    @Test
+    fun `si ninguno esta listo los nombra a todos, cada uno con lo que le falta`() {
+        val message = refused(AdbDevice("NJ4", "unauthorized", null), AdbDevice("FA7", "recovery", null))
+
+        assertEquals(3, message.lines().size, message)
+        assertTrue("NJ4 no autorizó la depuración" in message && "FA7 está en modo recovery" in message, message)
+    }
+
+    @Test
+    fun `espera unos segundos a un dispositivo que se esta conectando`() {
+        var waited = 0
+        fun await(vararg states: String): AdbDevice {
+            var reads = 0
+            waited = 0
+            return DeviceSelector.await({ listOf(AdbDevice("NJ4", states[reads++.coerceAtMost(states.lastIndex)], null)) }, null) { waited++ }
+        }
+
+        assertEquals("device", await("authorizing", "offline", "device").state)
+        assertEquals(2, waited)
+        assertThrows(TestigoException::class.java) { await("connecting") }
+        assertEquals(5, waited, "con un límite")
+        assertThrows(TestigoException::class.java) { await("unauthorized") }
+        assertEquals(0, waited, "sin esperar lo que depende de la persona")
+    }
+
+    @Test
+    fun `si el servidor de adb se cuelga dice como reiniciarlo`() {
+        fun devices(run: () -> CommandResult) =
+            assertThrows(TestigoException::class.java) { Adb(Path.of("adb")) { _, _ -> run() }.devices() }.message!!
+
+        assertTrue("adb kill-server" in devices { throw TestigoException("adb devices no terminó en 30s.") })
+        assertTrue("adb kill-server" in devices { CommandResult(1, "", "adb: failed to check server version: cannot connect to daemon") })
+        assertEquals("No se pudo ejecutar adb: error=13", devices { throw TestigoException("No se pudo ejecutar adb: error=13") })
     }
 
     @Test

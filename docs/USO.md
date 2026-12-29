@@ -558,7 +558,7 @@ Lo que no puede reconocer, y por eso tampoco avisa:
 
 ## Preflight: dispositivo y app
 
-- **Dispositivo:** el de `--device`, el de `ANDROID_SERIAL` (la variable de adb) o el único conectado. Con más de uno, pide `--device` en vez de adivinar.
+- **Dispositivo:** el de `--device`, el de `ANDROID_SERIAL` (la variable de adb) o el único conectado. Con más de uno, pide `--device` en vez de adivinar. A uno que se está conectando lo espera 5 segundos; si ninguno queda listo, dice qué le falta a cada uno (autorizar la depuración, salir del modo recovery o del bootloader).
 - **App:** lee package, versión y si es debuggable con `aapt2` (APK) o con el `bundletool` incluido (AAB). Avisa si no es debuggable: sin eso no se puede leer la base de Chucker.
 - **Instalación:** solo si cambió. Compara el SHA-256 del archivo con el que instaló el runner y con el `lastUpdateTime` del dispositivo, así que detecta builds con el mismo `versionCode` y apps instaladas a mano. Un AAB pasa por `bundletool build-apks` una sola vez por dispositivo y firma; el set de APKs queda en caché. Si cambia la llave, o el idioma o la pantalla del dispositivo, el mismo AAB se vuelve a instalar. Si el dispositivo todavía está arrancando, espera hasta 3 minutos antes de instalar.
 - **Firma de un AAB:** los APKs que genera `bundletool` se firman con `app.signing` o, sin eso, con la debug key de Android Studio (`~/.android/debug.keystore`). En una máquina que nunca compiló una app esa clave no existe: el runner lo dice antes de generar nada, y `testigo setup` la crea (o el comando `keytool` que muestra el mensaje).

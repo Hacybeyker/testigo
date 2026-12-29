@@ -13,9 +13,6 @@ import testigo.config.networkFor
  * Nunca incluye valores de `--env`: suelen ser credenciales.
  */
 object EquivalentCommand {
-    /** Sin `=` al inicio: zsh cambia `=login` por la ruta de ese programa. */
-    private val SAFE = Regex("[A-Za-z0-9_./:,@%+-][A-Za-z0-9_./:=,@%+-]*")
-
     fun build(plan: RunPlan): String {
         val cwd = plan.cwd
         val profile = plan.profile.value
@@ -56,6 +53,5 @@ object EquivalentCommand {
         return args.joinToString(" ") { shellQuote(it) }
     }
 
-    fun shellQuote(arg: String): String =
-        if (arg.isNotEmpty() && SAFE.matches(arg)) arg else "'" + arg.replace("'", "'\\''") + "'"
+    fun shellQuote(arg: String): String = testigo.util.shellQuote(arg)
 }

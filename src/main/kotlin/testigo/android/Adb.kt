@@ -28,8 +28,13 @@ class Adb(private val adb: Path, private val runner: CommandRunner) {
     val path: Path get() = adb
 
     fun devices(): List<AdbDevice> {
-        val result = run(listOf("devices", "-l"), 30.seconds)
-        if (!result.ok) throw TestigoException("adb devices falló: ${result.output}")
+        val result = try {
+            run(listOf("devices", "-l"), 30.seconds)
+        } catch (e: TestigoException) {
+            // Solo si se colgó: que adb no se pueda ejecutar no lo arregla reiniciar su servidor.
+            throw if ("no terminó" in e.message.orEmpty()) TestigoException("${e.message} $RESTART_SERVER") else e
+        }
+        if (!result.ok) throw TestigoException("adb devices falló: ${result.output}\n$RESTART_SERVER")
         return AdbParsers.devices(result.stdout)
     }
 
@@ -59,6 +64,10 @@ class Adb(private val adb: Path, private val runner: CommandRunner) {
         run(listOf("-s", serial, "shell", command), timeout)
 
     private fun run(args: List<String>, timeout: Duration): CommandResult = runner.run(listOf(adb.toString()) + args, timeout)
+
+    private companion object {
+        const val RESTART_SERVER = "El servidor de adb no responde: ciérralo con `adb kill-server` (corta otras corridas en marcha) y vuelve a correr."
+    }
 }
 
 internal object AdbParsers {

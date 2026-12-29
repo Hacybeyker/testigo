@@ -46,6 +46,7 @@ import testigo.setup.SetupPlan
 import testigo.util.displayFrom
 import testigo.util.readTextOrFail
 import testigo.util.resolvePath
+import testigo.util.shellQuote
 import testigo.util.userHome
 import java.nio.file.Files
 import java.nio.file.Path
@@ -290,11 +291,11 @@ class Doctor(
     private fun deviceSection(): DoctorSection {
         val adb = adb ?: return DoctorSection("Dispositivo", listOf(Check("Dispositivo", CheckStatus.SKIP, "sin revisar: falta adb")))
         val check = try {
-            val selected = DeviceSelector.select(adb.devices(), device)
+            val selected = DeviceSelector.await(adb::devices, device)
             val info = adb.deviceInfo(selected.serial).also { deviceInfo = it }
             Check("Conectado", CheckStatus.OK, info.label)
         } catch (e: TestigoException) {
-            Check("Conectado", CheckStatus.FAIL, e.message.orEmpty().lines().first(), deviceFix(e.message.orEmpty()))
+            Check("Conectado", CheckStatus.FAIL, e.message.orEmpty().lines().first().removeSuffix(":"), deviceFix(e.message.orEmpty()))
         }
         return DoctorSection("Dispositivo", listOfNotNull(check, miui(adb)))
     }
@@ -331,10 +332,9 @@ class Doctor(
         }
     }
 
-    private fun deviceFix(message: String): String? {
-        val extra = message.lines().drop(1).joinToString("; ") { it.trim() }.takeIf { it.isNotBlank() }
-        return extra?.let { "Conectados: $it" }
-    }
+    /** Lo que sigue a la primera línea del error: los dispositivos conectados o qué hacer con cada uno. */
+    private fun deviceFix(message: String): String? =
+        message.lines().drop(1).joinToString(" · ") { it.trim() }.takeIf { it.isNotBlank() }
 
     // --- Proyecto -------------------------------------------------------------------------------------------
 
@@ -614,7 +614,7 @@ class Doctor(
             )
         }
         if (root) return Check("Proxy", CheckStatus.OK, "adbd corre como root: lee HTTPS de cualquier build")
-        val rootHint = if (emulator) " O, en un emulador sin Play Store, ejecuta adb -s $serial root." else ""
+        val rootHint = if (emulator) " O, en un emulador sin Play Store, ejecuta adb -s ${shellQuote(serial)} root." else ""
         if (app != null && UserCertificates.accepted(app.artifact.path) == false) {
             return Check(
                 "Proxy",
@@ -630,7 +630,7 @@ class Doctor(
                 "Proxy",
                 CheckStatus.WARN,
                 "todavía no leyó HTTPS en este dispositivo: hace falta instalarle el certificado de testigo, una vez",
-                "adb -s $serial push ${tilde(ProxySession.certificate(testigoHome))} /sdcard/Download/ y, en Ajustes, Instalar un certificado → Certificado CA (docs/USO.md, «Red sin Chucker»).$rootHint",
+                "adb -s ${shellQuote(serial)} push ${tilde(ProxySession.certificate(testigoHome))} /sdcard/Download/ y, en Ajustes, Instalar un certificado → Certificado CA (docs/USO.md, «Red sin Chucker»).$rootHint",
             )
             null -> Check(
                 "Proxy",

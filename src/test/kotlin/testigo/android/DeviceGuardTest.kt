@@ -121,6 +121,13 @@ class DeviceGuardTest {
     }
 
     @Test
+    fun `si adb no contesta, manda a revisar la conexion y no a esperar que arranque`() {
+        val problem = guard(FakeDevice().apply { bootReadable = false }, readyTimeout = 30.seconds).beforeFlow().problem!!
+
+        assertTrue("adb no responde" in problem && "adb kill-server" in problem && "termine de arrancar" !in problem, problem)
+    }
+
+    @Test
     fun `una app que no esta instalada lo dice`() {
         val device = FakeDevice().apply { installed = false }
 
