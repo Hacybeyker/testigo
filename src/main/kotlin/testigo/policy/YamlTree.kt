@@ -60,6 +60,11 @@ internal class KamlTreeParser : YamlTreeParser {
 internal object YamlDocuments {
     data class Document(val firstLine: Int, val text: String)
 
+    /** `---`, también con un comentario detrás. */
+    private val SEPARATOR = Regex("""---(?:\s+#.*)?\s*""")
+
+    fun isSeparator(line: String): Boolean = SEPARATOR.matches(line)
+
     fun split(text: String): List<Document> {
         val lines = text.lines()
         val documents = mutableListOf<Document>()
@@ -71,7 +76,7 @@ internal object YamlDocuments {
             }
         }
         lines.forEachIndexed { index, line ->
-            if (line.trimEnd() == "---") {
+            if (isSeparator(line)) {
                 close(index)
                 start = index + 1
             }

@@ -1,13 +1,20 @@
 package testigo.maestro
 
-import kotlinx.serialization.Serializable
+import testigo.TestigoException
+import testigo.policy.YamlDocuments
+import testigo.util.reason
+import java.io.IOException
+import java.nio.file.FileSystemLoopException
+import java.nio.file.FileVisitOption
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 
 /** Bloque de configuración de un flow de Maestro: lo que va antes de `---`. Solo lo que el runner usa. */
-@Serializable
 data class FlowHeader(
     val appId: String? = null,
     val name: String? = null,
@@ -70,29 +77,45 @@ object FlowDiscovery {
             (include.isEmpty() || tags.any { it in include }) && tags.none { it in exclude }
         }
 
+    private fun ignoredFolder(relative: Path): Boolean =
+        relative.any { part -> part.toString() == SUBFLOWS_DIR || part.toString().startsWith(".") }
+
     internal fun isFlowFile(relative: Path): Boolean {
         val name = relative.fileName?.toString() ?: return false
         if (name.substringAfterLast('.', "").lowercase() !in EXTENSIONS) return false
         if (name.lowercase() in IGNORED_FILES) return false
-        return relative.none { part -> part.toString() == SUBFLOWS_DIR || part.toString().startsWith(".") }
+        return !ignoredFolder(relative)
     }
 
+    /** Entra también a las carpetas enlazadas. Un flow que se alcanza por dos caminos cuenta una vez, por el que no es un enlace. */
     private fun walk(root: Path): List<Path> {
         val base = root.toAbsolutePath().normalize()
-        return Files.walk(base).use { stream ->
-            stream
-                .filter { it.isRegularFile() && isFlowFile(base.relativize(it)) }
-                .sorted()
-                .toList()
-        }
+        val found = mutableListOf<Path>()
+        Files.walkFileTree(base, setOf(FileVisitOption.FOLLOW_LINKS), Int.MAX_VALUE, object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (attrs.isRegularFile && isFlowFile(base.relativize(file))) found.add(file)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(file: Path, e: IOException): FileVisitResult = when {
+                // Un enlace a una carpeta que lo contiene: lo de adentro ya se recorrió.
+                e is FileSystemLoopException -> FileVisitResult.CONTINUE
+                // Lo que igual no se ejecuta (`.git`, `subflows`) no detiene la corrida.
+                file != base && ignoredFolder(base.relativize(file)) -> FileVisitResult.CONTINUE
+                else -> throw TestigoException("No pude leer $file: ${e.reason()}")
+            }
+        })
+        val realBase = base.toRealPath()
+        return found.sortedBy { it.toRealPath() != realBase.resolve(base.relativize(it)) }.distinctBy { it.toRealPath() }.sorted()
     }
 }
 
-/** Separa el header del flow sin interpretar los comandos. */
+/** Separa el header del flow sin interpretar los comandos: el mismo primer documento que revisa la política. */
 object FlowHeaderText {
     fun extract(text: String): String {
-        val lines = text.lines()
-        val separator = lines.indexOfFirst { it.trim() == "---" }
-        return if (separator < 0) "" else lines.take(separator).joinToString("\n")
+        if (text.lines().none(YamlDocuments::isSeparator)) return ""
+        val first = YamlDocuments.split(text).firstOrNull()?.text.orEmpty()
+        // Sin header: el archivo empieza directo con los comandos.
+        return if (first.lines().any { it.startsWith("-") }) "" else first
     }
 }

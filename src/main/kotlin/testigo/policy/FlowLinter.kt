@@ -115,7 +115,7 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
                     val declared = (tree as? TreeMap)?.let(::declaredAppId)
                     declared?.let { declaredAppIds += it }
                     appId = declared ?: parentAppId
-                    shape(tree, documents.size, text.lines().any { it.trimEnd() == "---" }, document.firstLine - 1)?.let { shapes += ShapeIssue(file, it.second, it.first, parentAppId) }
+                    shape(tree, documents.size, text.lines().any(YamlDocuments::isSeparator), document.firstLine - 1)?.let { shapes += ShapeIssue(file, it.second, it.first, parentAppId) }
                 }
                 Walker(file, document.firstLine - 1, appId).walk(tree)
             }
