@@ -14,7 +14,7 @@ import kotlin.io.path.readBytes
  */
 internal object LastStep {
     /** El nombre del archivo de Maestro, dentro de `--test-output-dir`. */
-    private const val LOG = "maestro.log"
+    const val LOG = "maestro.log"
     private const val MAX_LENGTH = 120
 
     /** Un valor más corto (`1`, `si`) no es un secreto y aparece en cualquier texto. */

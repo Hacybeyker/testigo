@@ -62,7 +62,7 @@ class FlowExecutorTest {
               case "${'$'}1" in
                 --output) report="${'$'}2"; shift 2;;
                 --test-output-dir) out="${'$'}2"; shift 2;;
-                --device|--format|-e) shift 2;;
+                --device|--format|--debug-output|-e) shift 2;;
                 --no-reinstall-driver|test) shift;;
                 *) flow="${'$'}1"; shift;;
               esac
@@ -176,6 +176,7 @@ class FlowExecutorTest {
         assertTrue(calls[1].contains("--no-reinstall-driver"), calls[1])
         assertTrue(calls.all { "--device emulator-5554" in it && "--format HTML-DETAILED" in it }, calls.toString())
         assertTrue(calls.all { "--test-output-dir" in it }, "sin esto, takeScreenshot guardaría en ~/.maestro/tests: $calls")
+        assertTrue(calls.all { "--debug-output" in it }, "sin esto, lo que escribe el flow quedaría en ~/.maestro/tests: $calls")
         assertTrue(calls.all { it.endsWith("MAESTRO_API_URL=http://127.0.0.1:9") }, calls.toString())
     }
 
@@ -272,6 +273,26 @@ class FlowExecutorTest {
             .run(listOf(flow), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
 
         assertTrue("<td>ok.yaml</td>" in result.flows.single().dir.resolve("report.html").readText())
+    }
+
+    @Test
+    fun `si Maestro falla antes de empezar el flow, la evidencia trae el registro de la sesion enmascarado`() {
+        val script = tmp.resolve("bin").createDirectories().resolve("maestro")
+        script.writeText(
+            """
+            #!/bin/sh
+            while [ "${'$'}#" -gt 0 ]; do case "${'$'}1" in --debug-output) session="${'$'}2"; shift 2;; *) shift;; esac; done
+            mkdir -p "${'$'}session/.maestro/tests/2026-12-29_101500"
+            echo "Device server died: Secreto123" > "${'$'}session/.maestro/tests/2026-12-29_101500/maestro.log"
+            exit 1
+            """.trimIndent() + "\n",
+        )
+        script.toFile().setExecutable(true)
+
+        val result = FlowExecutor(MaestroCli(script), rules = RedactRules.DEFAULT)
+            .run(listOf(flow("ok.yaml", null)), "emulator-5554", mapOf("PASSWORD" to "Secreto123"), tmp.resolve("evidence"), "com.empresa.app")
+
+        assertEquals("Device server died: ****\n", result.flows.single().dir.resolve("maestro/maestro.log").readText())
     }
 
     @Test

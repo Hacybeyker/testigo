@@ -24,6 +24,11 @@ data class MaestroTest(
     val report: Path,
     /** `--test-output-dir`: logs, comandos y screenshots de Maestro. */
     val outputDir: Path,
+    /**
+     * `--debug-output`: el registro de la sesión, con lo que el flow escribe en la app, también las contraseñas. Sin esto,
+     * Maestro lo deja en `~/.maestro/tests`, fuera de la evidencia y sin enmascarar.
+     */
+    val sessionDir: Path,
     /** Salida de consola de Maestro. */
     val console: Path,
     /** El driver se instala en el primer flow de la corrida; los siguientes lo reutilizan. */
@@ -58,6 +63,8 @@ class MaestroCli(
             add(test.report.toString())
             add("--test-output-dir")
             add(test.outputDir.toString())
+            add("--debug-output")
+            add(test.sessionDir.toString())
             if (!test.reinstallDriver) add("--no-reinstall-driver")
             test.env.forEach { (key, value) ->
                 add("-e")

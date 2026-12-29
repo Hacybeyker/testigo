@@ -335,6 +335,7 @@ class FlowExecutor(
                     env = env,
                     report = work.resolve(RAW_REPORT),
                     outputDir = rawOutput,
+                    sessionDir = work.resolve(RAW_SESSION),
                     console = console,
                     reinstallDriver = reinstallDriver,
                     timeout = timeout,
@@ -468,16 +469,19 @@ class FlowExecutor(
         val output = work.resolve(RAW_OUTPUT)
         val root = output.listDirectoryEntries().singleOrNull()?.takeIf { it.isDirectory() } ?: output
         // Maestro guarda el logcat de todo el dispositivo, con logs de otras apps. El de la app es logcat.txt.
-        val files = Files.walk(root).use { paths -> paths.filter { it.isRegularFile() }.toList() }
-            .filter { it.fileName.toString() != MAESTRO_DEVICE_LOG }
-        files.forEach { file ->
-            val destination = target.resolve(root.relativize(file).toString())
+        val files = walk(root).filter { it.fileName.toString() != MAESTRO_DEVICE_LOG }
+        fun copy(file: Path, destination: Path) {
             destination.parent.createDirectories()
             if (redactor.active && EvidenceFiles.isText(file)) {
                 destination.writeText(redactor.document(EvidenceFiles.read(file)))
             } else {
                 Files.copy(file, destination, StandardCopyOption.REPLACE_EXISTING)
             }
+        }
+        files.forEach { copy(it, target.resolve(root.relativize(it).toString())) }
+        // El de la sesión repite el del flow, salvo que Maestro haya fallado antes de empezarlo: ahí es el único que lo explica.
+        if (files.none { it.fileName.toString() == LastStep.LOG }) {
+            walk(work.resolve(RAW_SESSION)).firstOrNull { it.fileName.toString() == LastStep.LOG }?.let { copy(it, target.resolve(LastStep.LOG)) }
         }
 
         val console = work.resolve(RAW_CONSOLE)
@@ -492,7 +496,7 @@ class FlowExecutor(
         }
 
         if (keepRaw) {
-            Files.walk(work).use { paths -> paths.filter { it.isRegularFile() }.toList() }.forEach { file ->
+            walk(work).forEach { file ->
                 RawEvidence.keepOrDelete(file, dir, "maestro/" + work.relativize(file).toString(), keep = true)
             }
         }
@@ -509,9 +513,10 @@ class FlowExecutor(
         return dir.resolve("network-steps.txt").also { it.writeText(redactor.text(text)) }
     }
 
-    private fun commandsJson(output: Path): String? = Files.walk(output).use { paths ->
-        paths.filter { it.fileName.toString() == COMMANDS_FILE }.findFirst().orElse(null)
-    }?.let(EvidenceFiles::read)
+    private fun walk(dir: Path): List<Path> =
+        if (dir.exists()) Files.walk(dir).use { paths -> paths.filter { it.isRegularFile() }.toList() } else emptyList()
+
+    private fun commandsJson(output: Path): String? = walk(output).firstOrNull { it.fileName.toString() == COMMANDS_FILE }?.let(EvidenceFiles::read)
 
     private fun createRunDir(root: Path, base: String): Path {
         root.createDirectories()
@@ -537,6 +542,7 @@ class FlowExecutor(
         /** Lo que `RunReport` escribe en la carpeta de la corrida, junto a las de los flows. */
         private val RUN_FILES = setOf("summary.md", "metadata.json", "junit.xml")
         private const val RAW_OUTPUT = "output"
+        private const val RAW_SESSION = "session"
         private const val RAW_CONSOLE = "console.txt"
         private const val RAW_REPORT = "report.html"
         private const val SCREENSHOT = "timeout.png"
