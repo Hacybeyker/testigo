@@ -18,7 +18,7 @@ onFlowComplete:           # opcional: limpieza que corre aunque el flow falle
     clearState: true
 ```
 
-- Claves de configuración que acepta: `appId`, `name`, `tags`, `env`, `onFlowStart`, `onFlowComplete`, `properties`, `url`.
+- Claves de configuración que acepta: `appId`, `name`, `tags`, `env`, `onFlowStart`, `onFlowComplete`, `properties` y `androidWebViewHierarchy: devtools` (lee el contenido de un WebView con las herramientas de Chrome; hace falta para `css`). `url` es de un flow web: testigo lo bloquea.
 - Todos los comandos aceptan `label` (texto que aparece en el reporte en lugar del comando) y `optional`.
 
 ## Cómo encuentra un elemento

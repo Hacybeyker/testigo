@@ -406,8 +406,8 @@ class Doctor(
             lint.problems.isNotEmpty() -> Check(
                 "Flows",
                 CheckStatus.FAIL,
-                "$count en $folder · ${quantity(lint.problems.size, "archivo", "archivos")} que Maestro no acepta: falta appId o ---",
-                "testigo run --dry-run dice ${if (lint.problems.size == 1) "cuál" else "cuáles"} y qué agregar. Maestro lo exige también en los subflows.",
+                "$count en $folder · ${quantity(lint.problems.size, "archivo", "archivos")} que Maestro no acepta",
+                "testigo run --dry-run dice ${if (lint.problems.size == 1) "cuál" else "cuáles"}, la línea y cómo corregirlo.",
             )
             discovery.unreadable.isNotEmpty() -> Check(
                 "Flows",

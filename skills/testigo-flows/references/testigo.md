@@ -36,15 +36,16 @@ Otras opciones útiles: `--flows` se repite, una vez por ruta (`--flows flows/a 
 
 ## Forma (código 2)
 
-Cada archivo YAML, también los subflows, necesita la configuración con `appId` (o `url`), la línea `---` y al menos un comando. Los problemas que reporta: archivo vacío, sin configuración, sin `appId`, sin `---`, sin comandos.
+Cada archivo YAML, también los subflows, necesita la configuración con `appId`, la línea `---` y al menos un comando. Los problemas que reporta, con su línea: archivo vacío, sin configuración, sin `appId`, sin `---`, sin comandos, `name` o `tags` mal escritos (`tags: smoke` en vez de `tags: [smoke]`), comandos sin guion, y una opción con la misma sangría que su comando.
 
 ## Política local-only (código 3)
 
 testigo revisa cada flow, sus subflows, sus scripts y cada `${...}`, y bloquea:
 
 - **Comandos de IA:** cualquier comando que termine en `WithAI`.
+- **Flows web:** `url` en la configuración. Maestro abriría un Chrome en la máquina.
 - **Red en JavaScript:** `fetch`, `XMLHttpRequest`, `WebSocket`, y `http` hacia un host que no sea localhost.
-- **Lo que no puede verificar:** `eval`, `Function`, `Java`, `Packages`, `load`, `import`, `constructor`, accesos indirectos (`globalThis[…]`), un script que no entiende, y `runFlow`, `retry` o `runScript` con una ruta dinámica o hacia un archivo que no existe.
+- **Lo que no puede verificar:** `eval`, `Function`, `Java`, `Packages`, `load`, `import`, `constructor`, accesos indirectos (`globalThis[…]`), un script que no entiende, un YAML inválido (dice la causa) y `runFlow`, `retry` o `runScript` con una ruta dinámica o hacia un archivo que no existe.
 - **Credenciales escritas:**
   - un `inputText` con texto fijo justo después de tocar un campo cuyo selector sugiere secreto (password, pass, pwd, pin, otp, cvv, cvc, clave, contraseña, secret, token);
   - una clave de `env` con nombre de secreto y valor fijo;

@@ -593,8 +593,8 @@ class DoctorTest {
 
         val flows = report.check("Flows")
         assertEquals(CheckStatus.FAIL, flows.status)
-        assertEquals("2 flows en flows/ · 1 archivo que Maestro no acepta: falta appId o ---", flows.detail)
-        assertEquals("testigo run --dry-run dice cuál y qué agregar. Maestro lo exige también en los subflows.", flows.fix)
+        assertEquals("2 flows en flows/ · 1 archivo que Maestro no acepta", flows.detail)
+        assertEquals("testigo run --dry-run dice cuál, la línea y cómo corregirlo.", flows.fix)
         assertEquals(ExitCode.ENVIRONMENT, report.exitCode)
     }
 }

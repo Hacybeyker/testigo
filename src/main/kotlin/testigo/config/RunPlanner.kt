@@ -67,9 +67,6 @@ class RunPlanner(
             throw TestigoException("No existe la ruta de --flows: ${discovery.missingRoots.joinToString { it.displayFrom(cwd) }}")
         }
         discovery.missingRoots.forEach { warnings.add("No existe la ruta de flows: ${it.displayFrom(cwd)}") }
-        discovery.unreadable.forEach { (path, reason) ->
-            warnings.add("No pude leer el header de ${path.displayFrom(cwd)}: $reason")
-        }
         val selected = FlowDiscovery.filterByTags(discovery.flows, options.tags, options.excludeTags)
         if (discovery.flows.isEmpty() && discovery.missingRoots.isEmpty()) {
             warnings.add("No encontré flows (.yaml) en: ${flowRoots.value.joinToString { it.displayFrom(cwd) }}")

@@ -173,6 +173,7 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
                     plan.project.config.app.packageName.takeIf { it != "auto" },
                     plan.env.variables(cwd) + MaestroEnvironment.passedToFlows(System.getenv())
                         .map { (name, value) -> FlowVariable(name, value, cwd.resolve("variable de la terminal")) },
+                    skipped = (plan.discoveredFlows - plan.flows.toSet()).map { it.path },
                 ),
                 removedEnv = MaestroEnvironment.removedFrom(System.getenv()),
             )

@@ -587,9 +587,11 @@ El runner guarda su estado en `~/.testigo/`: `installs.properties` (qué build i
 
 ## Formato de los flows
 
-Maestro exige la misma forma en cada archivo, también en los subflows que se llaman con `runFlow` o `retry`: la configuración con `appId` (o `url`), una línea con `---` y debajo los comandos. Sin eso falla con `Config Section Required`, `Config Field Required` o `Commands Section Required` antes de ejecutar nada.
+Maestro exige la misma forma en cada archivo, también en los subflows que se llaman con `runFlow` o `retry`: la configuración con `appId`, una línea con `---` y debajo la lista de comandos, cada uno con su guion y sus opciones con más sangría. `tags` va con una lista (`tags: [smoke]`). Sin eso falla con `Config Section Required`, `Commands Section Required`, `Invalid Command Format` o `Incorrect Format` antes de ejecutar nada.
 
-`testigo run` lo revisa antes de tocar el dispositivo o Maestro, en los mismos archivos que la política. Si un archivo no cumple, imprime cuál y qué agregar, con el `appId` del flow que lo llama, y termina con código 2, también con `--dry-run`:
+`testigo run` lo revisa antes de tocar el dispositivo o Maestro, en los mismos archivos que la política. Si un archivo no cumple, imprime cuál, la línea y qué corregir, con el `appId` del flow que lo llama, y termina con código 2, también con `--dry-run`. De los flows que `--tags` deja fuera revisa solo la configuración: si no se pueden leer sus tags, no se sabe si había que correrlos.
+
+Por ejemplo:
 
 ```text
 Formato de Maestro: 1 archivo que no acepta
@@ -607,6 +609,7 @@ Antes de tocar el dispositivo o Maestro, `testigo run` revisa cada flow, sus sub
 
 - comandos de IA (`assertWithAI`, `assertNoDefectsWithAI`, `extractTextWithAI`);
 - `http` en JavaScript hacia un host que no sea localhost, o con una URL que no se puede verificar. El host va escrito en el script, en la llamada o en una `const`; lo que sigue a su primera `/` puede ser dinámico: `http.get('http://localhost:8080/pedidos/' + id)`;
+- un flow web (`url` en la configuración): Maestro lo corre en un Chrome de tu máquina, no en el dispositivo;
 - credenciales escritas en el YAML: valores fijos en `env` para claves como `PASSWORD` o `TOKEN`, también como respaldo (`${PASSWORD || '…'}`), texto fijo en un campo de contraseña, o tokens JWT;
 - lo que no se puede revisar: una ruta dinámica, un archivo que no existe, un YAML inválido o con un salto de línea invisible (U+2028), o un script que no se entiende o que llega a `http` por otro camino (`globalThis[…]`, `constructor`, `eval`, `load`).
 

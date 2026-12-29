@@ -19,7 +19,8 @@ data class PolicyViolation(val file: Path, val line: Int?, val rule: PolicyRule,
 
 /**
  * Un archivo que Maestro no acepta: le falta la configuración (`appId` y `---`), que exige en cada archivo, también en los
- * subflows. No es de la política: la corrida termina con 2, no con 3. [fix] dice qué hacer y [snippet], qué escribir.
+ * subflows, o un comando está mal armado. No es de la política: la corrida termina con 2, no con 3. [fix] dice qué hacer y
+ * [snippet], qué escribir.
  */
 data class FlowProblem(val file: Path, val line: Int?, val message: String, val fix: String, val snippet: List<String>)
 
@@ -45,11 +46,12 @@ data class PolicyReport(val lint: LintResult, val removedEnv: List<String>)
  * y cada expresión `${…}`, también las que traen los valores de las variables, y bloquea:
  * - los comandos de IA (`assertWithAI`, `assertNoDefectsWithAI`, `extractTextWithAI` y cualquier `*WithAI`);
  * - `http` en JavaScript hacia un host que no sea localhost;
+ * - un flow web (`url`): Maestro lo corre en un Chrome de esta máquina, que no pasa por el proxy cerrado;
  * - credenciales escritas en el YAML.
  * Lo que no puede verificar (una ruta dinámica, un archivo que no existe, un script que no entiende) también es violación.
  *
  * Revisa además que cada archivo YAML, subflows incluidos, tenga la forma que Maestro exige: la configuración con `appId`,
- * `---` y los comandos. Sin eso Maestro falla con "Config Section Required" antes de ejecutar nada.
+ * `---` y los comandos, cada uno con una sola clave. Sin eso Maestro falla antes de ejecutar nada.
  */
 class FlowLinter internal constructor(private val parser: YamlTreeParser) {
 
@@ -58,13 +60,20 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
     /**
      * [appId] es el que se sugiere escribir en un archivo sin configuración, si no hay uno mejor: para un subflow, se usa el
      * del flow que lo llama; si no, este; si no, el primero que declare algún flow. [variables] son las que se le pasan a Maestro.
+     * [skipped] son los flows que `--tags` deja fuera: de esos solo se revisa que se puedan leer sus tags.
      */
-    fun lint(flows: List<Path>, appId: String? = null, variables: List<FlowVariable> = emptyList()): LintResult {
+    fun lint(
+        flows: List<Path>,
+        appId: String? = null,
+        variables: List<FlowVariable> = emptyList(),
+        skipped: List<Path> = emptyList(),
+    ): LintResult {
         val run = Run()
         flows.forEach { run.yamlFile(it.toAbsolutePath().normalize(), parentAppId = null) }
+        skipped.forEach { run.skippedFlow(it.toAbsolutePath().normalize()) }
         variables.forEach(run::variable)
         val suggested = appId ?: run.declaredAppIds.firstOrNull() ?: PLACEHOLDER_APP_ID
-        return LintResult(run.checked.toList(), run.violations.distinct(), run.shapes.map { it.problem(suggested) })
+        return LintResult(run.checked.toList(), run.violations.distinct(), run.problems.map { it(suggested) })
     }
 
     private enum class Shape { EMPTY, NO_CONFIG, NO_APP_ID, NO_SEPARATOR, NO_COMMANDS }
@@ -102,7 +111,9 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
         /** Un mismo archivo puede llamarse como subflow y como script: se revisa de las dos formas. */
         private val read = mutableSetOf<Pair<Path, String>>()
         val violations = mutableListOf<PolicyViolation>()
-        val shapes = mutableListOf<ShapeIssue>()
+
+        /** Cada uno recibe el appId que se sugiere si no hay uno mejor: se sabe recién al terminar. */
+        val problems = mutableListOf<(String) -> FlowProblem>()
         val declaredAppIds = linkedSetOf<String>()
 
         /** [parentAppId]: el appId del flow que llama a este archivo con runFlow, para sugerirlo si a este le falta. */
@@ -115,29 +126,105 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
                 )
             }
             val documents = YamlDocuments.split(text)
-            if (documents.isEmpty()) shapes += ShapeIssue(file, null, Shape.EMPTY, parentAppId)
+            if (documents.isEmpty()) problems += ShapeIssue(file, null, Shape.EMPTY, parentAppId)::problem
             var appId = parentAppId
             documents.forEachIndexed { index, document ->
                 val tree = try {
                     parser.parse(document.text)
                 } catch (e: YamlSyntaxException) {
-                    addViolation(file, document.firstLine + e.line - 1, PolicyRule.UNVERIFIABLE, "YAML inválido, no se puede revisar")
+                    addViolation(file, document.firstLine + e.line - 1, PolicyRule.UNVERIFIABLE, "YAML inválido, no se puede revisar: ${cause(e, document)}")
                     return@forEachIndexed
                 }
                 if (index == 0) {
                     val declared = (tree as? TreeMap)?.let(::declaredAppId)
                     declared?.let { declaredAppIds += it }
+                    (tree as? TreeMap)?.let(::webUrl)?.let {
+                        addViolation(
+                            file, document.firstLine + it.line - 1, PolicyRule.EXTERNAL_NETWORK,
+                            "`url` lo hace un flow web: Maestro abriría un Chrome en esta máquina, fuera de la política. testigo prueba apps Android: usa `appId`",
+                        )
+                    }
                     appId = declared ?: parentAppId
-                    shape(tree, documents.size, text.lines().any(YamlDocuments::isSeparator), document.firstLine - 1)?.let { shapes += ShapeIssue(file, it.second, it.first, parentAppId) }
+                    shape(tree, documents.size, text.lines().any(YamlDocuments::isSeparator), document.firstLine - 1)
+                        ?.let { problems += ShapeIssue(file, it.second, it.first, parentAppId)::problem }
+                    header(file, tree, document.firstLine - 1)
+                } else if (index == 1) {
+                    commands(file, tree, document.firstLine - 1)
                 }
                 Walker(file, document.firstLine - 1, appId).walk(tree)
+            }
+        }
+
+        /** Un flow que `--tags` deja fuera. Si sus tags no se pueden leer, no se sabe si había que correrlo. */
+        fun skippedFlow(file: Path) {
+            val text = read(file, "tags")?.removePrefix(EnvFile.BOM) ?: return
+            val document = YamlDocuments.split(text).firstOrNull() ?: return
+            try {
+                header(file, parser.parse(document.text), document.firstLine - 1)
+            } catch (e: YamlSyntaxException) {
+                problem(file, document.firstLine + e.line - 1, "YAML inválido: no se pueden leer sus tags para saber si va en esta corrida", "${cause(e, document)}.")
+            }
+        }
+
+        private fun cause(error: YamlSyntaxException, document: YamlDocuments.Document): String =
+            YamlCause.explain(error.message.orEmpty(), document.text.lines().getOrNull(error.line - 1).orEmpty())
+
+        private fun problem(file: Path, line: Int, message: String, fix: String, snippet: List<String> = emptyList()) {
+            problems += { _ -> FlowProblem(file, line, message, fix, snippet) }
+        }
+
+        /** `name` y `tags`, que Maestro lee antes de empezar, y los comandos de los hooks. */
+        private fun header(file: Path, config: TreeNode, lineOffset: Int) {
+            for ((key, value) in (config as? TreeMap)?.entries.orEmpty()) {
+                val line = lineOffset + key.line
+                when (key.text) {
+                    "name" -> if (value !is TreeScalar && value !is TreeNull) {
+                        problem(file, line, "name va con un solo texto, no con una lista ni con claves debajo", "Escribe, por ejemplo:", listOf("name: abrir_app"))
+                    }
+                    "tags" -> if (value !is TreeNull && (value as? TreeList)?.items?.all { it is TreeScalar } != true) {
+                        problem(
+                            file, line, "tags va con una lista, aunque sea de uno; Maestro no lo acepta de otra forma", "Escribe:",
+                            listOf("tags: [${(value as? TreeScalar)?.text ?: "smoke"}]"),
+                        )
+                    }
+                    "onFlowStart", "onFlowComplete" -> if (value !is TreeNull) commands(file, value, lineOffset)
+                }
+            }
+        }
+
+        /** Una lista donde cada comando lleva una sola clave, y sus opciones debajo con más sangría. */
+        private fun commands(file: Path, node: TreeNode, lineOffset: Int) {
+            if (node !is TreeList) {
+                val written = (node as? TreeMap)?.entries?.firstOrNull()?.first?.text ?: (node as? TreeScalar)?.text?.takeIf { it.all(Char::isLetter) }
+                problem(
+                    file, lineOffset + node.line, "los comandos van en una lista, cada uno con su guion",
+                    "Agrega el guion a cada comando:", listOf("- ${written ?: "launchApp"}" + if (node is TreeMap) ": …" else ""),
+                )
+                return
+            }
+            for (item in node.items) {
+                val entries = (item as? TreeMap)?.entries ?: continue
+                val (command, options) = entries.firstOrNull() ?: continue
+                val line = lineOffset + command.line
+                when {
+                    entries.size > 1 -> problem(
+                        file, lineOffset + entries[1].first.line, "${entries[1].first.text} queda al lado de ${command.text}, como si fuera otro comando",
+                        "Dale más sangría si es una opción de ${command.text}, o un guion si es otro comando:",
+                        listOf("- ${command.text}:", "    ${entries[1].first.text}: …"),
+                    )
+                    options is TreeNull -> problem(
+                        file, line, "${command.text}: no lleva nada después de los dos puntos",
+                        "Escribe su valor o, si el comando no lleva ninguno, como back, quita los dos puntos.",
+                    )
+                    options is TreeMap -> options.entries.filter { it.first.text == "commands" && it.second !is TreeNull }.forEach { commands(file, it.second, lineOffset) }
+                }
             }
         }
 
         /** Lo que le falta al archivo según su primer documento, con la línea donde mirar; null si tiene la forma de Maestro. */
         private fun shape(first: TreeNode, documents: Int, separated: Boolean, lineOffset: Int): Pair<Shape, Int?>? = when {
             first !is TreeMap -> Shape.NO_CONFIG to null
-            declaredAppId(first) == null && first.entries.none { it.first.text == "url" } -> Shape.NO_APP_ID to lineOffset + (first.entries.firstOrNull()?.first ?: first).line
+            declaredAppId(first) == null && webUrl(first) == null -> Shape.NO_APP_ID to lineOffset + (first.entries.firstOrNull()?.first ?: first).line
             !separated -> Shape.NO_SEPARATOR to null
             documents < 2 -> Shape.NO_COMMANDS to null
             else -> null
@@ -145,6 +232,8 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
 
         private fun declaredAppId(config: TreeMap): String? =
             (config.entries.firstOrNull { it.first.text == "appId" }?.second as? TreeScalar)?.text?.takeIf { it.isNotBlank() }
+
+        private fun webUrl(config: TreeMap): TreeNode? = config.entries.firstOrNull { it.first.text == "url" && it.second !is TreeNull }?.first
 
         fun jsFile(file: Path) {
             val code = read(file, "js") ?: return
