@@ -339,4 +339,21 @@ class RedactorTest {
         all.hides("--> GET https://a.com/g?variables=%7B%22a%22%3A(1)%2C%22password%22%3A%22hunter2%22%7D x", "hunter2")
         assertEquals("/a?q=100%&r=5%2", all.url("/a?q=100%&r=5%2"))
     }
+
+    @Test
+    fun `varios pares en un mismo texto codificado se revisan por separado`() {
+        assertEquals("user=qa;password=***", all.hides("user=qa;password=my%20secret", "my", "secret"))
+        assertEquals("a=1,user%5Bpassword%5D=***", all.hides("a=1,user%5Bpassword%5D=my%20secret", "my", "secret"))
+        assertEquals("a=%20;b;password=***,c=2", all.hides("a=%20;b;password=my%20secret,c=2", "my", "secret"))
+    }
+
+    @Test
+    fun `un apostrofo antes de una clave no corta su valor`() {
+        assertEquals("I don't know, Cookie: ***", all.hides("I don't know, Cookie: a='abc'; b=xyz", "abc", "xyz"))
+        assertEquals("l'app: Cookie: ***", all.hides("l'app: Cookie: a=abc'; b=xyz", "abc", "xyz"))
+        assertEquals("'x Cookie: ***", all.hides("'x Cookie: a='abc'; b=xyz", "abc", "xyz"))
+        assertEquals("don't Login(user=qa, password=***, ok=true)", all.hides("don't Login(user=qa, password=ab' cd ef, ok=true)", "cd", "ef"))
+        assertEquals("5\" Cookie: ***", all.hides("5\" Cookie: a=\"abc\"; b=xyz", "abc", "xyz"))
+        assertEquals("log('Cookie: ***')", all.hides("log('Cookie: sid=abc')", "abc"))
+    }
 }

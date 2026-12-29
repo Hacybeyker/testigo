@@ -19,6 +19,10 @@ internal object TextKeys {
     /** Después de un separador, el parámetro o el campo que sigue: `&x=1`, `; Path=/`, `,b:2`. */
     private val NEXT_PAIR: Pattern = Pattern.compile("""[&;,](?:amp;)?[\w.%\[\]\-]+[=:]""")
 
+    /** Lo que va después de unas comillas que cierran un string de JSON, de un HTML o de un programa. */
+    private val AFTER_STRING: Pattern = Pattern.compile("""[\s,:)\]}>/+]|\z""")
+    private val LAST_QUOTE: Pattern = Pattern.compile("""[)\]},;: \t]*(?:[\r\n]|\z)""")
+
     /** `</i>`, `<br/>`, `<a href=…`. */
     private val TAG: Pattern = Pattern.compile("""</?[A-Za-z][\w:.\-]*(?:\s|/?>)|<!--""")
 
@@ -108,7 +112,8 @@ internal object TextKeys {
                     }
                     '\\' -> if (position + 1 < target && text[position + 1] != '\n') position++
                     '"' -> inDouble = !inDouble
-                    '\'' -> inSingle = !inSingle
+                    // Entre dos letras es un apóstrofo (`don't`), no unas comillas.
+                    '\'' -> if (inSingle || !(text.getOrNull(position - 1).isWordPart() && text.getOrNull(position + 1).isWordPart())) inSingle = !inSingle
                     '<' -> tag = true
                     '>' -> tag = false
                     in OPENING -> open.addLast(c)
@@ -176,8 +181,9 @@ internal object TextKeys {
                 if (inFields()) return hit(fieldEnd(), null)
             }
             var e = p
+            // Un header llega al final de la línea. Unas comillas lo cierran solo si después no puede seguir su valor (`a="1"; b=2`).
             while (e < text.length && text[e] != '\n' && text[e] != '\r') {
-                if (closesString(e)) break
+                if (closesString(e) && looksAt(if (text[e] == '"') AFTER_STRING else LAST_QUOTE, e + 1)) break
                 if (text[e] == '&' && separator == '=' && looksAt(NEXT_PAIR, e)) break
                 e++
             }
@@ -232,7 +238,7 @@ internal object TextKeys {
         }
 
         /** Después de [index] sigue una letra o un número: lo de [index] puede ser parte del valor. */
-        private fun continues(index: Int): Boolean = text.getOrNull(index + 1)?.isLetterOrDigit() == true
+        private fun continues(index: Int): Boolean = text.getOrNull(index + 1).isWordPart()
 
         /** Las comillas de [index] cierran el string donde está la clave. Con una barra delante, son parte de su contenido. */
         private fun closesString(index: Int): Boolean =
@@ -333,6 +339,8 @@ internal object TextKeys {
     private val QUOTES = listOf("\"", "'", "&quot;", "&#34;", "&#39;", "&apos;")
     private const val OPENING = "({["
     private const val CLOSING = ")}]"
+
+    private fun Char?.isWordPart(): Boolean = this != null && isLetterOrDigit()
 
     private operator fun String.contains(char: Char?): Boolean = char != null && indexOf(char) >= 0
 }
