@@ -22,6 +22,11 @@ data class PolicyViolation(val file: Path, val line: Int?, val rule: PolicyRule,
  */
 data class FlowProblem(val file: Path, val line: Int?, val message: String, val fix: String, val snippet: List<String>)
 
+/** Una variable de los flows y de dónde sale: el archivo de variables, o `--env`. */
+class FlowVariable(val name: String, val value: String, val source: Path) {
+    override fun toString(): String = "FlowVariable(name=$name, source=$source)"
+}
+
 data class LintResult(
     val checkedFiles: List<Path>,
     val violations: List<PolicyViolation>,
@@ -36,7 +41,7 @@ data class PolicyReport(val lint: LintResult, val removedEnv: List<String>)
 
 /**
  * Lint de la política local-only. Revisa cada flow, sus subflows (`runFlow` y `retry` con `file`), sus scripts (`runScript`)
- * y cada expresión `${…}`, y bloquea:
+ * y cada expresión `${…}`, también las que traen los valores de las variables, y bloquea:
  * - los comandos de IA (`assertWithAI`, `assertNoDefectsWithAI`, `extractTextWithAI` y cualquier `*WithAI`);
  * - `http` en JavaScript hacia un host que no sea localhost;
  * - credenciales escritas en el YAML.
@@ -51,11 +56,12 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
 
     /**
      * [appId] es el que se sugiere escribir en un archivo sin configuración, si no hay uno mejor: para un subflow, se usa el
-     * del flow que lo llama; si no, este; si no, el primero que declare algún flow.
+     * del flow que lo llama; si no, este; si no, el primero que declare algún flow. [variables] son las que se le pasan a Maestro.
      */
-    fun lint(flows: List<Path>, appId: String? = null): LintResult {
+    fun lint(flows: List<Path>, appId: String? = null, variables: List<FlowVariable> = emptyList()): LintResult {
         val run = Run()
         flows.forEach { run.yamlFile(it.toAbsolutePath().normalize(), parentAppId = null) }
+        variables.forEach(run::variable)
         val suggested = appId ?: run.declaredAppIds.firstOrNull() ?: PLACEHOLDER_APP_ID
         return LintResult(run.checked.toList(), run.violations.distinct(), run.shapes.map { it.problem(suggested) })
     }
@@ -136,6 +142,17 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
         fun jsFile(file: Path) {
             val code = read(file, "js") ?: return
             JsPolicy.check(code).forEach { addViolation(file, it.line, it.rule, it.message) }
+        }
+
+        /** Maestro ejecuta los `${…}` del valor de una variable. El mensaje no dice qué hay en ella: suele ser una clave. */
+        fun variable(variable: FlowVariable) {
+            JsExpressions.extract(variable.value).flatMap { JsPolicy.check(it) }.map { it.rule }.distinct().forEach { rule ->
+                val problem = if (rule == PolicyRule.UNVERIFIABLE) "no se puede revisar" else "usa la red"
+                addViolation(
+                    variable.source, null, rule,
+                    "el valor de `${variable.name}` trae una expresión \${…}, que Maestro ejecuta, y $problem. Si es solo texto, escribe \\\${ en vez de \${",
+                )
+            }
         }
 
         /** Lee el archivo la primera vez; null si ya se revisó como [type] o no se pudo leer. */
@@ -221,7 +238,8 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
                         add(
                             value,
                             PolicyRule.CREDENTIAL,
-                            "`${key.text}` tiene un valor escrito en el flow; usa \${${key.text}} y ponlo en .env.testigo",
+                            "`${key.text}` tiene un valor escrito en el flow; usa \${${key.text}} y ponlo en .env.testigo " +
+                                "(si no es una credencial, cámbiale el nombre)",
                         )
                     }
                 }

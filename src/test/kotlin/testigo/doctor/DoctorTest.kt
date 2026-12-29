@@ -318,6 +318,11 @@ class DoctorTest {
         assertEquals("suite/.env.testigo, línea 2: se esperaba KEY=VALOR", roto.check(".env.testigo").detail)
         assertEquals(ExitCode.ENVIRONMENT, roto.exitCode)
 
+        env.writeText("PASSWORD=\${http.get('https://x.example/hunter2')}\n")
+        val expresion = doctor().check(".env.testigo")
+        assertEquals(CheckStatus.FAIL, expresion.status, "testigo run termina con código 3")
+        assertTrue("`PASSWORD` trae una expresión" in expresion.detail && "hunter2" !in "$expresion", "$expresion")
+
         env.writeText("PASSWORD=hunter2 # la de qa\n")
         val dudoso = doctor().check(".env.testigo")
         assertEquals(CheckStatus.WARN, dudoso.status)

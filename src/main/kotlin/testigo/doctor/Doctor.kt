@@ -27,6 +27,7 @@ import testigo.maestro.MaestroCli
 import testigo.network.ChuckerCapture
 import testigo.network.ChuckerDatabase
 import testigo.policy.FlowLinter
+import testigo.policy.FlowVariable
 import testigo.policy.LintResult
 import testigo.process.Cleanup
 import testigo.process.CommandRunner
@@ -631,7 +632,10 @@ class Doctor(
         if (!file.isRegularFile()) return null to emptySet()
         return try {
             val text = file.readTextOrFail(file.displayFrom(cwd))
-            val variables = EnvFile.parse(text, file.displayFrom(cwd)).keys
+            val values = EnvFile.parse(text, file.displayFrom(cwd))
+            val variables = values.keys
+            val unsafe = FlowLinter().lint(emptyList(), variables = values.map { (name, value) -> FlowVariable(name, value, file) }).violations.firstOrNull()
+            if (unsafe != null) return Check(ENV_FILE, CheckStatus.FAIL, unsafe.message.substringBefore(". "), unsafe.message.substringAfter(". ") + ".") to variables
             val warning = EnvFile.warnings(text, file.displayFrom(cwd)).firstOrNull()
             warning?.let { Check(ENV_FILE, CheckStatus.WARN, it.substringBefore(". "), it.substringAfter(". ")) } to variables
         } catch (e: TestigoException) {
