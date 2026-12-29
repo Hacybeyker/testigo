@@ -22,6 +22,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Sin una terminal, `testigo run` nunca pregunta si desinstala la app. Con Java 22 a 24 sí preguntaba, y un `s` que llegara por un pipe borraba sus datos.
 - Cortar una corrida con video ya no deja a `testigo` esperando para siempre, y si lo cierra otro programa (`kill`), Maestro se cierra con él en lugar de seguir tocando el dispositivo.
 - Si el dispositivo se desconecta o `adb` deja de contestar al terminar un flow, la corrida ya no pierde el resumen ni los resultados de los flows anteriores: anota qué evidencia faltó (`logs_note` y `video_note`, nuevos en `metadata.json`) y sigue, o se detiene con código 2 si ya no puede empezar el siguiente. El mensaje nombra el comando de `adb` que no contestó, no el dispositivo.
+- Dos flows ya no comparten carpeta de evidencia: pasaba con nombres que solo cambian en las mayúsculas (`Login` y `login`, que en macOS son la misma carpeta) o cuando uno ya se llama como el sufijo del otro (`a`, `a`, `a-2`), y el segundo borraba la evidencia del primero.
 
 ## 0.4.0 - 2026-11-09
 

@@ -423,20 +423,24 @@ class FlowExecutor(
         internal const val GITIGNORE = "# Generado por testigo: la evidencia no se sube al repo.\n*\n"
         private const val RAW_OUTPUT = "output"
         private const val RAW_CONSOLE = "console.txt"
+
+        /** Lo que `RunReport` escribe en la carpeta de la corrida, junto a las de los flows. */
+        private val RUN_FILES = setOf("summary.md", "metadata.json", "junit.xml")
         private const val RAW_REPORT = "report.html"
         private val RUN_ID: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
         private val ANSI = Regex("\u001B\\[[0-9;?]*[A-Za-z]")
 
         /** Nombre de la carpeta de cada flow: su `name` o el nombre del archivo, sin repetir. */
         internal fun uniqueNames(flows: List<FlowFile>): List<String> {
-            val used = mutableMapOf<String, Int>()
+            val used = RUN_FILES.toMutableSet()
             return flows.map { flow ->
                 val base = (flow.header.name ?: flow.path.nameWithoutExtension)
                     .replace(Regex("[^A-Za-z0-9._-]+"), "_")
                     .trim('_')
-                    .ifEmpty { "flow" }
-                val count = used.merge(base, 1, Int::plus)!!
-                if (count == 1) base else "$base-$count"
+                    .takeUnless { name -> name.all { it == '.' } } ?: "flow"
+                val name = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base-$it" }.first { it.lowercase() !in used }
+                used += name.lowercase()
+                name
             }
         }
 
