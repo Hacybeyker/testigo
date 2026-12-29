@@ -17,6 +17,8 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.sql.DriverManager
 import kotlin.io.path.exists
+import kotlin.io.path.fileSize
+import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.readText
 import kotlin.time.Duration
 
@@ -35,7 +37,7 @@ class ChuckerTest {
                 """INSERT INTO transactions (requestDate, responseDate, tookMs, protocol, method, url, host, path, scheme,
                    requestContentType, requestHeaders, requestBody, isRequestBodyEncoded, responseCode, responseMessage, error,
                    responsePayloadSize, responseContentType, responseHeaders, responseBody, isResponseBodyEncoded, graphQlDetected)
-                   VALUES (?, ?, ?, 'h2', ?, ?, ?, ?, 'https', ?, ?, ?, 0, ?, '', NULL, 10, 'application/json', ?, ?, 0, 0)""",
+                   VALUES (?, ?, ?, 'h2', ?, ?, ?, ?, 'https', ?, ?, ?, 0, ?, '', NULL, 2, 'application/json', ?, ?, 0, 0)""",
             )
             fun add(date: Long, took: Long, method: String, url: String, path: String, body: String?, code: Int, response: String) {
                 insert.setLong(1, date)
@@ -150,6 +152,9 @@ class ChuckerTest {
         private val runAsOk: Boolean = true,
         private val root: Boolean = false,
         private val folder: Boolean = true,
+        private val zone: String = "+0000",
+        /** Lo que pasa en la app justo después de copiar cada archivo, con su número de copia desde 1. */
+        private val afterCopy: (Int) -> Unit = {},
     ) : CommandRunner {
         val commands = mutableListOf<List<String>>()
         val copies = mutableListOf<List<String>>()
@@ -158,14 +163,18 @@ class ChuckerTest {
             commands += command
             val args = command.drop(3)
             return when {
-                args.take(2) == listOf("shell", "date") -> CommandResult(0, if (args[2] == "+%s%3N") "5000\n" else "5\n", "")
+                args.take(2) == listOf("shell", "date") -> CommandResult(0, mapOf("+%s%3N" to "5000\n", "+%s" to "5\n", "+%z" to "$zone\n").getValue(args[2]), "")
                 args == listOf("shell", "id", "-u") -> CommandResult(0, if (root) "0\n" else "2000\n", "")
                 "run-as" in args && !runAsOk -> CommandResult(1, "", "run-as: package not debuggable: com.empresa.app")
                 "run-as" !in args && !root -> CommandResult(1, "", "ls: Permission denied")
                 args.last() == "id" -> CommandResult(0, "uid=10123(u0_a123) gid=10123(u0_a123)\n", "")
                 args.last().endsWith("databases") ->
                     if (folder) CommandResult(0, files, "") else CommandResult(1, "", "ls: databases: No such file or directory")
-                else -> CommandResult(0, "-rw-rw---- 1 u0_a1 u0_a1 856064 2026-10-16 15:00 databases/chucker.db\n", "")
+                "stat" in args -> CommandResult(0, args.filter { "databases/" in it }.mapNotNull { path ->
+                    val file = deviceDir.resolve(path.substringAfterLast('/'))
+                    if (file.exists()) "${file.fileSize()}:${file.getLastModifiedTime().toMillis()}:$path" else null
+                }.joinToString("\n"), "")
+                else -> CommandResult(1, "", "no se esperaba: $args")
             }
         }
 
@@ -174,6 +183,7 @@ class ChuckerTest {
             val source = deviceDir.resolve(command.last().substringAfterLast("databases/"))
             if (!source.exists()) return false
             Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING)
+            afterCopy(copies.size)
             return true
         }
     }
@@ -214,7 +224,7 @@ class ChuckerTest {
         // y la hora sale en segundos.
         assertEquals(ClockOffset(deviceMinusHostMs = -5_100, uncertaintyMs = 600), outcome.clock)
         assertEquals(2, outcome.calls.size)
-        assertTrue(outcome.calls.all { it.requestMs >= 5_000 && '?' !in it.path }, outcome.calls.toString())
+        assertTrue(outcome.calls.all { it.requestMs!! >= 5_000 && '?' !in it.path }, outcome.calls.toString())
     }
 
     @Test
@@ -259,7 +269,7 @@ class ChuckerTest {
 
         val text = NetworkText.render(transactions, summary, redactor, java.time.ZoneOffset.UTC)
 
-        assertTrue(text.startsWith("2 llamadas · 1 con error · 1 lentas (≥ 3000 ms)"), text)
+        assertTrue(text.startsWith("2 llamadas · 1 con error · 1 lenta (≥ 3000 ms)"), text)
         assertTrue(text.contains("#1  GET  200  120 ms  00:00:05.000\nhttps://api.qa.example.com/movies?page=1&q=a b"), text)
         assertTrue(text.contains("#2  POST  500  4000 ms  00:00:06.000  ERROR LENTA"), text)
         assertTrue(text.contains("Request headers\n  Authorization: ***"), text)
@@ -354,7 +364,7 @@ class ChuckerTest {
         assertEquals(2, outcome.summary!!.requests)
         assertEquals(
             listOf("exec-out", "cat", "/data/data/com.empresa.app/databases/chucker.db"),
-            device.copies.single().drop(3),
+            device.copies.last().drop(3),
         )
         assertTrue(device.commands.none { "root" in it }, "nunca ejecuta adb root: reiniciaría adbd")
     }

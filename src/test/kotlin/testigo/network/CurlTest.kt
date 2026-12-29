@@ -148,11 +148,11 @@ class CurlTest {
     fun `si el body no se puede repetir, lo dice y no lo inventa`() {
         fun missing(call: NetworkTransaction) = Curl.of(call)!!.also { assertFalse(" -d " in it.command || "--data" in it.command, it.command) }.missing
 
-        assertEquals("es binario", missing(call(encoded = true, body = null)))
-        assertEquals("se guardó cortado", missing(call(body = "{\"a\":\"\n\n--- Content truncated ---")))
+        assertEquals("no se guardó como texto", missing(call(encoded = true, body = null)))
+        assertEquals("Chucker guardó 5 de 90 bytes", missing(call(body = "{\"a\":").copy(requestGap = "Chucker guardó 5 de 90 bytes")))
         assertEquals("es muy largo para pegarlo", missing(call(body = "a".repeat(100_001))))
         assertEquals("tiene caracteres que la terminal cambia", missing(call(contentType = "multipart/form-data; boundary=x", body = "--x\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--x--")))
-        assertTrue("Para repetirla con curl (falta el body: es binario)" in text(call(encoded = true, body = null)))
+        assertTrue("Para repetirla con curl (falta el body: no se guardó como texto)" in text(call(encoded = true, body = null)))
         assertNull(Curl.of(call()).let { it!!.missing })
     }
 

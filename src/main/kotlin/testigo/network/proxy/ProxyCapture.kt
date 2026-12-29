@@ -105,8 +105,7 @@ class ProxyCapture(
             raw.resolve("network.har").writeText(Json.write(Har.build(calls, BuildInfo.VERSION)))
         }
         val notes = listOfNotNull(left, unreadNote(proxy.unread.keys, redactor), NOTHING.takeIf { calls.isEmpty() && unread.isEmpty() })
-        // Las dos horas son de esta máquina: no hay desfase que restar.
-        return files.write(dir, calls, redactor, NetworkSource.PROXY, ClockOffset(0, 0), notes.joinToString("; ").ifEmpty { null }, unread)
+        return files.write(dir, calls, redactor, NetworkSource.PROXY, ClockOffset.NONE, notes.joinToString("; ").ifEmpty { null }, unread)
     }
 
     /** `no se pudo leer api.x.com ni pagos.x.com: la app no aceptó el certificado de testigo (…)`. */

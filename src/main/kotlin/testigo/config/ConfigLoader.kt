@@ -31,7 +31,7 @@ object ConfigLoader {
 
         val config = parse(file.readTextOrFail(), file.toString())
         ProjectValidator.validate(config, file.toString())
-        return LoadedProject(config, file, file.parent)
+        return LoadedProject(config.copy(network = config.network.withDomains()), file, file.parent)
     }
 
     @OptIn(ExperimentalSerializationApi::class) // MissingFieldException

@@ -9,12 +9,24 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - La red sin Chucker: con `--network proxy`, o `network.capture: proxy` en `testigo.yaml`, `testigo` lee las llamadas él mismo, con un proxy local, y la app no necesita ninguna librería. En un emulador con `adb root` sirve cualquier build; en un teléfono, el build de debug tiene que aceptar certificados del usuario. Lo que no se pudo leer, por ejemplo por certificate pinning, queda dicho con su motivo. `testigo init` lo ofrece si el build no trae Chucker, y `testigo doctor` dice qué falta.
 - Si un flow supera el tiempo máximo, `timeout.png` muestra la pantalla de ese momento, en cualquier perfil. Antes, sin video, no quedaba ninguna imagen. En `metadata.json` es `timeout_screenshot`.
 - En `network.txt`, cada llamada que falló termina con un `curl` listo para pegar en la terminal, con su método, headers y body. Con `--redact` sale enmascarado.
+- Las llamadas de GraphQL llevan el nombre de su operación en `network.txt`, las alertas y el resumen, y una respuesta con `errors` cuenta como error aunque su status sea 200.
+- `network.har` trae las cookies, la IP del servidor, el tamaño descomprimido de cada respuesta y las que salieron de la caché.
 - Cuando el leak scan encuentra algo (código 4), la consola y `summary.md` dicen la línea exacta de `redact` que falta en `testigo.yaml`. Si `redact` ya lo cubría y no lo reconoció ahí, la consola lo dice en vez de mandarte a cambiar la configuración.
 
 ### Corregido
 
 - `network.har` lleva la URL codificada, como la mandó la app. Chucker la guarda decodificada y así pasaba al HAR: con un espacio, una tilde, un `+` o un `%`, al repetir la llamada desde Charles o Proxyman salía otra. Los parámetros de `queryString` tampoco cambian ya un `+` por un espacio.
 - Una llamada que seguía en curso cuando terminó el flow sale como `sin terminar` y ya no cuenta como error. Antes se confundía con una que falló sin respuesta. En `metadata.json` y `network-summary.json` es `pending`.
+- No se pierden llamadas de Chucker: las que respondió la caché de OkHttp, o un interceptor de mocks, se guardan con otra hora y quedaban fuera del flow sin aviso. Las de la caché salen marcadas y no cuentan como otra llamada lenta.
+- Un body que Chucker cortó o no guardó ya no parece completo ni «(vacío)»: `network.txt`, el `curl` y `network.har` dicen cuánto falta. Y una respuesta que se cortó a la mitad es una alerta, aunque su status sea 200.
+- Una llamada que la app canceló, por ejemplo al salir de una pantalla, sale como `cancelada por la app` y ya no cuenta como error.
+- Si la app escribe en la base de Chucker mientras se copia, la copia dañada se descarta y se hace otra. Antes el flow podía quedar sin red o con llamadas repetidas. Y si al terminar hay una llamada en curso, se espera hasta 2 segundos.
+- `network.hosts` acepta una URL, un puerto o `*.dominio.com`, y si ninguna llamada fue a esos dominios lo dice, con los que usó la app. Antes el resumen decía «0 con error» sin haber mirado ninguna.
+- Las horas de `network.txt` van en la zona del dispositivo, como las de `logcat.txt`.
+- Un body con una foto o un PDF ya no convierte `network.txt` en un archivo binario: del formulario quedan los campos de texto.
+- Con Chucker 3.x, los bodies binarios salían como «(vacío)».
+- El `curl` avisa qué headers ocultó la app con `redactHeaders`.
+- La guía recomienda Chucker 4.4.0: la 4.3.1 no compila con JDK 17.
 - Con `--redact`, la consola y `summary.md` dicen cuántas imágenes y videos quedaron sin enmascarar. Antes la evidencia salía como sanitizada sin mencionarlos.
 
 ## 0.5.0 - 2026-12-29

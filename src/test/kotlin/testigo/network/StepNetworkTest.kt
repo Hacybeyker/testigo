@@ -83,4 +83,15 @@ class StepNetworkTest {
         assertNull(StepNetwork.render("login", emptyList(), calls, clock))
         assertNull(StepNetwork.render("login", steps, emptyList(), clock))
     }
+
+    @Test
+    fun `una llamada sin hora no se le carga a ningun paso, y con el proxy no hay dos relojes`() {
+        val cached = call(7, "GET", "/config", host = 1_500, took = null).copy(requestMs = null, cached = true)
+        val login = call(8, "POST", "/graphql", host = 1_400).copy(operation = "Login")
+        val text = StepNetwork.render("login", steps, listOf(cached, login), ClockOffset.NONE)!!
+
+        assertTrue("# Los pasos y las llamadas llevan la hora de esta máquina." in text, text)
+        assertTrue("#8 POST /graphql (Login) → 200 · 120 ms · +" in text, text)
+        assertTrue(text.endsWith("Sin hora: no se sabe en qué paso (1)\n  #7 GET /config → 200 · desde la caché\n"), text)
+    }
 }

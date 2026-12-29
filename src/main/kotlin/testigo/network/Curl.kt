@@ -1,7 +1,10 @@
 package testigo.network
 
-/** Un comando para repetir una llamada. [missing]: por qué no lleva el body, si la app mandó uno; null si está completo. */
-data class CurlCommand(val command: String, val missing: String?)
+/**
+ * Un comando para repetir una llamada. [missing]: por qué no lleva el body, si la app mandó uno; null si está completo.
+ * [hidden]: los headers que la app le pidió a Chucker que no guarde.
+ */
+data class CurlCommand(val command: String, val missing: String?, val hidden: List<String> = emptyList())
 
 /**
  * El `curl` de una llamada, para pegarlo en una terminal. Recibe la transacción ya sanitizada y no ejecuta nada.
@@ -20,8 +23,8 @@ object Curl {
     /** Linux no acepta un argumento de más de 128 KB, y Chucker guarda hasta 250 000 caracteres. */
     private const val MAX_BODY = 100_000
 
-    /** Lo que Chucker, o el proxy de testigo, agrega al final de un body que no guardó entero. */
-    private val TRUNCATED = Regex("""\n\n--- [^\n]+ ---\s*$""")
+    /** Lo que deja `redactHeaders` de Chucker en lugar del valor. */
+    const val HIDDEN = "**"
 
     /** null si no hay con qué armarlo: sin URL, o con un método que no es de HTTP. */
     fun of(t: NetworkTransaction): CurlCommand? {
@@ -54,12 +57,13 @@ object Curl {
             // `-d @archivo` leería un archivo de quien lo pega.
             if (body != null) add((if (body.startsWith("@")) "--data-raw " else "-d ") + quote(body))
         }
-        return CurlCommand(options.joinToString(" ") + arguments.joinToString("") { " \\\n  $it" }, missing)
+        val hidden = headers.filter { it.value == HIDDEN && it.name.lowercase() !in OWN_HEADERS }.map { it.name }.distinct()
+        return CurlCommand(options.joinToString(" ") + arguments.joinToString("") { " \\\n  $it" }, missing, hidden)
     }
 
     private fun missing(t: NetworkTransaction, body: String): String? = when {
-        t.requestBodyEncoded -> "es binario"
-        TRUNCATED.containsMatchIn(body) -> "se guardó cortado"
+        t.requestBodyEncoded -> BodyGap.notText(null)
+        t.requestGap != null -> t.requestGap
         body.length > MAX_BODY -> "es muy largo para pegarlo"
         // Un multipart separa sus líneas con CRLF, y al pegarlo la terminal lo cambia.
         body.any { it.isISOControl() && it != '\n' && it != '\t' } -> "tiene caracteres que la terminal cambia"

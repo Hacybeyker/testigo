@@ -5,6 +5,7 @@ import testigo.config.NetworkFormat
 import testigo.redact.Redactor
 import testigo.util.Json
 import java.nio.file.Path
+import java.time.ZoneId
 import kotlin.io.path.writeText
 
 /** De dónde salieron las llamadas: cambia de quién es la hora y qué se le pudo escapar. */
@@ -28,6 +29,8 @@ internal class NetworkFiles(private val hosts: List<String>, private val slowMs:
         clock: ClockOffset?,
         note: String?,
         unread: List<UnreadHost> = emptyList(),
+        /** La zona de esas horas; null, la de esta máquina. */
+        zone: ZoneId? = null,
     ): NetworkOutcome {
         val transactions = calls.map { it.redacted(redactor) }
         val hidden = unread.map { it.copy(host = redactor.text(it.host)) }
@@ -38,14 +41,30 @@ internal class NetworkFiles(private val hosts: List<String>, private val slowMs:
             null
         }
         val text = if (format.text) {
-            dir.resolve("network.txt").also { it.writeText(NetworkText.render(transactions, summary, redactor, source = source)) }
+            dir.resolve("network.txt").also { it.writeText(NetworkText.render(transactions, summary, redactor, zone ?: ZoneId.systemDefault(), source)) }
         } else {
             null
         }
         val summaryFile = dir.resolve("network-summary.json").also { it.writeText(Json.write(summary.toJson())) }
-        val byStep = transactions.mapIndexedNotNull { index, t ->
-            t.requestDate?.let { NetworkCall(index + 1, t.method ?: "?", (t.path ?: "").substringBefore('?'), t.responseCode, t.durationMs, it, t.failed, t.pending) }
+        val byStep = transactions.mapIndexed { index, t ->
+            NetworkCall(
+                index + 1, t.method ?: "?", (t.path ?: "").substringBefore('?'), t.responseCode, t.durationMs, t.requestDate,
+                t.failed, t.pending, t.cancelled, t.cached, t.graphQlOperationName,
+            )
         }
-        return NetworkOutcome(har, text, summaryFile, summary, note, summary.alertLines(), calls = byStep, clock = clock)
+        val notes = listOfNotNull(note, elsewhere(transactions, summary)).joinToString("; ").ifEmpty { null }
+        return NetworkOutcome(har, text, summaryFile, summary, notes, summary.alertLines(), calls = byStep, clock = clock)
+    }
+
+    /** Con un dominio mal escrito, el resumen diría «0 con error» sin haber mirado ninguna llamada. */
+    private fun elsewhere(calls: List<NetworkTransaction>, summary: NetworkSummary): String? {
+        if (summary.hosts.isEmpty() || summary.requests > 0 || calls.isEmpty()) return null
+        val seen = calls.mapNotNull { it.host }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
+        val shown = seen.take(MAX_HOSTS).joinToString(", ") + if (seen.size > MAX_HOSTS) " y ${seen.size - MAX_HOSTS} más" else ""
+        return "ninguna llamada fue a network.hosts (${summary.hosts.joinToString(", ")}): la app llamó a $shown"
+    }
+
+    private companion object {
+        const val MAX_HOSTS = 3
     }
 }

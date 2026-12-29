@@ -261,10 +261,12 @@ Chucker registra cada request y response de OkHttp dentro de la app; el runner l
 ```kotlin
 // app/build.gradle.kts
 dependencies {
-    debugImplementation("com.github.chuckerteam.chucker:library:4.3.1")
-    releaseImplementation("com.github.chuckerteam.chucker:library-no-op:4.3.1")
+    debugImplementation("com.github.chuckerteam.chucker:library:4.4.0")
+    releaseImplementation("com.github.chuckerteam.chucker:library-no-op:4.4.0")
 }
 ```
+
+La 4.4.0 necesita Kotlin 2.3 o posterior. Con uno anterior, usa la 4.3.0; la 4.3.1 solo compila con JDK 21.
 
 Si pruebas otro build type (por ejemplo `qa` o `staging`), usa también `qaImplementation(...)` o `stagingImplementation(...)` con la librería completa.
 
@@ -273,7 +275,7 @@ Luego agrega el interceptor al `OkHttpClient` compartido de la app, como interce
 ```kotlin
 val chucker = ChuckerInterceptor.Builder(context)
     .collector(ChuckerCollector(context))
-    .maxContentLength(1_000_000L)          // bodies grandes completos, sin truncar
+    .maxContentLength(1_000_000L)          // bodies de hasta 1 MB enteros; por defecto, 250 000 bytes
     .alwaysReadResponseBody(true)          // también los que la app no lee completos
     .build()
 
@@ -283,7 +285,7 @@ val client = OkHttpClient.Builder()
     .build()
 ```
 
-Con `addInterceptor`, Chucker ve el request tal como lo arma la app hasta ese punto: si va antes del interceptor de autenticación, el header `Authorization` no aparece. Con `addNetworkInterceptor` ve lo que realmente sale por la red.
+El orden importa cuando una llamada no recibe respuesta: ahí Chucker guarda el request tal como estaba al pasar por él, y si va antes del interceptor de autenticación falta el header `Authorization`. Con `addNetworkInterceptor` ve lo que realmente sale por la red, incluida cada redirección, pero no las llamadas que fallan antes de conectar (sin internet, un dominio que no existe) ni las que responde la caché: para probar, conviene `addInterceptor`.
 
 ### Capturar la red sin Chucker
 

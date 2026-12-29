@@ -1,5 +1,6 @@
 package testigo.network.proxy
 
+import testigo.network.NetworkTransaction
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -37,7 +38,8 @@ internal enum class Unread(val reason: String, val remedy: String? = null) {
  * Un proxy HTTP que solo escucha en esta máquina, por el que pasa el tráfico del dispositivo durante un flow. Los dominios
  * que [reads] acepta se leen y se anotan en [exchanges]; los demás pasan como están, sin mirar ni anotar nada.
  *
- * No cambia lo que la app manda ni lo que recibe, salvo la versión: lee HTTP/1.1. Y ante la duda no lee: si la app o el
+ * De lo que la app manda cambia dos cosas, y nada de lo que recibe: la versión (lee HTTP/1.1) y los formatos de compresión
+ * que pide, para que la respuesta se pueda leer ([HttpHead.withReadableEncodings]). Y ante la duda no lee: si la app o el
  * servidor no aceptan el paso intermedio, las conexiones siguientes a ese dominio pasan enteras y queda en [unread].
  */
 internal class InterceptingProxy(
@@ -286,7 +288,8 @@ internal class InterceptingProxy(
                 val socket = server ?: return false
                 val from = fromServer ?: return false
                 val wait = head.has("Expect", "100-continue")
-                head.with("$method ${if (absolute) url else path} $version", PROXY_ONLY + if (wait) setOf("expect") else emptySet()).writeTo(socket.getOutputStream())
+                val sent = head.with("$method ${if (absolute) url else path} $version", PROXY_ONLY + if (wait) setOf("expect") else emptySet())
+                (if (reads(to.first)) sent.withReadableEncodings() else sent).writeTo(socket.getOutputStream())
                 if (wait) client { output.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray()); output.flush() }
                 val source = ClientInput(input)
                 when {
@@ -312,7 +315,7 @@ internal class InterceptingProxy(
                 exchange.endedAt = clock()
                 return open && listOf(head, answer).none { it.has("Connection", "close") } && !answer.start.startsWith("HTTP/1.0")
             } catch (e: ClientGone) {
-                end(exchange, "java.io.IOException: la app cerró la conexión antes de terminar")
+                end(exchange, NetworkTransaction.APP_LEFT)
                 throw e
             } catch (e: IOException) {
                 end(exchange, e.toString())

@@ -1,7 +1,10 @@
 package testigo.network.proxy
 
+import testigo.network.BodyGap
+import testigo.network.GraphQl
 import testigo.network.Header
 import testigo.network.NetworkTransaction
+import testigo.network.ReadableBody
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -38,6 +41,7 @@ internal class Exchange(
         val responseType = head?.let { type(it.headers) }
         val sent = Text.of(requestBody, requestHeaders)
         val received = head?.let { Text.of(responseBody, it.headers) }
+        val operation = requestHeaders.firstOrNull { it.name.equals("X-APOLLO-OPERATION-NAME", ignoreCase = true) }?.value ?: GraphQl.operation(sent.text)
         return NetworkTransaction(
             id = id,
             requestDate = startedAt,
@@ -65,14 +69,17 @@ internal class Exchange(
             responseBodyEncoded = received?.binary == true && responseType?.startsWith("image/") != true,
             responsePayloadSize = head?.let { responseBody.size },
             responseHasImage = received?.binary == true && responseType?.startsWith("image/") == true,
-            graphQlOperationName = requestHeaders.firstOrNull { it.name.equals("X-APOLLO-OPERATION-NAME", ignoreCase = true) }?.value,
+            graphQlOperationName = operation,
+            requestGap = sent.gap,
+            responseGap = received?.gap,
+            graphQlErrors = operation != null && GraphQl.failed(received?.text),
         )
     }
 
     private fun type(headers: List<Header>) = headers.firstOrNull { it.name.equals("Content-Type", ignoreCase = true) }?.value
 
-    /** Un body listo para mostrar: descomprimido y como texto, o marcado como binario. */
-    private class Text(val text: String?, val binary: Boolean) {
+    /** Un body listo para mostrar: descomprimido y como texto, o marcado como binario. [gap]: lo que le falta. */
+    private class Text(val text: String?, val binary: Boolean, val gap: String? = null) {
         companion object {
             fun of(body: BodyCopy, headers: List<Header>): Text {
                 val raw = body.bytes
@@ -83,10 +90,15 @@ internal class Exchange(
                     "gzip", "x-gzip" -> unpack { GZIPInputStream(it) }(raw)
                     "deflate" -> unpack { InflaterInputStream(it) }(raw) ?: unpack { InflaterInputStream(it, Inflater(true)) }(raw)
                     else -> null // br, zstd: el JDK no los lee
-                } ?: return Text(null, binary = true)
+                } ?: return Text(null, binary = true, BodyGap.compressed(encoding))
                 val cut = body.truncated || plain.size > MAX_BODY
-                val text = decode(plain, charset(headers), cut) ?: return Text(null, binary = true)
-                return Text(if (cut) text.take(MAX_BODY) + CUT else text, binary = false)
+                val charset = charset(headers)
+                val type = headers.firstOrNull { it.name.equals("Content-Type", ignoreCase = true) }?.value
+                val text = decode(plain, charset, cut)
+                    ?: ReadableBody.multipart(String(plain, Charsets.ISO_8859_1), type) { decode(it.toByteArray(Charsets.ISO_8859_1), charset, cut = false) }
+                    ?: return Text(null, binary = true)
+                val total = body.size.takeIf { plain === raw }
+                return if (cut) Text(text.take(MAX_BODY), binary = false, BodyGap.cut("testigo", MAX_BODY.toLong(), total)) else Text(text, binary = false)
             }
 
             /** Lo que se pueda sacar: un body cortado termina a la mitad de su compresión. */
@@ -122,7 +134,7 @@ internal class Exchange(
                     } catch (_: CharacterCodingException) {
                         continue
                     }
-                    return text.takeIf { value -> value.none { it.isISOControl() && it !in "\t\n\r\u000C" } }
+                    return text.takeIf(ReadableBody::readable)
                 }
                 return null
             }
@@ -132,7 +144,6 @@ internal class Exchange(
     companion object {
         /** El mismo máximo que Chucker. */
         const val MAX_BODY = 250_000
-        const val CUT = "\n\n--- testigo guardó solo los primeros 250 000 bytes ---"
         private val CHARSET = Regex("""charset\s*=\s*"?([\w.:-]+)""", RegexOption.IGNORE_CASE)
     }
 }

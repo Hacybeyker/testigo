@@ -24,6 +24,20 @@ internal class HttpHead(val start: String, private val lines: List<String>) {
     fun with(start: String = this.start, without: Set<String> = emptySet()): HttpHead =
         HttpHead(start, lines.filterNot { it.substringBefore(':').trim().lowercase() in without })
 
+    /**
+     * Sin los formatos de compresión que Java no sabe leer (`br`, `zstd`), si la app acepta también uno que sí: el servidor
+     * elige ese, y la app lo entiende igual. Si solo acepta los otros, no se toca.
+     */
+    fun withReadableEncodings(): HttpHead = HttpHead(
+        start,
+        lines.map { line ->
+            if (!line.substringBefore(':').trim().equals("Accept-Encoding", ignoreCase = true)) return@map line
+            val formats = line.substringAfter(':', "").split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            val readable = formats.filter { it.substringBefore(';').trim().lowercase() in READABLE }
+            if (readable.isEmpty() || readable.size == formats.size) line else "${line.substringBefore(':')}: ${readable.joinToString(", ")}"
+        },
+    )
+
     fun writeTo(output: OutputStream) {
         output.write((listOf(start) + lines).joinToString("\r\n", postfix = "\r\n\r\n").toByteArray(Charsets.ISO_8859_1))
         output.flush()
@@ -31,6 +45,7 @@ internal class HttpHead(val start: String, private val lines: List<String>) {
 
     companion object {
         private const val MAX_BYTES = 512 * 1024
+        private val READABLE = setOf("gzip", "x-gzip", "deflate")
 
         /** null si la conexión se cerró sin mandar nada. */
         fun read(input: InputStream): HttpHead? {

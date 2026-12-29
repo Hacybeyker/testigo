@@ -208,7 +208,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
      */
     private fun inOwnLine(text: String, position: Int): Boolean {
         val line = text.lastIndexOf('\n', position - 1) + 1
-        return OWN_LINE.matchesAt(text, line)
+        return OWN_LINE.matchesAt(text, line) || OWN_PREFIX.matchAt(text, line)?.let { position <= it.range.last } == true
     }
 
     private fun patterns(text: String): List<Pair<Int, String>> =
@@ -219,21 +219,27 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
     companion object {
         const val MASK = "***"
         const val ENV_MASK = "****"
-        internal val OWN_LINE = Regex("""─{20,}\n|#\d+  \S+  |\d+ llamadas · |Hora (?:del dispositivo|de esta máquina)\. |Sin leer: |Seguía en curso al terminar el flow: |(?:Request|Response) (?:headers|body)(?: \([^)\n]*\))?(?:\n|$)|""" +
-            """  \((?:ninguno registrado|vacío|imagen: no se incluye|binario: no se guarda como texto)\)(?:\n|$)|""" +
+        /** De estas líneas, solo el principio es de testigo. */
+        private val OWN_PREFIX = Regex("Error: |Operación: ")
+
+        /** Lo que `network.txt` y el HAR dicen de un body que no está entero. */
+        private const val GAP = """(?:no se guardó como texto(?:: \d+ bytes?)?|(?:Chucker|testigo) (?:no lo guardó(?:: \d+ bytes?)?|guardó (?:\d+ de|solo los primeros) \d+ bytes?)|""" +
+            """la app leyó \d+ de \d+ bytes?|comprimido con (?:br|zstd|compress|otro formato))"""
+        internal val OWN_LINE = Regex("""─{20,}\n|#\d+  \S+  |\d+ llamadas? · |Resumen de |Hora (?:del dispositivo|de esta máquina)\. |Sin leer: |Sin respuesta registrada: |Desde la caché de la app: |Error: errores de GraphQL, en el body|(?:Request|Response) (?:headers|body)(?: \([^)\n]*\))?(?:\n|$)|""" +
+            """  \((?:ninguno registrado|vacío|imagen: no se incluye|$GAP(?:; $GAP)*)\)(?:\n|$)|""" +
             """Para repetirla con curl(?: \([^)\n]*\))?(?:\n|$)|curl(?: (?:-X [A-Z]+|-I|--compressed))* \\\n""")
 
         /** Lo que testigo escribe como valor en `network.har` y `network-summary.json`. */
         private val OWN_WORDS = setOf(
             "testigo", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "1.2", BuildInfo.VERSION,
-            "imagen: no se incluye en el HAR", "cuerpo binario: no se incluye como texto",
+            "imagen: no se incluye en el HAR", "disk", "sin hora propia: lleva la de la llamada anterior", "errores de GraphQL",
             "la app no aceptó el certificado de testigo", "la app habla solo HTTP/2, como gRPC",
             "el servidor tiene un certificado que esta máquina no reconoce", "el servidor pide un certificado de cliente",
             "no es HTTP", "el build no acepta certificados instalados por el usuario",
         )
 
         /** La hora de una llamada y su versión de HTTP. */
-        private val OWN_TEXT = Regex("""\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z|HTTP/\d(?:\.\d)?""")
+        private val OWN_TEXT = Regex("""\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z|HTTP/\d(?:\.\d)?|$GAP(?:; $GAP)*""")
 
         /** Dónde empieza un JSON codificado sin `clave=` delante: un body entero (`%7B%22password%22…`, o `{%22…` si solo se codificaron las comillas). */
         private val ENCODED_JSON = Regex("""(?<![\w=%.\-])(?:%(?:7[Bb]|5[Bb])|[{\[]%22)""")

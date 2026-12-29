@@ -243,17 +243,22 @@ object RunReport {
                     "failed" to it.failed,
                     "slow" to it.slow,
                     "pending" to it.pending,
+                    "cancelled" to it.cancelled,
+                    "cached" to it.cached,
                     "alerts" to it.alerts.map { alert ->
                         linkedMapOf(
                             "method" to alert.method,
                             "host" to alert.host,
                             "path" to alert.path,
+                            "operation" to alert.operation,
                             "status" to alert.status,
                             "duration_ms" to alert.durationMs,
                             "error" to alert.error,
                             "slow" to alert.slow,
                             "error_type" to alert.errorType,
                             "pending" to alert.pending,
+                            "cancelled" to alert.cancelled,
+                            "incomplete" to alert.incomplete,
                         )
                     },
                 )
@@ -308,9 +313,9 @@ object RunReport {
         val status: String,
         val count: Int,
         val maxMs: Long?,
-        val error: Boolean,
         val slow: Boolean,
-        val pending: Boolean,
+        /** Lo único que tienen es que tardaron. */
+        val onlySlow: Boolean,
     )
 
     private fun groups(alerts: List<NetworkSummary.Alert>): List<AlertGroup> {
@@ -322,9 +327,8 @@ object RunReport {
                 status = key.third,
                 count = calls.size,
                 maxMs = calls.mapNotNull { it.durationMs }.maxOrNull(),
-                error = calls.any { it.error },
                 slow = calls.any { it.slow },
-                pending = calls.any { it.pending },
+                onlySlow = calls.all { it.onlySlow },
             )
         }
     }
@@ -333,7 +337,7 @@ object RunReport {
     private fun alertItems(flow: FlowResult): List<String> = buildList {
         flow.crash?.let { add("crash: " + it.substringBefore(':').substringAfterLast('.')) }
         groups(flow.network?.summary?.alerts.orEmpty()).forEach { group ->
-            val outcome = if (group.error || group.pending) group.status else "${group.maxMs} ms"
+            val outcome = if (group.onlySlow) "${group.maxMs} ms" else group.status
             add("${group.method} ${group.endpoint} → $outcome" + if (group.count > 1) " ×${group.count}" else "")
         }
     }
@@ -346,7 +350,7 @@ object RunReport {
     }
 
     private fun endpoint(alert: NetworkSummary.Alert, withHost: Boolean): String =
-        (if (withHost) alert.host else "") + alert.path.ifEmpty { "/" }
+        (if (withHost) alert.host else "") + alert.endpoint
 
     /** Una celda de tabla Markdown: sin saltos de línea y con `|` escapado. */
     private fun cell(text: String): String = text.replace("\r", "").replace('\n', ' ').replace("|", "\\|")

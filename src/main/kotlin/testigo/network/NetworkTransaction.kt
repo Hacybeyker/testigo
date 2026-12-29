@@ -36,6 +36,16 @@ data class NetworkTransaction(
     val graphQlOperationName: String?,
     /** [url] es la que viajó. Chucker la guarda decodificada: hay que volver a codificarla para repetir la llamada. */
     val urlEncoded: Boolean = false,
+    /** Lo que le falta al body, con un texto de [BodyGap]; null si está entero. */
+    val requestGap: String? = null,
+    val responseGap: String? = null,
+    /** La respuesta se cortó a la mitad: la app recibió menos de lo que anunció el servidor. */
+    val incomplete: Boolean = false,
+    /** La respondió la caché de la app: no salió a la red, y no se sabe a qué hora fue. */
+    val cached: Boolean = false,
+    val serverIp: String? = null,
+    /** Respondió 200, pero con `errors` de GraphQL. */
+    val graphQlErrors: Boolean = false,
 ) {
     /** La URL para otro cliente HTTP. */
     val sentUrl: String get() = if (urlEncoded) url.orEmpty() else ChuckerUrl.encoded(url.orEmpty())
@@ -43,11 +53,14 @@ data class NetworkTransaction(
     /** Los parámetros de la query con sus valores, en orden. */
     val parameters: List<Pair<String, String>> get() = ChuckerUrl.parameters(url.orEmpty(), decode = urlEncoded)
 
-    /** Seguía en curso cuando terminó el flow: ni respuesta ni error. No se sabe cómo iba a terminar. */
+    /** Ni respuesta ni error: casi siempre, porque seguía en curso cuando terminó el flow. */
     val pending: Boolean get() = error == null && responseCode == null
 
-    /** Con error de red o con status de error. */
-    val failed: Boolean get() = error != null || (responseCode ?: 0) >= 400
+    /** La app la dejó a medias, como al salir de una pantalla. No es un error del backend ni de la red. */
+    val cancelled: Boolean get() = error != null && CANCELLED.containsMatchIn(error)
+
+    /** Con error de red, con status de error o con errores de GraphQL. */
+    val failed: Boolean get() = !cancelled && (error != null || (responseCode ?: 0) >= 400 || graphQlErrors)
 
     /** Duración en ms: la que midió Chucker o, si no, la diferencia entre request y response. */
     val durationMs: Long? get() = tookMs ?: responseDate?.let { end -> requestDate?.let { end - it } }
@@ -69,5 +82,14 @@ data class NetworkTransaction(
         responseContentType = responseContentType?.let(redactor::text),
         responseBody = if (responseBodyEncoded) null else responseBody?.let(redactor::text),
         graphQlOperationName = graphQlOperationName?.let(redactor::text),
+        serverIp = serverIp?.let(redactor::text),
     )
+
+    companion object {
+        /** El error que anota el proxy cuando el que se va es la app. */
+        internal const val APP_LEFT = "java.io.IOException: la app cerró la conexión antes de terminar"
+
+        /** `Call.cancel()` de OkHttp, según dónde sorprenda a la llamada. Un servidor que corta da otros mensajes. */
+        private val CANCELLED = Regex("^java\\.(?:io\\.IOException: Canceled|net\\.SocketException: Socket (?:is )?closed)|^" + Regex.escape(APP_LEFT))
+    }
 }

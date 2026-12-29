@@ -194,6 +194,44 @@ class InterceptingProxyTest {
     }
 
     @Test
+    fun `un body largo, uno comprimido con br y un formulario con una foto dicen lo que les falta`() {
+        var asked: String? = null
+        val port = backend(tls = false) {
+            asked = it.requestHeaders.getFirst("Accept-Encoding")
+            it.requestBody.readBytes()
+            when (it.requestURI.path) {
+                "/largo" -> it.answer(200, "a".repeat(300_000), "Content-Type" to "text/plain")
+                "/gzip" -> it.answer(200, ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { zip -> zip.write("b".repeat(300_000).toByteArray()) } }.toByteArray(), "Content-Encoding" to "gzip")
+                else -> it.answer(200, "no es br de verdad", "Content-Encoding" to "br")
+            }
+        }
+        val proxy = proxy(port)
+        val client = client(proxy)
+        fun send(path: String, accept: String, body: ByteArray = ByteArray(0), type: String = "text/plain") = client.send(
+            HttpRequest.newBuilder(URI("http://api.test$path")).header("Accept-Encoding", accept).header("Content-Type", type)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build(),
+            HttpResponse.BodyHandlers.ofByteArray(),
+        )
+
+        send("/largo", "br, gzip;q=0.8, zstd")
+        assertEquals("gzip;q=0.8", asked, "el servidor elige un formato que se puede leer")
+        send("/gzip", "gzip, deflate")
+        assertEquals("gzip, deflate", asked)
+        send("/br", "br")
+        assertEquals("br", asked, "si la app solo entiende ese, no se toca")
+        val photo = byteArrayOf(-1, -40, 0, 1)
+        val form = "--X\r\nContent-Disposition: form-data; name=\"nombre\"\r\n\r\nÑandú\r\n--X\r\nContent-Disposition: form-data; name=\"foto\"\r\n\r\n".toByteArray() + photo + "\r\n--X--\r\n".toByteArray()
+        send("/br", "br", form, "multipart/form-data; boundary=\"X\"")
+
+        val (long, zipped, br, sent) = proxy.calls(4)
+        assertEquals(listOf(250_000, "testigo guardó 250000 de 300000 bytes"), listOf(long.responseBody!!.length, long.responseGap))
+        assertEquals("br, gzip;q=0.8, zstd", long.requestHeaders.single { it.name == "Accept-Encoding" }.value, "en la evidencia, lo que mandó la app")
+        assertEquals(listOf(250_000, "testigo guardó solo los primeros 250000 bytes"), listOf(zipped.responseBody!!.length, zipped.responseGap))
+        assertEquals(listOf(null, true, "comprimido con br"), listOf(br.responseBody, br.responseBodyEncoded, br.responseGap))
+        assertEquals("--X\r\nContent-Disposition: form-data; name=\"nombre\"\r\n\r\nÑandú\r\n--X\r\nContent-Disposition: form-data; name=\"foto\"\r\n\r\n(binario)\r\n--X--\r\n", sent.requestBody)
+    }
+
+    @Test
     fun `un dominio que no se pidio pasa entero, con el certificado del servidor, y no se anota`() {
         val proxy = proxy(backend { it.answer(200, "ok") }, reads = { it != "ajena.test" && it != "api.test" })
 
