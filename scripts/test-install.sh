@@ -326,6 +326,13 @@ run "--uninstall con cosas ajenas" sh "$installer" --uninstall
 [ "$(entries)" = "1.1.0 mi-proyecto " ] || fail "--uninstall no dejó solo lo ajeno: $(entries)"
 if [ ! -d "$cli/1.1.0/src" ] || [ ! -d "$TESTIGO_HOME/jdk" ] || [ ! -f "$TESTIGO_HOME/env.sh" ]; then fail "--uninstall borró algo ajeno"; fi
 rm -rf "$cli" "$TESTIGO_BIN_DIR/testigo"
+# Otra herramienta que también guarda versiones en cli/, con su propio current.
+mkdir -p "$cli/3.1.0/bin"
+ln -s 3.1.0 "$cli/current"
+release; expect "current ajeno" 1 "no es de testigo"
+run "--uninstall con un current ajeno" sh "$installer" --uninstall
+[ "$(readlink "$cli/current") $(entries)" = "3.1.0 3.1.0 current " ] || fail "tocó un current ajeno: $(entries)"
+rm -rf "$cli"
 ok "no toca archivos ni carpetas que no son suyos"
 
 # La misma carpeta escrita de otra forma: relativa y con / al final.

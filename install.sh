@@ -347,7 +347,9 @@ check_cli_dir() {
     if [ -e "$cli_dir/current" ] && [ ! -L "$cli_dir/current" ]; then
         fail "$(tilde "$cli_dir/current") no es un enlace: no la toco. Muévela y vuelve a intentar."
     fi
-    if [ -L "$cli_dir/current" ] && ! valid_version "$(readlink "$cli_dir/current")"; then
+    # Uno roto con nombre de versión es de testigo: se borró esa carpeta a mano.
+    if [ -L "$cli_dir/current" ] && ! valid_version "$(readlink "$cli_dir/current")" ||
+        { [ -e "$cli_dir/current" ] && ! is_ours "$cli_dir/$(readlink "$cli_dir/current")"; }; then
         fail "$(tilde "$cli_dir/current") apunta a $(readlink "$cli_dir/current") y no es de testigo: no lo toco. Usa otra carpeta en TESTIGO_HOME."
     fi
     if { [ -e "$cli_dir/$version" ] || [ -L "$cli_dir/$version" ]; } && ! is_ours "$cli_dir/$version"; then
@@ -528,7 +530,12 @@ uninstall_testigo() {
         if ! is_ours "$old"; then continue; fi
         if remove_version "$old"; then removed=true; else stuck=true; warn "no pude borrar $(tilde "$old")."; fi
     done
-    if [ -L "$cli_dir/current" ] && valid_version "$(readlink "$cli_dir/current")"; then rm -f "$cli_dir/current"; removed=true; fi
+    # Sin sus versiones, el de testigo ya está roto. Si aún lleva a otra carpeta, es de otra herramienta.
+    if [ -L "$cli_dir/current" ] && valid_version "$(readlink "$cli_dir/current")" &&
+        { [ ! -e "$cli_dir/current" ] || is_ours "$cli_dir/$(readlink "$cli_dir/current")"; }; then
+        rm -f "$cli_dir/current"
+        removed=true
+    fi
     rm -rf "$cli_dir"/.install.* || stuck=true
     # Sin el enlace, la próxima vez no hay de dónde saber que la carpeta es otra.
     if [ "$stuck" = true ]; then
