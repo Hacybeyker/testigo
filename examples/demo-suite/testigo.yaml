@@ -1,6 +1,7 @@
 # Suite de ejemplo para probar el runner. Ajusta las rutas a tu app.
 version: 1
 
+# La versión de Maestro del equipo: doctor avisa si la instalada es otra.
 maestro: { version: "2.11.0" }
 
 app:
@@ -9,10 +10,6 @@ app:
 
 flows: flows/
 
-# Fija la versión de Maestro del equipo (doctor avisará si la instalada difiere):
-# maestro:
-#   version: "x.y.z"
-
 defaults:
   profile: dev
 
@@ -20,7 +17,7 @@ video:
   bitrate_mbps: 4         # de 4 a 8: más alto, más nítido y más pesado
 
 network:
-  capture: chucker        # none si la app no trae Chucker
+  capture: chucker        # proxy o none si la app no trae Chucker
   format: txt             # txt (por defecto) | har | ambos
   hosts:
     - api.qa.example.com
