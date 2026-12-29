@@ -90,7 +90,7 @@ Lo que tiene una sola opción no se pregunta. Si la terminal no permite listas d
 | `--flow-timeout` | 30 a 3600 (segundos) | `defaults.flow_timeout_s`; si no, 600 | Tiempo máximo de cada flow. Pasado ese tiempo, `testigo` corta Maestro y el flow falla, con la evidencia que alcanzó a dejar. Sin esto, un Maestro colgado detiene la corrida para siempre. Tras un corte, el flow siguiente reinstala el driver de Maestro. |
 | `--dry-run` | — | apagado | Muestra el plan y revisa la política local-only, sin tocar el dispositivo ni ejecutar nada. Si ningún flow coincide, lo avisa y termina con código 0; una corrida real termina con 2. |
 | `--ci` | — | apagado | No pregunta nada (ni modo interactivo ni confirmaciones) y genera `junit.xml`. |
-| `--save` | — | apagado | Guarda en `testigo.yaml` lo que pasaste con `--app`, `--profile`, `--flows` (uno solo), `--video-bitrate`, `--network-format`, `--redact` / `--no-redact` u `--out`, con las mismas reglas que el modo interactivo. Guarda antes de tocar el dispositivo, y solo si hay flows que ejecutar y pasan la revisión. Con `--dry-run` no guarda nada. |
+| `--save` | — | apagado | Guarda en `testigo.yaml` lo que pasaste con `--app`, `--profile`, `--flows` (uno solo), `--video-bitrate`, `--network-format`, `--redact` / `--no-redact` u `--out`, con las mismas reglas que el modo interactivo. `--network`, `--flow-timeout` y `--keep-raw` se escriben a mano en su clave: `--save` dice en cuál. Guarda antes de tocar el dispositivo, y solo si hay flows que ejecutar y pasan la revisión. Con `--dry-run` no guarda nada. |
 
 `testigo --version` muestra la versión y `testigo run --help`, esta lista en la terminal.
 
@@ -193,7 +193,7 @@ testigo init --app ../MiApp/app/build/outputs/apk/debug/app-debug.apk --network 
 | `.env.testigo` | Un ejemplo comentado, sin variables. |
 | `.gitignore` | `.env.testigo` y `evidence/`, agregados al final si ya había uno. |
 
-Con un `testigo.yaml` que ya existe, `--app` y `--network` no lo cambian: `testigo init` lo dice y muestra el `testigo run … --save` que los guarda.
+Con un `testigo.yaml` que ya existe, `--app` y `--network` no lo cambian: `testigo init` lo dice y muestra cómo guardar cada uno: `testigo run --app … --save` y la clave `network.capture`.
 
 Termina con código 0 si la suite quedó creada, también con la app pendiente; con 2 si `--app` no existe o no se puede escribir en la carpeta, y con 130 si cancelas una pregunta.
 
