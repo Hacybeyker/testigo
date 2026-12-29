@@ -493,7 +493,7 @@ Proyecto · testigo.yaml
 Listo para testigo run, con 1 aviso.
 ```
 
-- **✔** está bien, **!** es un aviso que no impide correr, **✖** es un problema que hay que arreglar, y **–** quedó sin revisar porque falló algo de lo que depende.
+- **✔** está bien, **!** es un aviso: `testigo doctor` termina igual con código 0, **✖** es un problema que hay que arreglar, y **–** quedó sin revisar porque falló algo de lo que depende.
 - Debajo de cada aviso o problema, la línea **→** dice qué hacer.
 - Termina con código 0 si no hay problemas y con 2 si hay alguno.
 
