@@ -24,6 +24,8 @@ java {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
+        // jvmTarget solo elige el bytecode: sin esto compila una API de un Java más nuevo, y falla recién en un Java 17.
+        freeCompilerArgs.add("-Xjdk-release=17")
     }
 }
 
