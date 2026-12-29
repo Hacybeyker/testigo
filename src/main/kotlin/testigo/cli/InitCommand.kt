@@ -55,7 +55,7 @@ class InitCommand : CliktCommand(name = "init") {
 
     override fun run() {
         val cwd = Path.of("").toAbsolutePath().normalize()
-        val target = (dir?.let { cwd.resolve(it) } ?: cwd).toAbsolutePath().normalize()
+        val target = (dir?.let { cwd.resolvePath(it) } ?: cwd).toAbsolutePath().normalize()
         val info = terminal.terminalInfo
         val asker = if (info.inputInteractive && info.outputInteractive) MordantAsker(terminal) else null
         val runner = ProcessCommandRunner()
@@ -72,7 +72,7 @@ class InitCommand : CliktCommand(name = "init") {
             maestroVersion = { runCatching { MaestroCli.locate().version() }.getOrNull() },
             loadSuite = { file -> ConfigLoader.load(file, cwd) },
             out = { echo(it) },
-        ).run(app?.let { cwd.resolve(it).normalize() }, network)
+        ).run(app?.let { cwd.resolvePath(it) }, network)
         if (code != ExitCode.OK) throw ProgramResult(code.code)
     }
 }

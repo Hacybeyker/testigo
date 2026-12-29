@@ -145,6 +145,17 @@ class CliProcessTest {
     }
 
     @Test
+    fun `init entiende una ruta con ~ pegada al signo igual`() {
+        tmp.resolve("home/app.apk").writeText("apk")
+
+        val (code, output) = testigo("init", "--app=~/app.apk", "--dir=~/otra", "--network", "none")
+
+        assertEquals(0, code, output)
+        assertTrue("artifact: ../app.apk" in tmp.resolve("home/otra/testigo.yaml").readText(), output)
+        assertFalse(suite.listDirectoryEntries().any { it.fileName.toString() == "~" })
+    }
+
+    @Test
     fun `desde un hook de git, la rama es la de la suite y no la del repo del hook`() {
         fun git(dir: Path, vararg args: String) {
             val command = listOf("git", "-c", "user.name=qa", "-c", "user.email=qa@example.com", "-c", "init.defaultBranch=main") + args
