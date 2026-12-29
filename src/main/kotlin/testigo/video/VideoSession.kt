@@ -85,9 +85,9 @@ class VideoSession(private val recorder: Recorder, flow: FlowFile, appId: String
         error = "no se pudo cerrar el video: ${e.message}"
     }
 
-    /** El wrapper de una corrida que murió sin borrarlo (`kill -9`). El de una que sigue en marcha no se toca. */
+    /** Los wrappers que dejó junto a [flow] una corrida que murió sin borrarlos (`kill -9`). Los de una en marcha no se tocan. */
     private fun deleteStale(flow: Path) {
-        val name = Regex(Regex.escape(PREFIX) + """(\d+)-""" + Regex.escape(flow.fileName.toString()))
+        val name = Regex(Regex.escape(PREFIX) + """(\d+)-.+""")
         val _ = runCatching {
             flow.parent.listDirectoryEntries("$PREFIX*").forEach { file ->
                 val owner = name.matchEntire(file.fileName.toString())?.groupValues?.get(1)?.toLongOrNull() ?: return@forEach
