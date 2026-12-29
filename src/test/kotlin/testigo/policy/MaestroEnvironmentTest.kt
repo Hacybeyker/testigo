@@ -39,6 +39,12 @@ class MaestroEnvironmentTest {
         assertEquals(setOf("JAVA_OPTS", "MAESTRO_OPTS") + MaestroEnvironment.REQUIRED.keys, env("JAVA_OPTS" to "-Xmx1g").keys)
     }
 
+    @Test
+    fun `de la terminal pasan a los flows las variables MAESTRO, salvo las del runner`() {
+        val shell = mapOf("MAESTRO_CLAVE" to "a", "MAESTRO_OPTS" to "b", "MAESTRO_API_URL" to "c", "MAESTRO_CLI_AI_KEY" to "d", "PATH" to "e")
+
+        assertEquals(mapOf("MAESTRO_CLAVE" to "a", "MAESTRO_OPTS" to "b"), MaestroEnvironment.passedToFlows(shell))
+    }
 
     @Test
     fun `con esas opciones la JVM solo va directo a esta maquina`() {

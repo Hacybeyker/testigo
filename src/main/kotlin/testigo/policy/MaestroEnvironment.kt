@@ -19,6 +19,7 @@ object MaestroEnvironment {
         "MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED" to "true",
     )
 
+    private const val PREFIX = "MAESTRO_"
     private const val JVM_OPTIONS = "MAESTRO_OPTS"
 
     /** La JVM las aplica después de la línea de comandos: un proxy que venga aquí ganaría. */
@@ -59,6 +60,9 @@ object MaestroEnvironment {
         this[name] = listOfNotNull(this[name]?.takeIf { it.isNotBlank() }, NO_NETWORK).joinToString(" ")
     }
 
+    /** Las variables de [current] que Maestro le pasa a cada flow: todas las `MAESTRO_*` (también `MAESTRO_OPTS`), salvo las que fija o quita el runner. */
+    fun passedToFlows(current: Map<String, String>): Map<String, String> =
+        current.filterKeys { it.startsWith(PREFIX) && it !in REQUIRED && !isRemoved(it) }
 
     /** Variables de [current] que el runner quitará. Solo nombres, para avisar en `--dry-run`. */
     fun removedFrom(current: Map<String, String>): List<String> = current.keys.filter { isRemoved(it) }.sorted()
