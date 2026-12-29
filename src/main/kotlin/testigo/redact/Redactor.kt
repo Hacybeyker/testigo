@@ -226,7 +226,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
     private fun patterns(text: String): List<Pair<Int, String>> =
         TextPatterns.find(text, rules.patterns + RedactRules.ALWAYS_SCANNED).map { (start, pattern) -> start to pattern.label }
 
-    private class Edit(val start: Int, val end: Int, val replacement: String)
+    internal class Edit(val start: Int, val end: Int, val replacement: String)
 
     companion object {
         const val MASK = "***"
@@ -273,7 +273,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         /** Sin sanitizar: todo queda tal como salió de la app, Maestro y Chucker. */
         val NONE = Redactor(RedactRules.NONE)
 
-        private fun apply(text: String, edits: List<Edit>): String {
+        internal fun apply(text: String, edits: List<Edit>): String {
             if (edits.isEmpty()) return text
             val out = StringBuilder(text.length)
             var last = 0
@@ -297,87 +297,5 @@ private class LineIndex(text: String) {
     fun of(position: Int): Int {
         val index = starts.binarySearch(position)
         return if (index >= 0) index + 1 else -index - 1
-    }
-}
-
-/** Los patrones de [TextPattern] sobre todo el texto. */
-internal object TextPatterns {
-    /** Entre los grupos de una tarjeta. El `+` es un espacio en una URL. */
-    private const val GAP = """[ .+\-\u00a0\u202f]{1,2}"""
-
-    /** Marcas de la región con un rango de 6 dígitos, todas de 16: Elo, Carnet, Naranja, Hipercard e Hiper. */
-    private val REGIONAL = listOf(
-        504175..504175, 506699..506778, 509000..509999, 627780..627780, 636297..636297, 636368..636368, 506199..506499,
-        589562..589562, 606282..606282, 637095..637095, 637374..637374, 637433..637433, 637568..637568, 637599..637599, 637609..637612,
-    )
-    private val MAESTRO = setOf(5018, 5020, 5038, 5893, 6304)
-
-    private val REGEX: Map<TextPattern, Regex> = mapOf(
-        TextPattern.PRIVATE_KEY to Regex(
-            """-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[^\r\n"]*(?:\r?\n[ \t]*[A-Za-z0-9+/=]{16,}(?=[ \t]*(?:[\r\n"]|\z))){0,200})""",
-        ),
-        TextPattern.BEARER to Regex("""(?i)\b(bearer)([ \t]+)[A-Za-z0-9._~+/-]{20,}=*"""),
-        TextPattern.JWT to Regex("""(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*"""),
-        TextPattern.EMAIL to Regex(
-            """(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+){0,126}\.[A-Za-z]{2,}(?![A-Za-z0-9-])""",
-        ),
-        // No los decimales de un número. Seguidos (13 a 19 dígitos), en grupos de 4 (4111 1111 1111 1111, 4111.1111.1111.1111) o como Amex (3782 822463 10005).
-        TextPattern.CARD to Regex(
-            """(?<![0-9A-Za-z]|[0-9]\.)(?:[0-9]{13,19}|[0-9]{4}($GAP)[0-9]{4}\1[0-9]{4}\1[0-9]{4}(?:\1[0-9]{3})?|3[47][0-9]{2}($GAP)[0-9]{6}\2[0-9]{5})(?![0-9A-Za-z])""",
-        ),
-    )
-
-    fun redact(text: String, patterns: Set<TextPattern>): String =
-        TextPattern.entries.filter { it in patterns }.fold(text) { acc, pattern ->
-            REGEX.getValue(pattern).replace(acc) { match ->
-                if (!valid(pattern, match.value)) match.value else replacement(pattern, match)
-            }
-        }
-
-    fun find(text: String, patterns: Set<TextPattern>): List<Pair<Int, TextPattern>> =
-        TextPattern.entries.filter { it in patterns }.flatMap { pattern ->
-            REGEX.getValue(pattern).findAll(text).filter { valid(pattern, it.value) }.map { it.range.first to pattern }.toList()
-        }
-
-    private fun replacement(pattern: TextPattern, match: MatchResult): String = when (pattern) {
-        TextPattern.BEARER -> match.groupValues[1] + match.groupValues[2] + Redactor.MASK
-        TextPattern.CARD -> Redactor.MASK + match.value.filter { it.isDigit() }.takeLast(4)
-        else -> Redactor.MASK
-    }
-
-    private fun valid(pattern: TextPattern, value: String): Boolean = pattern != TextPattern.CARD || isCard(value.filter { it.isDigit() })
-
-    /**
-     * Prefijo y largo de una marca real, y Luhn. Así no pasan por tarjeta los timestamps en ms (empiezan con 1),
-     * los de vsync en ns (15 dígitos) ni los IDs que caen en Luhn por azar.
-     */
-    internal fun isCard(digits: String): Boolean {
-        val length = digits.length
-        fun prefix(n: Int) = digits.take(n).toInt()
-        val brand = when {
-            digits[0] == '4' -> length == 13 || length == 16 || length == 19 // Visa
-            prefix(2) in 51..55 || prefix(4) in 2221..2720 -> length == 16 // Mastercard
-            prefix(2) == 34 || prefix(2) == 37 -> length == 15 // Amex
-            prefix(4) == 6011 || prefix(2) == 65 || prefix(3) in 644..649 || prefix(2) == 62 -> length in 16..19 // Discover, UnionPay
-            prefix(4) in 3528..3589 -> length in 16..19 // JCB
-            prefix(2) == 36 || prefix(3) in 300..305 -> length == 14 // Diners
-            prefix(2) == 67 || prefix(4) in MAESTRO -> length in 16..19 // Maestro
-            REGIONAL.any { prefix(6) in it } -> length == 16
-            else -> false
-        }
-        return brand && luhn(digits)
-    }
-
-    private fun luhn(digits: String): Boolean {
-        var sum = 0
-        digits.reversed().forEachIndexed { i, c ->
-            var d = c - '0'
-            if (i % 2 == 1) {
-                d *= 2
-                if (d > 9) d -= 9
-            }
-            sum += d
-        }
-        return sum % 10 == 0
     }
 }

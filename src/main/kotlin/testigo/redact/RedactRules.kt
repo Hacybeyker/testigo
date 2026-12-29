@@ -9,7 +9,14 @@ enum class TextPattern(val label: String) {
     PRIVATE_KEY("clave privada"),
     BEARER("bearer"),
     JWT("jwt"),
+
+    /** Lo que se reconoce por el comienzo que le pone cada servicio (`AIza…`, `ghp_…`), y la clave de `https://usuario:clave@…`. */
+    CREDENTIAL("credencial"),
     EMAIL("email"),
+
+    /** RUT, CPF, CNPJ, CUIT y CURP: con su dígito verificador correcto. */
+    NATIONAL_ID("documento de identidad"),
+    IBAN("iban"),
 
     /** De 13 a 19 dígitos que empiezan como una tarjeta (2 a 6) y pasan Luhn. Quedan los últimos 4. */
     CARD("card_luhn"),
@@ -135,8 +142,9 @@ object RedactPresets {
             "pin", "otp", "token", "accessToken", "refreshToken", "idToken", "authToken", "sessionToken", "secret", "clientSecret", "apiKey", "pwd", "passphrase", "passcode", "pinCode", "otpCode", "verificationCode",
             "jwt", "sessionId", "jsessionid", "phpsessid", "privateKey", "secretKey", "secretAccessKey",
             "contraseña", "clave", "claveSecreta", "claveActual", "claveAnterior", "claveDigital", "codigoVerificacion", "senha",
+            "signature", "credential", "subscriptionKey", "appCheck",
         ),
-        patterns = listOf(TextPattern.PRIVATE_KEY, TextPattern.BEARER, TextPattern.JWT),
+        patterns = listOf(TextPattern.PRIVATE_KEY, TextPattern.BEARER, TextPattern.JWT, TextPattern.CREDENTIAL),
     )
 
     private val PII = Preset(
@@ -149,7 +157,7 @@ object RedactPresets {
             "nombres", "apellidos", "apellidoPaterno", "apellidoMaterno", "primerNombre", "nombreCompleto",
             "ruc", "rut", "cuit", "cuil", "cpf", "cnpj", "curp", "rfc", "nie", "nif", "nss",
         ),
-        patterns = listOf(TextPattern.EMAIL),
+        patterns = listOf(TextPattern.EMAIL, TextPattern.NATIONAL_ID),
         exact = listOf("document", "documento", "direccion", "domicilio"),
     )
 
@@ -160,7 +168,7 @@ object RedactPresets {
             "tarjeta", "numeroTarjeta", "nroTarjeta", "codigoSeguridad", "numeroCuenta", "nroCuenta", "cci", "cbu", "clabe",
         ),
         lastFour = listOf("cardNumber", "pan", "tarjeta", "numeroTarjeta", "nroTarjeta"),
-        patterns = listOf(TextPattern.CARD),
+        patterns = listOf(TextPattern.CARD, TextPattern.IBAN),
         exact = listOf("pan", "tarjeta"),
     )
 }
