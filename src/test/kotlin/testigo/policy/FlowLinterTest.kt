@@ -217,6 +217,14 @@ class FlowLinterTest {
     }
 
     @Test
+    fun `un salto de linea que solo ve Maestro no esconde un comando`() {
+        for (char in listOf('\u2028', '\u2029', '\u0085')) {
+            val violation = lint(file("flows/caso.yaml", "appId: com.empresa.app\n---\n- back # x$char- runScript: ../malo.js")).violations.single()
+            assertEquals(PolicyRule.UNVERIFIABLE to 3, violation.rule to violation.line)
+        }
+    }
+
+    @Test
     fun `un token escrito en el flow es violacion`() {
         val jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
         val flow = file("flows/caso.yaml", "appId: com.empresa.app\n---\n- inputText: \"$jwt\"")

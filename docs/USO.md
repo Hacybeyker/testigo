@@ -507,12 +507,12 @@ Formato de Maestro: 1 archivo que no acepta
 
 ## Política local-only
 
-Antes de tocar el dispositivo o Maestro, `testigo run` revisa cada flow, sus subflows (`runFlow` y `retry` con `file`), sus scripts (`runScript`) y cada expresión `${…}`, también en los valores de `.env.testigo` y `--env`, porque Maestro los ejecuta. Si encuentra algo de esto, la corrida termina con código 3, también con `--dry-run`:
+Antes de tocar el dispositivo o Maestro, `testigo run` revisa cada flow, sus subflows (`runFlow` y `retry` con `file`), sus scripts (`runScript`) y cada expresión `${…}`, también en los valores de `.env.testigo`, de `--env` y de las variables `MAESTRO_*` de tu terminal, porque Maestro los ejecuta. Si encuentra algo de esto, la corrida termina con código 3, también con `--dry-run`:
 
 - comandos de IA (`assertWithAI`, `assertNoDefectsWithAI`, `extractTextWithAI`);
 - `http` en JavaScript hacia un host que no sea localhost, o con una URL que no se puede verificar;
 - credenciales escritas en el YAML: valores fijos en `env` para claves como `PASSWORD` o `TOKEN`, también como respaldo (`${PASSWORD || '…'}`), texto fijo en un campo de contraseña, o tokens JWT;
-- lo que no se puede revisar: una ruta dinámica, un archivo que no existe, un YAML inválido, o un script que no se entiende o que llega a `http` por otro camino (`globalThis[…]`, `constructor`, `eval`, `load`).
+- lo que no se puede revisar: una ruta dinámica, un archivo que no existe, un YAML inválido o con un salto de línea invisible (U+2028), o un script que no se entiende o que llega a `http` por otro camino (`globalThis[…]`, `constructor`, `eval`, `load`).
 
 **Si algo se le escapa.** Maestro corre además con un proxy local en el que no escucha nadie (`127.0.0.1:9`): lo que un flow pida por HTTP o HTTPS a otra máquina falla ahí, sin salir. `localhost` sigue funcionando. No toca la red de la app ni la del dispositivo.
 

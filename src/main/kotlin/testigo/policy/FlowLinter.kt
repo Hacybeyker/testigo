@@ -107,6 +107,12 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
         /** [parentAppId]: el appId del flow que llama a este archivo con runFlow, para sugerirlo si a este le falta. */
         fun yamlFile(file: Path, parentAppId: String?) {
             val text = read(file, "yaml") ?: return
+            text.indexOfAny(INVISIBLE_BREAKS).takeIf { it >= 0 }?.let { index ->
+                addViolation(
+                    file, text.take(index).lines().size, PolicyRule.UNVERIFIABLE,
+                    "trae un salto de línea invisible (U+%04X): Maestro puede leer ahí un comando que la revisión no ve. Bórralo".format(text[index].code),
+                )
+            }
             val documents = YamlDocuments.split(text)
             if (documents.isEmpty()) shapes += ShapeIssue(file, null, Shape.EMPTY, parentAppId)
             var appId = parentAppId
@@ -294,6 +300,9 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
         /** Texto de un selector que indica un campo de contraseña, PIN, token… */
         private val SECRET_FIELD =
             Regex("password|passwd|passcode|contrase|clave|secret|token|(^|[^a-z])(pass|pwd|pin|otp|cvv|cvc)([^a-z]|$)")
+
+        /** Para YAML 1.1, que usa Maestro, cortan la línea; para el lector de la revisión, no. */
+        private val INVISIBLE_BREAKS = charArrayOf('\u0085', '\u2028', '\u2029')
         private val FALLBACK_SYMBOLS = setOf("|", "||", "?", "??", ":")
         private val COMPARISONS = setOf("=", "==", "===", "!", "!=", "!==")
         private val SELECTOR_KEYS = setOf("id", "text", "label")

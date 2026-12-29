@@ -36,6 +36,7 @@ import testigo.maestro.YamlFlowHeaderReader
 import testigo.network.ChuckerCapture
 import testigo.network.NetworkCollector
 import testigo.policy.FlowLinter
+import testigo.policy.FlowVariable
 import testigo.policy.MaestroEnvironment
 import testigo.policy.PolicyReport
 import testigo.preflight.TestigoHome
@@ -164,7 +165,8 @@ class RunCommand(private val asker: (Terminal) -> Asker = ::MordantAsker) : Clik
                 lint = FlowLinter().lint(
                     plan.flows.map { it.path },
                     plan.project.config.app.packageName.takeIf { it != "auto" },
-                    plan.env.variables(cwd),
+                    plan.env.variables(cwd) + MaestroEnvironment.passedToFlows(System.getenv())
+                        .map { (name, value) -> FlowVariable(name, value, cwd.resolve("variable de la terminal")) },
                 ),
                 removedEnv = MaestroEnvironment.removedFrom(System.getenv()),
             )
