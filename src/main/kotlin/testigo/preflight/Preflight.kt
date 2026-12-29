@@ -3,6 +3,7 @@ package testigo.preflight
 import testigo.TestigoException
 import testigo.android.Adb
 import testigo.android.AndroidSdk
+import testigo.android.BootWait
 import testigo.android.DeviceInfo
 import testigo.android.DeviceSelector
 import testigo.artifact.AabSigning
@@ -65,6 +66,7 @@ class Preflight(
         val sdk = sdk()
         val adb = Adb(sdk.adb, runner)
         val selected = DeviceSelector.select(adb.devices(), plan.device.value)
+        BootWait(adb, selected.serial).await { progress("Dispositivo    ${selected.serial} todavía está arrancando: espero a que Android esté listo…") }
         val device = adb.deviceInfo(selected.serial)
         progress("Dispositivo    ${device.label}")
 

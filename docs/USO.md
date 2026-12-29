@@ -443,7 +443,7 @@ Lo que no puede reconocer, y por eso tampoco avisa:
 
 - **Dispositivo:** el de `--device`, o el único conectado. Con más de uno, pide `--device` en vez de adivinar.
 - **App:** lee package, versión y si es debuggable con `aapt2` (APK) o con el `bundletool` incluido (AAB). Avisa si no es debuggable: sin eso no hay red.
-- **Instalación:** solo si cambió. Compara el SHA-256 del archivo con el que instaló el runner y con el `lastUpdateTime` del dispositivo, así que detecta builds con el mismo `versionCode` y apps instaladas a mano. Un AAB pasa por `bundletool build-apks` una sola vez por dispositivo; el set de APKs queda en caché.
+- **Instalación:** solo si cambió. Compara el SHA-256 del archivo con el que instaló el runner y con el `lastUpdateTime` del dispositivo, así que detecta builds con el mismo `versionCode` y apps instaladas a mano. Un AAB pasa por `bundletool build-apks` una sola vez por dispositivo; el set de APKs queda en caché. Si el dispositivo todavía está arrancando, espera hasta 3 minutos antes de instalar.
 - **Firma de un AAB:** los APKs que genera `bundletool` se firman con `app.signing` o, sin eso, con la debug key de Android Studio (`~/.android/debug.keystore`). En una máquina que nunca compiló una app esa clave no existe: el runner lo dice antes de generar nada, y `testigo setup` la crea (o el comando `keytool` que muestra el mensaje).
 - **Firma distinta:** desinstalar borra los datos de la app, así que pregunta antes. Con `--ci` no pregunta y termina con código 2.
 
