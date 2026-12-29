@@ -14,7 +14,7 @@ Lo que el proyecto tiene hoy. Los agentes trabajan con este stack; ver `## Moder
 - DI: manual, por constructor; los tests pasan versiones falsas
 - Red: ninguna dentro del runner; `testigo setup` descarga con el `curl` del sistema
 - Persistencia y serialización: sqlite-jdbc (solo lee una copia de la base de Chucker), kaml y kotlinx.serialization para `testigo.yaml`; el JSON de salida, con `util/Json.kt`
-- Shell: `install.sh`, `gradle/start-scripts/java-check.sh` y `scripts/test-install.sh` en POSIX sh; `scripts/check-env.sh` y `skills/testigo-flows/scripts/maestro-local.sh` en Bash 3.2
+- Shell: `install.sh`, `gradle/start-scripts/java-check.sh` y sus tests (`scripts/test-*.sh`) en POSIX sh; `scripts/check-env.sh` y `skills/testigo-flows/scripts/maestro-local.sh` en Bash 3.2
 - Python: los scripts de `skills/testigo-flows/scripts/`, con 3.8 y sin dependencias
 - Tests: JUnit 6, sin librería de mocks
 - Build: Gradle con catálogo de versiones, configuration cache y build cache; bundletool se descarga con su SHA-256
@@ -31,6 +31,7 @@ Desde la raíz del repo:
 | Un test | `./gradlew test --tests 'testigo.config.RunPlannerTest'` |
 | Ejecutar contra la suite de ejemplo | `./gradlew run --args="run --dry-run"` |
 | Probar `install.sh` con el build | `sh scripts/test-install.sh build/distributions` |
+| Probar cómo `bin/testigo` busca Java | `sh scripts/test-java-check.sh` |
 
 `scripts/test-install.sh` exige un solo `testigo-*.tar.gz` en la carpeta: por eso el build va con `clean`.
 
@@ -39,9 +40,9 @@ Desde la raíz del repo:
 Antes de dar una tarea por terminada, desde la raíz del repo y en este orden:
 
 1. Tests y build: `./gradlew clean build`
-2. ShellCheck: `shellcheck -s sh install.sh scripts/test-install.sh && shellcheck -s bash install.sh scripts/test-install.sh && shellcheck -s sh -e SC2154 gradle/start-scripts/java-check.sh && shellcheck -S warning scripts/check-env.sh skills/testigo-flows/scripts/maestro-local.sh`
-3. Variables pegadas a caracteres no ASCII (el bash 3.2 de macOS los toma como parte del nombre; van con `${VAR}`): `perl -ne 'if (/\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV: $_"; $bad = 1 } END { exit $bad }' install.sh gradle/start-scripts/java-check.sh scripts/test-install.sh`
-4. El instalador, con ese build: `sh scripts/test-install.sh build/distributions`
+2. ShellCheck: `shellcheck -s sh install.sh scripts/test-*.sh && shellcheck -s bash install.sh scripts/test-*.sh && shellcheck -s sh -e SC2154 gradle/start-scripts/java-check.sh && shellcheck -S warning scripts/check-env.sh skills/testigo-flows/scripts/maestro-local.sh`
+3. Variables pegadas a caracteres no ASCII (el bash 3.2 de macOS los toma como parte del nombre; van con `${VAR}`): `perl -ne 'if (/\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV: $_"; $bad = 1 } END { exit $bad }' install.sh gradle/start-scripts/java-check.sh scripts/test-*.sh`
+4. El arranque y el instalador, con ese build: `sh scripts/test-java-check.sh && sh scripts/test-install.sh build/distributions`
 
 El CI repite el paso 4 en Linux x64 y arm64 y en macOS Apple Silicon e Intel. Los unit tests no cubren un dispositivo real: si el cambio toca `run`, pruébalo también en un emulador o di que quedó sin comprobar.
 Origen: los pasos de verificación del CI (`.github/workflows/ci.yml`).

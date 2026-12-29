@@ -42,6 +42,9 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - `install.sh --uninstall` quita solo las versiones de testigo. Antes borraba la carpeta `cli/` entera, también si `TESTIGO_HOME` apuntaba a una carpeta tuya que ya tenía una.
 - Repetir `install.sh` ya no borra la versión anterior, y si algo falla al poner la nueva o se corta a medias, vuelve la que estaba.
 - Sin red, o si GitHub no responde, `install.sh` lo dice y reintenta: antes decía que la versión no existía. También acepta `TESTIGO_HOME` y `TESTIGO_BIN_DIR` relativas o con `/` al final.
+- Con un `JAVA_HOME` viejo o roto, `testigo` usa el Java 17 o más del PATH, si lo hay, y lo avisa. Antes terminaba con código 2 sin mirarlo.
+- Instalado con otra `TESTIGO_HOME`, `testigo` la recuerda. Antes, el JDK y la configuración iban a `~/.testigo` y la terminal quedaba fija en la versión con la que se hizo el setup: después de actualizar dos veces, dejaba de existir.
+- `testigo setup --check`, `--print-env` y `--help` ya no ofrecen descargar un JDK cuando falta Java, y el JDK que se descarga se prueba: si no arranca en este sistema, se borra y lo dice. En Alpine sugiere el paquete que sí funciona.
 
 ## 0.4.0 - 2026-11-09
 
