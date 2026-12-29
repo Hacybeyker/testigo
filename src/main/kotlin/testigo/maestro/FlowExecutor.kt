@@ -204,7 +204,7 @@ class FlowExecutor(
     private var heldSession = false
 
     /**
-     * [appId] se usa en el wrapper de video cuando el flow no lo declara. [runSuffix] va después de la fecha en el
+     * [appId] se usa en la copia para grabar cuando el flow no lo declara. [runSuffix] va después de la fecha en el
      * nombre de la carpeta de la corrida (ticket y commit). Con [repeat] mayor a 1, la lista entera corre esas veces, ronda
      * tras ronda, y cada corrida deja su evidencia en `<flow>/<ronda>/`.
      */
@@ -372,12 +372,15 @@ class FlowExecutor(
         logOutcome?.note?.let { progress("  ! logcat: $it") }
         val networkOutcome = networkCollector?.let { orNote({ note -> NetworkOutcome(note = note) }) { it.finish(dir, redactor) } }
         var stepsFile: Path? = null
+        var bodySkipped = false
         val screenshotFile = captured?.let { Files.move(it, dir.resolve(SCREENSHOT), StandardCopyOption.REPLACE_EXISTING) }
-        val lastStep = if (outcome.timedOut) LastStep.describe(rawOutput, flow.path.fileName.toString(), terminalEnv + env, redactor::text) else null
+        val lastStep = if (outcome.timedOut) LastStep.describe(rawOutput, terminalEnv + env, redactor::text) else null
         val consoleText = try {
             // Antes de recoger: con --keep-raw, collect() mueve los crudos de donde se leen los pasos.
-            stepsFile = stepNetwork(name, networkOutcome, dir, work, redactor)
-            collect(dir, work, redactor)
+            val commands = commandsJson(rawOutput)
+            stepsFile = stepNetwork(name, networkOutcome, dir, commands, redactor)
+            bodySkipped = outcome.exitCode == 0 && commands != null && FlowBody.skipped(commands, flow.path)
+            collect(dir, work, redactor, copyName = video?.wrapper?.fileName?.toString(), flowName = flow.path.fileName.toString())
         } finally {
             deleteTree(work)
             Cleanup.unregister(work)
@@ -388,6 +391,8 @@ class FlowExecutor(
         val maestroReason = when {
             outcome.timedOut -> "superó el tiempo máximo de ${format(timeout)}: " + (lastStep?.let { "$it. " } ?: "") +
                 "Maestro quedó colgado o el flow es más largo; si es lo segundo, sube --flow-timeout"
+            bodySkipped -> "Maestro terminó bien, pero no ejecutó los comandos del flow (lo que va después de ---): solo los de onFlowStart y " +
+                "onFlowComplete. No probó nada"
             outcome.exitCode == 0 && hasReport -> null
             outcome.exitCode == 0 -> "Maestro terminó sin generar report.html"
             else -> lastLines(consoleText) ?: "Maestro terminó con código ${outcome.exitCode}"
@@ -456,8 +461,9 @@ class FlowExecutor(
      * Pasa lo de Maestro a la carpeta del flow, sanitizado: `report.html` (además autocontenido) y, en
      * `<flow>/maestro/`, lo que escribió en `--test-output-dir` (que agrega una carpeta con fecha) y su consola.
      * Los binarios (capturas) se copian tal cual: no se pueden sanitizar. Sin `--redact`, todo: lo que no es UTF-8 se perdería.
+     * Al grabar, Maestro corrió [copyName]: el reporte dice el nombre del flow de verdad, [flowName].
      */
-    private fun collect(dir: Path, work: Path, redactor: Redactor): String {
+    private fun collect(dir: Path, work: Path, redactor: Redactor, copyName: String?, flowName: String): String {
         val target = dir.resolve("maestro").createDirectories()
         val output = work.resolve(RAW_OUTPUT)
         val root = output.listDirectoryEntries().singleOrNull()?.takeIf { it.isDirectory() } ?: output
@@ -481,7 +487,7 @@ class FlowExecutor(
         val report = work.resolve(RAW_REPORT)
         if (report.isRegularFile()) {
             // El reporte de Maestro carga Bootstrap desde un CDN: abrirlo saldría a internet.
-            val html = SelfContainedReport.rewrite(EvidenceFiles.read(report))
+            val html = SelfContainedReport.rewrite(EvidenceFiles.read(report)).let { if (copyName == null) it else it.replace(copyName, flowName) }
             dir.resolve("report.html").writeText(redactor.text(html))
         }
 
@@ -497,14 +503,15 @@ class FlowExecutor(
      * `network-steps.txt`: las llamadas de red agrupadas por el paso de Maestro que corría cuando salieron. Necesita los dos
      * lados (la red y `commands.json`); sin alguno, el flow queda sin esta vista y no es un error.
      */
-    private fun stepNetwork(name: String, network: NetworkOutcome?, dir: Path, work: Path, redactor: Redactor): Path? {
-        if (network == null || network.calls.isEmpty()) return null
-        val commands = Files.walk(work.resolve(RAW_OUTPUT)).use { paths ->
-            paths.filter { it.fileName.toString() == COMMANDS_FILE }.findFirst().orElse(null)
-        } ?: return null
-        val text = StepNetwork.render(name, StepTimeline.parse(EvidenceFiles.read(commands)), network.calls, network.clock) ?: return null
+    private fun stepNetwork(name: String, network: NetworkOutcome?, dir: Path, commands: String?, redactor: Redactor): Path? {
+        if (network == null || network.calls.isEmpty() || commands == null) return null
+        val text = StepNetwork.render(name, StepTimeline.parse(commands), network.calls, network.clock) ?: return null
         return dir.resolve("network-steps.txt").also { it.writeText(redactor.text(text)) }
     }
+
+    private fun commandsJson(output: Path): String? = Files.walk(output).use { paths ->
+        paths.filter { it.fileName.toString() == COMMANDS_FILE }.findFirst().orElse(null)
+    }?.let(EvidenceFiles::read)
 
     private fun createRunDir(root: Path, base: String): Path {
         root.createDirectories()

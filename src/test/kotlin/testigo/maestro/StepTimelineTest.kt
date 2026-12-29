@@ -10,6 +10,16 @@ class StepTimelineTest {
     private val steps = StepTimeline.parse(CommandsFixture.JSON)
 
     @Test
+    fun `los avisos de la grabacion no son pasos del flow`() {
+        fun script(url: String, sequence: Int) =
+            """{"command":{"evalScriptCommand":{"scriptString":"${'$'}{http.get('$url')}"}},"metadata":{"timestamp":1,"sequenceNumber":$sequence}}"""
+
+        val parsed = StepTimeline.parse("[${script("http://127.0.0.1:5/start?token=ab", 1)},${script("http://localhost:8080/datos", 2)}]")
+
+        assertEquals(listOf(2), parsed.map { it.sequence })
+    }
+
+    @Test
     fun `lee los pasos del flow y deja fuera los que agrega Maestro`() {
         assertEquals(listOf(2, 3, 4, 5, 6, 7, 8), steps.map { it.sequence })
         assertEquals(

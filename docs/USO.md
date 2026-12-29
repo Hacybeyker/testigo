@@ -399,7 +399,7 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
 
 **Capturas.** `testigo` siempre le pasa a Maestro `--test-output-dir`, así que lo que escribe un flow con `takeScreenshot: nombre` queda en `<flow>/maestro/<flow>/takeScreenshot/nombre.png`, junto al resto de la evidencia; sin esa opción, Maestro las dejaría en `~/.maestro/tests/<fecha>/`. `takeScreenshot` acepta un nombre o una subcarpeta (`antes/paso1`), pero no `..` ni una ruta absoluta: Maestro lo rechaza al correr. Cuando un flow supera su tiempo máximo, Maestro no deja ninguna: `testigo` guarda la pantalla en `timeout.png` antes de cerrarlo, en cualquier perfil. Una pantalla que la app protege (`FLAG_SECURE`) sale en negro. Las capturas son binarios: no se pueden enmascarar con `--redact`, y su nombre tampoco cambia: no pongas un dato en él.
 
-**Video.** `adb shell screenrecord` en segmentos de 170 s (Android 13 corta a los 3 minutos). Un flow más largo deja varios (`video-2.mp4`…), y entre uno y otro falta alrededor de 1,5 s. Maestro corre un wrapper temporal junto al flow (`.testigo-video-<pid>-<flow>.yaml`, se borra al terminar) cuyos hooks `onFlowStart` y `onFlowComplete` avisan al runner por HTTP en `127.0.0.1`, con un token por flow. Así el video empieza con el flow, sin los ~10 s del driver. Si la grabación se cortó antes que el flow o una parte no se pudo traer, el video queda anotado como incompleto (`video_note` en `metadata.json`), y lo que no se trajo no se borra del dispositivo.
+**Video.** `adb shell screenrecord` en segmentos de 170 s (Android 13 corta a los 3 minutos). Un flow más largo deja varios (`video-2.mp4`…), y entre uno y otro falta alrededor de 1,5 s. Maestro corre una copia temporal del flow, junto a él (`.testigo-video-<pid>-<flow>.yaml`, se borra al terminar), con dos comandos más: el primero de `onFlowStart` y el último de `onFlowComplete` avisan al runner por HTTP en `127.0.0.1`, con un token por flow. Lo demás es igual, también `MAESTRO_FILENAME`. Así el video empieza con el flow, sin los ~10 s del driver. Si la configuración del flow está escrita de una forma en que no se pueden agregar, el flow corre sin video y `video_note` lo dice. Si la grabación se cortó antes que el flow o una parte no se pudo traer, el video queda anotado como incompleto (`video_note` en `metadata.json`), y lo que no se trajo no se borra del dispositivo.
 
 **El final del video.** `screenrecord` solo recibe un cuadro cuando la pantalla cambia, y al pararlo cierra el encoder sin vaciarlo: los últimos cuadros que todavía tenía adentro se pierden. Si el flow termina en una pantalla quieta (el resultado de un login, un `assertVisible`), justo esos cuadros eran el final. Por eso, al terminar el flow, el runner graba 1 s más y prende y apaga 3 veces la barra de *Ubicación del puntero* (un ajuste de desarrollador que no toca la app y queda como estaba): esos cambios de pantalla empujan el final al video. Al terminar el video puede verse un instante esa barra arriba. Cada flow con video tarda unos 2 s más.
 
@@ -531,7 +531,7 @@ La consola resume cada flow en una línea y detalla solo las corridas que fallar
 
 **`.gitignore`.** La primera vez, el runner escribe en la carpeta de evidencia un `.gitignore` que la ignora entera: la evidencia trae tokens y datos de la app y nunca debe terminar en un commit, aunque falte en el `.gitignore` de la suite.
 
-**Si la corrida se corta** (Ctrl+C), el runner borra lo temporal antes de salir: el wrapper de video junto al flow, los videos que quedaban en el dispositivo, logcat corriendo, los datos crudos en carpetas temporales y el archivo temporal con la clave del keystore. Termina con código 130; la carpeta de la corrida queda con lo que alcanzó a escribir, sin `summary.md`.
+**Si la corrida se corta** (Ctrl+C), el runner borra lo temporal antes de salir: la copia del flow para grabar el video, los videos que quedaban en el dispositivo, logcat corriendo, los datos crudos en carpetas temporales y el archivo temporal con la clave del keystore. Termina con código 130; la carpeta de la corrida queda con lo que alcanzó a escribir, sin `summary.md`.
 
 ## Sanitización y leak scan (opcional)
 
@@ -716,7 +716,7 @@ src/main/kotlin/testigo/
 ├── doctor/     testigo doctor: Java, herramientas, dispositivo, run-as y la base de Chucker
 ├── setup/      testigo setup: revisión de la máquina, descargas verificadas, instaladores y entorno de la terminal
 ├── scaffold/   testigo init: los archivos de una suite nueva
-├── video/      screenrecord por segmentos y hooks del wrapper
+├── video/      screenrecord por segmentos y la copia del flow que avisa cuándo grabar
 ├── logs/       logcat de la app (buffer grande, que se devuelve aunque la corrida se corte, y cierre de capturas viejas) y crashes
 ├── network/    Chucker o proxy/ → texto, HAR 1.2, resumen por endpoint, alertas y llamadas por paso
 ├── redact/     presets, sanitización y leak scan

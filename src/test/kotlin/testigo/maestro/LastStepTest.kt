@@ -26,7 +26,7 @@ class LastStepTest {
         }
         tmp.resolve("2026-10-16/login/logs").createDirectories().resolve("maestro.log")
             .writeText("23:48:20.001 [ INFO] maestro.cli.util.Otro: Launching RUNNING app\n$log")
-        return LastStep.describe(tmp, "login.yaml", env, redact)
+        return LastStep.describe(tmp, env, redact)
     }
 
     @Test
@@ -34,23 +34,23 @@ class LastStepTest {
         assertEquals(
             "se quedó en el paso «Assert that \"Mi cuenta\" is visible»",
             describe(
-                "Run login.yaml RUNNING", "Run subflows/abrir.yaml RUNNING", "Launch app RUNNING", "Launch app COMPLETED",
+                "Run subflows/abrir.yaml RUNNING", "Launch app RUNNING", "Launch app COMPLETED",
                 "Run subflows/abrir.yaml COMPLETED", "Assert that \"Mi cuenta\" is visible RUNNING",
             ),
         )
         assertEquals(
             "se quedó en el paso «Run subflows/abrir.yaml»",
-            describe("Run login.yaml RUNNING", "Run subflows/abrir.yaml RUNNING", "Launch app RUNNING", "Launch app FAILED"),
+            describe("Run subflows/abrir.yaml RUNNING", "Launch app RUNNING", "Launch app FAILED"),
         )
     }
 
     @Test
-    fun `sirve con video, donde el flow corre dentro del wrapper, y sin video`() {
+    fun `sirve con video, donde los avisos de la grabacion son un paso mas, y sin video`() {
         val step = "Assert that \"No existe\" is visible"
         val hook = "Run \${http.get('http://127.0.0.1:58898/start?token=7db3')}"
 
         assertEquals("se quedó en el paso «$step»", describe("Apply configuration RUNNING", "Apply configuration COMPLETED", "$step RUNNING"))
-        assertEquals("se quedó en el paso «$step»", describe("$hook RUNNING", "$hook COMPLETED", "Run login.yaml RUNNING", "$step RUNNING"))
+        assertEquals("se quedó en el paso «$step»", describe("$hook RUNNING", "$hook COMPLETED", "$step RUNNING"))
         assertNull(describe("$hook RUNNING"), "ese paso es de testigo, no del flow")
     }
 
@@ -93,9 +93,9 @@ class LastStepTest {
 
     @Test
     fun `sin pasos lo dice, y sin log no inventa nada`() {
-        assertNull(LastStep.describe(tmp, "login.yaml"))
-        assertNull(LastStep.describe(tmp.resolve("no-existe"), "login.yaml"))
+        assertNull(LastStep.describe(tmp))
+        assertNull(LastStep.describe(tmp.resolve("no-existe")))
         assertEquals("Maestro no llegó a ejecutar ningún paso", describe())
-        assertNull(describe("Run login.yaml RUNNING", "Launch app RUNNING", "Launch app COMPLETED"), "entre un paso y otro")
+        assertNull(describe("Launch app RUNNING", "Launch app COMPLETED"), "entre un paso y otro")
     }
 }

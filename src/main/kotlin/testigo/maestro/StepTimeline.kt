@@ -1,6 +1,7 @@
 package testigo.maestro
 
 import testigo.util.Json
+import testigo.video.VideoSession
 
 /**
  * Un paso de un flow, tal como lo registra Maestro en `commands.json`: cuándo empezó (hora de esta máquina, en
@@ -35,8 +36,8 @@ object StepTimeline {
             val command = item["command"] as? Map<*, *> ?: return@mapNotNull null
             val metadata = item["metadata"] as? Map<*, *> ?: return@mapNotNull null
             val key = command.keys.singleOrNull() as? String ?: return@mapNotNull null
-            if (key in INTERNAL) return@mapNotNull null
             val body = command[key] as? Map<*, *> ?: return@mapNotNull null
+            if (key in INTERNAL || isRecorderHook(command)) return@mapNotNull null
             val start = (metadata["timestamp"] as? Number)?.toLong() ?: return@mapNotNull null
             Step(
                 sequence = (metadata["sequenceNumber"] as? Number)?.toInt() ?: return@mapNotNull null,
@@ -50,6 +51,10 @@ object StepTimeline {
             )
         }.sortedBy { it.sequence }
     }
+
+    /** Los avisos de la grabación: los agrega testigo, no están en el flow. */
+    fun isRecorderHook(command: Map<*, *>): Boolean =
+        "?${VideoSession.TOKEN_QUERY}" in ((command["evalScriptCommand"] as? Map<*, *>)?.get("scriptString") as? String).orEmpty()
 
     /** `extendedWaitUntil` y `assertVisible` son el mismo `assertConditionCommand`: los distingue el `timeout`. */
     private fun name(key: String, body: Map<*, *>): String = when (key) {

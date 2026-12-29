@@ -10,14 +10,16 @@ import java.util.UUID
 import kotlin.concurrent.thread
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.nameWithoutExtension
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 data class VideoOutcome(val files: List<Path>, val note: String?)
 
 /**
- * Video de un flow. Maestro corre un wrapper temporal junto al flow cuyos hooks avisan al runner por HTTP local:
+ * Video de un flow. Maestro corre una copia temporal del flow, junto a él, cuyos hooks avisan al runner por HTTP local:
  * `onFlowStart` → empieza a grabar (responde cuando ya graba) y `onFlowComplete` → para, también si el flow falla.
- * Así el video no incluye los ~10 s en que Maestro instala y conecta su driver.
+ * Así el video no incluye los ~10 s en que Maestro instala y conecta su driver. La copia la arma [VideoFlow].
  */
 class VideoSession(private val recorder: Recorder, flow: FlowFile, appId: String) : AutoCloseable {
     private val token = UUID.randomUUID().toString().replace("-", "")
@@ -34,8 +36,8 @@ class VideoSession(private val recorder: Recorder, flow: FlowFile, appId: String
 
     val remote: String? get() = recorder.remote
 
-    /** El archivo que se le pasa a `maestro test` en lugar del flow. */
-    val wrapper: Path
+    /** El archivo que se le pasa a `maestro test` en lugar del flow; null si no se pudo armar: el flow corre igual, sin video. */
+    val wrapper: Path?
 
     init {
         server.createContext("/start") { exchange ->
@@ -52,20 +54,19 @@ class VideoSession(private val recorder: Recorder, flow: FlowFile, appId: String
         val base = "http://127.0.0.1:${server.address.port}"
         // Con el pid: dos corridas a la vez sobre la misma suite (una por dispositivo) no se pisan el wrapper.
         deleteStale(flow.path)
-        wrapper = flow.path.resolveSibling("$PREFIX${ProcessHandle.current().pid()}-${flow.path.fileName}")
-        wrapper.writeText(
-            VideoWrapper.content(
-                appId = flow.header.appId ?: appId,
-                name = flow.header.name ?: flow.path.fileName.toString().substringBeforeLast('.'),
-                flowFile = flow.path.fileName.toString(),
-                startUrl = "$base/start?token=$token",
-                stopUrl = "$base/stop?token=$token",
-            ),
+        val copy = VideoFlow.copy(
+            text = flow.path.readText(),
+            fileName = flow.path.nameWithoutExtension,
+            appId = appId,
+            startUrl = "$base/start?$TOKEN_QUERY$token",
+            stopUrl = "$base/stop?$TOKEN_QUERY$token",
         )
+        wrapper = copy?.let { flow.path.resolveSibling("$PREFIX${ProcessHandle.current().pid()}-${flow.path.fileName}").apply { writeText(it) } }
+        if (copy == null) error = "no pude agregar los avisos de la grabación a la configuración del flow (lo que va antes de ---)"
         // Si la corrida se corta (Ctrl+C), el wrapper no debe quedar junto al flow.
         Cleanup.register(this) {
             server.stop(0)
-            wrapper.deleteIfExists()
+            wrapper?.deleteIfExists()
         }
     }
 
@@ -100,18 +101,21 @@ class VideoSession(private val recorder: Recorder, flow: FlowFile, appId: String
 
     internal companion object {
         const val PREFIX = ".testigo-video-"
+
+        /** Lo que distingue los avisos de la grabación de un `evalScript` del flow. */
+        const val TOKEN_QUERY = "token="
     }
 
     override fun close() {
         server.stop(0)
-        wrapper.deleteIfExists()
+        wrapper?.deleteIfExists()
         Cleanup.unregister(this)
     }
 
     private fun respond(exchange: HttpExchange, action: () -> Unit) {
         try {
             val (code, body) = when {
-                exchange.requestURI.query != "token=$token" -> 403 to "token inválido"
+                exchange.requestURI.query != "$TOKEN_QUERY$token" -> 403 to "token inválido"
                 else -> try {
                     action()
                     200 to "ok"
@@ -127,22 +131,4 @@ class VideoSession(private val recorder: Recorder, flow: FlowFile, appId: String
             exchange.close()
         }
     }
-}
-
-/** El flow temporal que envuelve al real con los hooks de video. Va oculto (`.testigo-video-…`) junto al flow. */
-internal object VideoWrapper {
-    fun content(appId: String, name: String, flowFile: String, startUrl: String, stopUrl: String): String = """
-        |# Generado por testigo para grabar video. Se borra al terminar el flow.
-        |appId: ${quote(appId)}
-        |name: ${quote(name)}
-        |onFlowStart:
-        |  - evalScript: ${'$'}{http.get('$startUrl')}
-        |onFlowComplete:
-        |  - evalScript: ${'$'}{http.get('$stopUrl')}
-        |---
-        |- runFlow: ${quote(flowFile)}
-        |
-    """.trimMargin()
-
-    private fun quote(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 }

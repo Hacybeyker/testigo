@@ -70,7 +70,7 @@ class FlowExecutorTest {
             name="${'$'}(basename "${'$'}flow" .yaml)"
             stop=""
             if grep -q "/start?token=" "${'$'}flow"; then
-              name="${'$'}(sed -n 's/^- runFlow: "\(.*\)\.yaml"${'$'}/\1/p' "${'$'}flow")"
+              name="${'$'}(sed -n 's/^ *MAESTRO_FILENAME: "\(.*\)"${'$'}/\1/p' "${'$'}flow")"
               stop="${'$'}(grep -o 'http://127.0.0.1:[0-9]*/stop?token=[0-9a-f]*' "${'$'}flow")"
               curl -s "${'$'}(grep -o 'http://127.0.0.1:[0-9]*/start?token=[0-9a-f]*' "${'$'}flow")" > /dev/null
             fi
@@ -253,6 +253,37 @@ class FlowExecutorTest {
             assertTrue("stop" in recorder.calls && recorder.calls.last() == "pull", recorder.calls.toString())
         }
         assertEquals(emptyList<String>(), tmp.resolve("flows").listDirectoryEntries(".testigo-video-*").map { it.fileName.toString() })
+    }
+
+    @Test
+    fun `al grabar, el reporte dice el nombre del flow y no el de la copia`() {
+        val flow = flow("ok.yaml", "abrir_app")
+        val script = tmp.resolve("bin/maestro").also { it.parent.createDirectories() }
+        script.writeText(
+            """
+            #!/bin/sh
+            while [ "${'$'}#" -gt 0 ]; do case "${'$'}1" in --output) report="${'$'}2"; shift 2;; *) flow="${'$'}1"; shift;; esac; done
+            echo "<td>${'$'}(basename "${'$'}flow")</td>" > "${'$'}report"
+            """.trimIndent() + "\n",
+        )
+        script.toFile().setExecutable(true)
+
+        val result = FlowExecutor(MaestroCli(script), recorder = { FakeRecorder() })
+            .run(listOf(flow), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+
+        assertTrue("<td>ok.yaml</td>" in result.flows.single().dir.resolve("report.html").readText())
+    }
+
+    @Test
+    fun `si Maestro termina bien sin ejecutar los comandos del flow, el flow falla y dice por que`() {
+        fakeMaestro()
+        tmp.resolve("bin/commands-pasos.json").writeText(CommandsFixture.JSON.lineSequence().filterNot { "\"depth\":1" in it || Regex("sequenceNumber\":[2-9]") in it }.joinToString("\n").replace("}},\n]", "}}\n]"))
+
+        val result = FlowExecutor(MaestroCli(tmp.resolve("bin/maestro")))
+            .run(listOf(flow("pasos.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+
+        assertEquals(ExitCode.FLOW_FAILED, result.exitCode)
+        assertTrue("no ejecutó los comandos del flow" in result.flows.single().reason.orEmpty(), result.flows.single().reason)
     }
 
     private class CrashingLogs : LogCollector {

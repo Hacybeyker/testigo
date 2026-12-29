@@ -191,23 +191,24 @@ class VideoTest {
     }
 
     @Test
-    fun `el wrapper llama a los hooks, corre el flow real y respeta la politica`() {
-        val flow = tmp.resolve("abrir_app.yaml").also { it.writeText("appId: com.empresa.app\n---\n- launchApp\n") }
-        val yaml = VideoWrapper.content(
-            appId = "com.empresa.app",
-            name = "abrir \"app\"",
-            flowFile = flow.fileName.toString(),
-            startUrl = "http://127.0.0.1:41234/start?token=abc",
-            stopUrl = "http://127.0.0.1:41234/stop?token=abc",
-        )
-        val wrapper = tmp.resolve(".testigo-video-abrir_app.yaml").also { it.writeText(yaml) }
+    fun `la copia para grabar respeta la politica`() {
+        val yaml = VideoFlow.copy("appId: a\n---\n- launchApp\n", "abrir", "a", "http://127.0.0.1:41234/start?token=abc", "http://127.0.0.1:41234/stop?token=abc")
+        val copy = tmp.resolve(".testigo-video-1-abrir.yaml").also { it.writeText(yaml!!) }
 
-        assertTrue(yaml.contains("appId: \"com.empresa.app\""), yaml)
-        assertTrue(yaml.contains("name: \"abrir \\\"app\\\"\""), yaml)
-        assertTrue(yaml.contains("onFlowStart:\n  - evalScript: \${http.get('http://127.0.0.1:41234/start?token=abc')}"), yaml)
-        assertTrue(yaml.contains("onFlowComplete:\n  - evalScript: \${http.get('http://127.0.0.1:41234/stop?token=abc')}"), yaml)
-        assertTrue(yaml.endsWith("---\n- runFlow: \"abrir_app.yaml\"\n"), yaml)
-        assertTrue(FlowLinter().lint(listOf(wrapper)).passed, "los hooks solo van a localhost")
+        assertTrue(FlowLinter().lint(listOf(copy)).passed, "los hooks solo van a localhost")
+    }
+
+    @Test
+    fun `si no se puede armar la copia el flow corre sin video y se dice por que`() {
+        val flow = tmp.resolve("raro.yaml").also { it.writeText("{ appId: com.empresa.app }\n---\n- launchApp\n") }
+        val recorder = FakeRecorder()
+
+        val session = VideoSession(recorder, FlowFile(flow, FlowHeader(appId = "com.empresa.app")), "com.empresa.app")
+        val outcome = session.use { it.finish(tmp) }
+
+        assertEquals(null, session.wrapper)
+        assertEquals(emptyList<String>(), recorder.calls)
+        assertTrue("no pude agregar los avisos de la grabación" in outcome.note.orEmpty(), outcome.toString())
     }
 
     @Test
@@ -215,14 +216,14 @@ class VideoTest {
         val flow = tmp.resolve("abrir_app.yaml").also { it.writeText("appId: com.empresa.app\n---\n- launchApp\n") }
         val recorder = FakeRecorder()
         val session = VideoSession(recorder, FlowFile(flow, FlowHeader(appId = "com.empresa.app")), "com.empresa.app")
-        val startUrl = Regex("http://127\\.0\\.0\\.1:\\d+/start\\?token=[0-9a-f]+").find(session.wrapper.readText())!!.value
+        val startUrl = Regex("http://127\\.0\\.0\\.1:\\d+/start\\?token=[0-9a-f]+").find(session.wrapper!!.readText())!!.value
 
         assertEquals(403, status(startUrl.substringBefore("?token=") + "?token=otro"))
         assertEquals(200, status(startUrl))
         assertEquals(listOf("start"), recorder.calls)
 
         session.close()
-        assertFalse(session.wrapper.exists())
+        assertFalse(session.wrapper!!.exists())
     }
 
     private fun status(url: String): Int {
@@ -342,7 +343,7 @@ class VideoTest {
         VideoSession(FakeRecorder(), FlowFile(flow, FlowHeader()), "com.empresa.app").use { session ->
             assertFalse(stale.exists())
             assertEquals("de otra corrida en marcha", other.readText())
-            assertEquals(".testigo-video-${ProcessHandle.current().pid()}-abrir_app.yaml", session.wrapper.fileName.toString())
+            assertEquals(".testigo-video-${ProcessHandle.current().pid()}-abrir_app.yaml", session.wrapper!!.fileName.toString())
         }
         assertTrue(other.exists())
     }

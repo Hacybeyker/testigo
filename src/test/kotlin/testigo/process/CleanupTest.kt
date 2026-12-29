@@ -74,11 +74,11 @@ class CleanupTest {
         Cleanup.runAll()
         val flow = tmp.resolve("flows").createDirectories().resolve("home.yaml").also { it.writeText("appId: com.empresa.app\n---\n- launchApp\n") }
         val session = VideoSession(IdleRecorder(), FlowFile(flow, FlowHeader(appId = "com.empresa.app")), "com.empresa.app")
-        assertTrue(session.wrapper.exists())
+        assertTrue(session.wrapper!!.exists())
 
         Cleanup.runAll()
 
-        assertFalse(session.wrapper.exists(), "Ctrl+C a mitad del flow")
+        assertFalse(session.wrapper!!.exists(), "Ctrl+C a mitad del flow")
     }
 
     @Test
