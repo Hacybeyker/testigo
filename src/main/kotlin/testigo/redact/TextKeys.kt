@@ -363,16 +363,24 @@ internal object TextKeys {
             return e
         }
 
-        /** Un paréntesis al empezar es parte del valor: si no cierra en su línea o en su string, el valor sigue como uno suelto. */
+        /**
+         * El cierre del paréntesis con el que empieza el valor, sin contar los que van entre comillas. Si no cierra en su string o
+         * en su línea, no se sabe dónde termina el valor: es todo lo que queda.
+         */
         private fun parenthesisEnd(from: Int): Int {
             var depth = 0
             var i = from
-            while (i < text.length && text[i] != '\n' && text[i] != '\r' && !closesString(i)) {
-                if (text[i] == '(') depth++
-                if (text[i] == ')' && --depth == 0) return i + 1
-                i++
+            var opened: Mark? = null
+            while (i < text.length && text[i] != '\n' && text[i] != '\r') {
+                val mark = markAt(i)?.takeIf { it.quote != "'" }
+                val quote = i + (mark?.slashes ?: 0)
+                if (closesString(quote)) return quote
+                if (mark != null) opened = if (opened == null) mark else opened.takeIf { it != mark }
+                if (opened == null && text[i] == '(') depth++
+                if (opened == null && text[i] == ')' && --depth == 0) return i + 1
+                i += mark?.text?.length ?: 1
             }
-            return from + 1
+            return if (i < text.length) maxOf(i, blockEnd(from)) else i
         }
 
         /**
