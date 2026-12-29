@@ -6,23 +6,26 @@ package testigo.setup
  * `checksums_sha256.txt` que publica el mismo release.
  */
 object MaestroRelease {
-    const val DEFAULT_VERSION = "2.11.0"
+    const val DEFAULT_VERSION = "2.14.0"
 
     /** Lo que hace falta en el disco para maestro.zip y lo que trae. */
-    const val DISK = 700L
+    const val DISK = 800L
+
+    private class Pinned(val sha256: String, val size: String)
 
     private val PINNED = mapOf(
-        "2.11.0" to "5384593cb4e7a106489e75a821d157dd43f4e438df6bc308b72e82c685e1283a",
+        "2.14.0" to Pinned("8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500", "350 MB"),
+        "2.11.0" to Pinned("5384593cb4e7a106489e75a821d157dd43f4e438df6bc308b72e82c685e1283a", "315 MB"),
     )
 
     fun zipUrl(version: String) = "https://github.com/mobile-dev-inc/maestro/releases/download/cli-$version/maestro.zip"
 
     fun checksumsUrl(version: String) = "https://github.com/mobile-dev-inc/maestro/releases/download/cli-$version/checksums_sha256.txt"
 
-    fun pinnedSha256(version: String): String? = PINNED[version]
+    fun pinnedSha256(version: String): String? = PINNED[version]?.sha256
 
     /** Lo que pesa maestro.zip, o null: el de otra versión no se sabe hasta descargarlo. */
-    fun size(version: String): String? = "315 MB".takeIf { version == DEFAULT_VERSION }
+    fun size(version: String): String? = PINNED[version]?.size
 
     /** La línea `<sha256>  maestro.zip` de `checksums_sha256.txt`. */
     fun sha256From(checksums: String): String? =

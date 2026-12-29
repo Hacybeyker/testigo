@@ -14,6 +14,7 @@ import testigo.network.NetworkCall
 import testigo.network.StepNetwork
 import testigo.policy.FlowLinter
 import testigo.policy.YamlDocuments
+import testigo.setup.MaestroRelease
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -60,6 +61,16 @@ class DocsTest {
             val versions = Regex("""build/distributions/testigo-(\S+?)\.tar\.gz""").findAll(Path.of(doc).readText()).map { it.groupValues[1] }.toSet()
 
             assertEquals(setOf(BuildInfo.VERSION), versions, "$doc: el archivo que deja ./gradlew build es testigo-${BuildInfo.VERSION}.tar.gz")
+        }
+    }
+
+    @Test
+    fun `los ejemplos que se copian fijan la version de Maestro por defecto`() {
+        val pinned = Regex("""(?:MAESTRO_VERSION=|^\s*(?:maestro: \{ )?version: ")(\d+\.\d+\.\d+)""", RegexOption.MULTILINE)
+        for (doc in listOf("docs/USO.md", "docs/GUIA.md", "examples/demo-suite/testigo.yaml")) {
+            val versions = pinned.findAll(Path.of(doc).readText()).map { it.groupValues[1] }.toSet()
+
+            assertEquals(setOf(MaestroRelease.DEFAULT_VERSION), versions, doc)
         }
     }
 

@@ -20,7 +20,7 @@ Necesitas tres cosas. Si falta alguna, pregúntala antes de seguir:
 
 Luego:
 
-- Si `maestro.version` no es `2.11.0`, avisa: las referencias están verificadas en 2.11.0. Antes de usar un comando o campo que no esté en [references/maestro.md](references/maestro.md), confírmalo con `check-syntax`.
+- Si `maestro.version` no es `2.14.0` ni `2.11.0`, avisa: las referencias están verificadas en esas dos. Antes de usar un comando o campo que no esté en [references/maestro.md](references/maestro.md), confírmalo con `check-syntax`.
 - Lee `app-map.yaml` si existe; si no, la fase 1 lo crea. En proyectos grandes, lee solo el índice y los módulos del caso.
 - Si no puedes ejecutar comandos en la máquina del dev (sin `adb` o sin el dispositivo), dale los comandos **de a uno**, espera su salida y sigue. Nunca le pases varios pasos juntos.
 
@@ -131,7 +131,7 @@ Al terminar, deja en la suite y resume en la respuesta:
 
 ## Referencias
 
-- [references/maestro.md](references/maestro.md): comandos, selectores y cómo compara Maestro, verificado en 2.11.0.
+- [references/maestro.md](references/maestro.md): comandos, selectores y cómo compara Maestro, verificado en 2.11.0 y 2.14.0.
 - [references/android.md](references/android.md): cómo leer un proyecto Android para sacar selectores: módulos, XML, Compose, navegación, strings y flavors.
 - [references/sin-ids.md](references/sin-ids.md): apps sin ids o con pocos: cómo detectarlo, cómo seleccionar por texto (también sobre vistas propias con nodos virtuales de accesibilidad) y cómo priorizar los huecos.
 - [references/testigo.md](references/testigo.md): forma, política, variables, descubrimiento de flows, códigos de salida y cómo leer la evidencia.

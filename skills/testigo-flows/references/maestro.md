@@ -1,6 +1,6 @@
 # Maestro: lo que necesitas para escribir flows
 
-Verificado contra el CLI de Maestro 2.11.0 (sus clases, no solo la documentación). Si la suite usa otra versión, confirma con `check-syntax` cualquier cosa que no esté aquí.
+Verificado contra el CLI de Maestro 2.11.0 y 2.14.0 (sus clases, no solo la documentación): aceptan los mismos comandos y campos. Si la suite usa otra versión, confirma con `check-syntax` cualquier cosa que no esté aquí.
 
 ## Forma de un archivo
 
@@ -98,7 +98,7 @@ Opciones de los taps: `retryTapIfNoChange`, `waitUntilVisible`, `repeat`, `delay
 - takeScreenshot: paso-final
 ```
 
-- `takeScreenshot` guarda `<nombre>.png` dentro de la carpeta de la corrida. Acepta un nombre (`pantalla_final`) o una subcarpeta (`antes/paso1`), **no** `..` ni una ruta absoluta: Maestro falla con «resolves outside this run's takeScreenshot output folder» (verificado en 2.11.0). `testigo` siempre pasa `--test-output-dir`, así que las capturas quedan solas en la evidencia, en `<flow>/maestro/<flow>/takeScreenshot/`: no hay que copiarlas. Con `maestro-local.sh test` a mano, sin `--test-output-dir`, caen en `~/.maestro/tests/<fecha>/`. Maestro agrega solo una captura (`screenshots/`) cuando un paso falla.
+- `takeScreenshot` guarda `<nombre>.png` dentro de la carpeta de la corrida. Acepta un nombre (`pantalla_final`) o una subcarpeta (`antes/paso1`), **no** `..` ni una ruta absoluta: Maestro falla con «resolves outside this run's takeScreenshot output folder» (verificado en 2.11.0 y 2.14.0). `testigo` siempre pasa `--test-output-dir`, así que las capturas quedan solas en la evidencia, en `<flow>/maestro/<flow>/takeScreenshot/`: no hay que copiarlas. Con `maestro-local.sh test` a mano, sin `--test-output-dir`, caen en `~/.maestro/tests/<fecha>/`. Maestro agrega solo una captura (`screenshots/`) cuando un paso falla.
 - `copyTextFrom` copia el texto visible; si no hay, el hint; si no, el content description.
 - `when` acepta `visible`, `notVisible`, `true` (expresión JS) y `platform`.
 - Las rutas de `runFlow` y `runScript` son relativas al archivo que las llama, y deben ser literales: testigo bloquea las dinámicas.

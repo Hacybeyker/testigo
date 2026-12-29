@@ -2,7 +2,7 @@
 version: 1
 
 # La versión de Maestro del equipo: doctor avisa si la instalada es otra.
-maestro: { version: "2.11.0" }
+maestro: { version: "2.14.0" }
 
 app:
   artifact: build/app-qa-debug.apk   # .apk o .aab, relativo a este archivo

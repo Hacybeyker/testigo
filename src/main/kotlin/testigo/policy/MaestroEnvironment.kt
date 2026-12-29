@@ -3,6 +3,7 @@ package testigo.policy
 /**
  * Entorno que el runner fija en cada proceso de Maestro, sin depender del shell del dev.
  * Comprobado con un firewall de salida (LuLu) sobre Maestro 2.11.0: con estas variables, Maestro no sale de la máquina.
+ * En 2.14.0, con un proxy que anota cada intento: sin ellas busca github.com y PostHog; con ellas, nada.
  */
 object MaestroEnvironment {
     val REQUIRED: Map<String, String> = linkedMapOf(

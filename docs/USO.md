@@ -151,7 +151,7 @@ Termina con código 0 si `testigo` tiene lo que necesita y con 2 si algo falta o
 | Archivo | Desde | SHA-256 |
 | --- | --- | --- |
 | JDK Temurin 21 | `github.com/adoptium/temurin21-binaries` | Fijado en `bin/testigo`, por sistema y arquitectura. |
-| `maestro.zip` | `github.com/mobile-dev-inc/maestro/releases/download/cli-<versión>/` | Fijado para la 2.11.0; otra versión, el `checksums_sha256.txt` del mismo release. Sin él, no instala. |
+| `maestro.zip` | `github.com/mobile-dev-inc/maestro/releases/download/cli-<versión>/` | Fijado para la 2.14.0 y la 2.11.0; otra versión, el `checksums_sha256.txt` del mismo release. Sin él, no instala. |
 | Command-line tools | `dl.google.com/android/repository/` (build 15859902) | Fijado, el que publica developer.android.com. |
 | Platform-Tools, Build-Tools | `dl.google.com`, con `sdkmanager` | Lo verifica `sdkmanager`. |
 
@@ -195,7 +195,7 @@ testigo init --app ../MiApp/app/build/outputs/apk/debug/app-debug.apk --network 
 
 | Archivo | Contenido |
 | --- | --- |
-| `testigo.yaml` | Las claves que más se cambian, con su valor por defecto y un comentario por línea; `app.artifact`, `network.capture` y `maestro.version` (la instalada o la 2.11.0) según lo que encontró. |
+| `testigo.yaml` | Las claves que más se cambian, con su valor por defecto y un comentario por línea; `app.artifact`, `network.capture` y `maestro.version` (la instalada o la 2.14.0) según lo que encontró. |
 | `flows/demo/abrir_app.yaml` | `launchApp` y `waitForAnimationToEnd`, con el `appId` del build. Solo si no hay ningún flow que `testigo run` ejecute; con un `testigo.yaml` que ya existe, va en su carpeta de `flows`. |
 | `.env.testigo` | Un ejemplo comentado, sin variables. |
 | `.gitignore` | `.env.testigo` y `evidence/`, agregados al final si ya había uno. |
@@ -250,8 +250,8 @@ testigo doctor · revisa la máquina, el dispositivo y la app sin instalar ni ca
 Herramientas
   ✔ testigo     0.5.0 · instalado con install.sh · ~/.testigo/cli/0.5.0
   ✔ Java        21.0.8 · JAVA_HOME · /Applications/Android Studio.app/Contents/jbr/Contents/Home
-  ✔ Maestro     2.11.0 · ~/.maestro/bin/maestro
-  ! Fijada      testigo.yaml fija 2.10.0, pero tienes 2.11.0
+  ✔ Maestro     2.14.0 · ~/.maestro/bin/maestro
+  ! Fijada      testigo.yaml fija 2.11.0, pero tienes 2.14.0
                 → Instala esa versión con testigo setup desde esta carpeta o, si el equipo ya cambió de versión, actualiza maestro.version.
   ✔ adb         36.0.0 · ~/Library/Android/sdk/platform-tools/adb
   ✔ aapt2       build-tools 36.1.0 · ~/Library/Android/sdk/build-tools/36.1.0/aapt2
@@ -316,7 +316,7 @@ app:
 flows: flows/                    # carpeta o archivo de flows
 
 maestro:
-  version: "2.11.0"              # versión fijada del equipo; el preflight avisa si la instalada difiere
+  version: "2.14.0"              # versión fijada del equipo; el preflight avisa si la instalada difiere
 
 defaults:
   profile: dev                   # perfil cuando no se pasa --profile

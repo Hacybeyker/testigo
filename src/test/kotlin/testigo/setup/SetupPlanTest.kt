@@ -105,7 +105,7 @@ class SetupPlanTest {
         val actions = SetupPlan.actions(state)
         assertEquals(listOf("Maestro", "Android SDK", "Debug key", "Terminal"), actions.map { it.name })
         val maestro = actions[0] as SetupAction.InstallMaestro
-        assertEquals("2.11.0" to home.resolve(".maestro"), maestro.version to maestro.dir)
+        assertEquals("2.14.0" to home.resolve(".maestro"), maestro.version to maestro.dir)
         val android = actions[1] as SetupAction.InstallAndroidSdk
         assertEquals(sdk, android.root)
         assertEquals(listOf("platform-tools", "build-tools;36.0.0"), android.packages)

@@ -72,15 +72,15 @@ class SetupFlowTest {
             inspect = {
                 Machine.inspect(
                     env = env + extra, osName = "Mac OS X", arch = "aarch64", home = home, javaVersion = "21.0.12.1", javaHomeProperty = jdk,
-                    appHome = tmp.resolve("testigo-0.1.0"), maestroVersion = { "2.11.0" }, tools = { _, _ -> CommandResult(0, "", "") },
+                    appHome = tmp.resolve("testigo-0.1.0"), maestroVersion = { "2.14.0" }, tools = { _, _ -> CommandResult(0, "", "") },
                     wantedError = wantedError,
                 )
             },
             asker = asker,
             out = { output += it },
-            fetcher = FakeFetcher(mapOf("cli-2.11.0/maestro.zip" to maestro, download.fileName to tools)),
+            fetcher = FakeFetcher(mapOf("cli-2.14.0/maestro.zip" to maestro, download.fileName to tools)),
             shell = shell,
-            maestroVersion = { "2.11.0" },
+            maestroVersion = { "2.14.0" },
         )
     }
 
@@ -91,7 +91,7 @@ class SetupFlowTest {
         assertEquals(ExitCode.ENVIRONMENT, code)
         val text = output.joinToString("\n")
         assertTrue("Pendiente:" in text, text)
-        assertTrue("  · Maestro: 2.11.0 · descarga 315 MB de github.com a ~/.maestro" in text, text)
+        assertTrue("  · Maestro: 2.14.0 · descarga 350 MB de github.com a ~/.maestro" in text, text)
         assertFalse(home.resolve(".maestro").exists() || home.resolve(".zshrc").exists() || home.resolve(".testigo/env.sh").exists())
     }
 

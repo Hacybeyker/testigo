@@ -143,7 +143,7 @@ Esta máquina
   ! Terminal    falta JAVA_HOME, MAESTRO_*, maestro en el PATH, testigo en el PATH
 
 Qué hago en esta máquina
-❯ ✓ Maestro       2.11.0 · descarga 315 MB de github.com a ~/.maestro
+❯ ✓ Maestro       2.14.0 · descarga 350 MB de github.com a ~/.maestro
   ✓ Android SDK   build-tools 36.0.0 (aapt2) en ~/Library/Android/sdk, con el sdkmanager del SDK
   ✓ Debug key     crea ~/.android/debug.keystore para instalar AABs; local, no descarga nada
   ✓ Terminal      escribe ~/.testigo/env.sh y una línea en ~/.zshrc · JAVA_HOME, MAESTRO_*, …
@@ -159,7 +159,7 @@ Qué revisa y qué hace con cada cosa:
 | Qué | Si falta |
 | --- | --- |
 | **Java 17 o más** | Usa el que encuentre: el de `JAVA_HOME`, el del PATH, uno registrado en macOS, el de Android Studio, o los de Homebrew, SDKMAN e IntelliJ. Si no hay ninguno, `bin/testigo` ofrece descargar Java 21 (Eclipse Temurin, unos 200 MB) en `~/.testigo/jdk` antes de empezar. |
-| **Maestro** | Descarga del release oficial de GitHub la versión del `testigo.yaml` de la carpeta actual (o la 2.11.0) y la deja en `~/.maestro`, igual que su instalador. Si ya tienes Maestro, solo lo cambia si `testigo.yaml` fija otra versión y está en `~/.maestro` (o en `MAESTRO_DIR`), aunque lo haya puesto su instalador oficial. El de Homebrew no lo toca. |
+| **Maestro** | Descarga del release oficial de GitHub la versión del `testigo.yaml` de la carpeta actual (o la 2.14.0) y la deja en `~/.maestro`, igual que su instalador. Si ya tienes Maestro, solo lo cambia si `testigo.yaml` fija otra versión y está en `~/.maestro` (o en `MAESTRO_DIR`), aunque lo haya puesto su instalador oficial. El de Homebrew no lo toca. |
 | **Android SDK**: Platform-Tools (`adb`) y Build-Tools (`aapt2`) | Si tienes el SDK de Android Studio, agrega solo lo que falta con su `sdkmanager`. Si no hay SDK, descarga las command-line tools de Google en `~/Library/Android/sdk` (en Linux, `~/Android/Sdk`) y con ellas instala lo demás. |
 | **Debug key** (`~/.android/debug.keystore`) | La crea con `keytool`, igual que Android Studio. Con ella se firman los APKs que salen de un AAB. |
 | **Terminal** | Escribe `~/.testigo/env.sh` con `JAVA_HOME`, `ANDROID_HOME`, las variables `MAESTRO_*` que dejan a Maestro sin analytics, y las carpetas de `testigo`, `maestro` y `adb` en el PATH (para `testigo`, `~/.testigo/cli/current/bin`, que sigue a cada actualización). Agrega al final de `~/.zshrc` una línea que lo carga, y antes guarda una copia del original en `~/.zshrc.testigo-backup`. |
@@ -171,7 +171,7 @@ Qué revisa y qué hace con cada cosa:
 | Herramienta | Desde | SHA-256 |
 | --- | --- | --- |
 | Java 21 (Eclipse Temurin 21.0.13.1) | `github.com/adoptium/temurin21-binaries` | Fijado en `bin/testigo`. |
-| Maestro | `github.com/mobile-dev-inc/maestro/releases` | Fijado en `testigo` para la 2.11.0; para otra versión, el `checksums_sha256.txt` del mismo release. |
+| Maestro | `github.com/mobile-dev-inc/maestro/releases` | Fijado en `testigo` para la 2.14.0 y la 2.11.0; para otra versión, el `checksums_sha256.txt` del mismo release. |
 | Android SDK command-line tools | `dl.google.com/android/repository` | Fijado en `testigo`, el que publica developer.android.com. |
 | Platform-Tools y Build-Tools | `dl.google.com`, con `sdkmanager` | Lo verifica `sdkmanager`. |
 
@@ -206,7 +206,7 @@ Si prefieres no usar `testigo setup`:
 
 ```bash
 # Maestro, con su instalador oficial y la versión del equipo:
-export MAESTRO_VERSION=2.11.0; curl -Ls "https://get.maestro.mobile.dev" | bash
+export MAESTRO_VERSION=2.14.0; curl -Ls "https://get.maestro.mobile.dev" | bash
 ```
 
 El Android SDK, con Android Studio: en *Tools › SDK Manager › SDK Tools*, marca **Android SDK Platform-Tools** y **Android SDK Build-Tools**. Luego agrega esto al final de `~/.zshrc` y abre una terminal nueva:
@@ -385,7 +385,7 @@ app:
 flows: flows/                     # la carpeta de los flows de Maestro
 
 maestro:
-  version: "2.11.0"               # la del equipo: testigo doctor avisa si la instalada es otra
+  version: "2.14.0"               # la del equipo: testigo doctor avisa si la instalada es otra
 
 defaults:
   profile: dev                    # qué capturar sin flags: smoke, dev o evidencia
@@ -491,8 +491,8 @@ testigo doctor
 Herramientas
   ✔ testigo     0.5.0 · instalado con install.sh · ~/.testigo/cli/0.5.0
   ✔ Java        21.0.8 · JAVA_HOME · …
-  ✔ Maestro     2.11.0 · ~/.maestro/bin/maestro
-  ✔ Fijada      2.11.0, la de testigo.yaml
+  ✔ Maestro     2.14.0 · ~/.maestro/bin/maestro
+  ✔ Fijada      2.14.0, la de testigo.yaml
   ✔ adb         36.0.0 · ~/Library/Android/sdk/platform-tools/adb
   ✔ aapt2       build-tools 36.1.0 · …
   ✔ bundletool  1.18.3 · ~/.testigo/cli/0.5.0/tools/…

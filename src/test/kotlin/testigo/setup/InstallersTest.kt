@@ -200,6 +200,14 @@ class InstallersTest {
     }
 
     @Test
+    fun `la versión por defecto y la 2_11_0 tienen su SHA-256 y su tamaño fijados`() {
+        assertEquals("8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500", MaestroRelease.pinnedSha256(MaestroRelease.DEFAULT_VERSION))
+        assertEquals("350 MB", MaestroRelease.size(MaestroRelease.DEFAULT_VERSION))
+        assertEquals("5384593cb4e7a106489e75a821d157dd43f4e438df6bc308b72e82c685e1283a", MaestroRelease.pinnedSha256("2.11.0"), "la usan las suites que ya la fijan")
+        assertEquals("315 MB", MaestroRelease.size("2.11.0"))
+    }
+
+    @Test
     fun `otra versión usa el checksums del release, y sin él no instala`() {
         val checksums = "29b675e10cc12080e445e9bfb2e2b4e4dfb9c0f2e30d5884120d258b5e1cd991  maestro.zip\n"
         assertEquals("29b675e10cc12080e445e9bfb2e2b4e4dfb9c0f2e30d5884120d258b5e1cd991", MaestroRelease.sha256From(checksums))
