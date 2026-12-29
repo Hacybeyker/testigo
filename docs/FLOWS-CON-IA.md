@@ -73,11 +73,13 @@ mi-suite/
 Para limitar lo que ve:
 
 - **`privacy` en `app-map.yaml`:** `code-only` (no lee la pantalla), `masked` (lee la pantalla con los textos ocultos) o `hierarchy` (completa).
-- **Credenciales:** la skill nunca abre `.env.testigo`; usa solo los nombres de las variables. Para impedirlo del todo, agrega en la suite un `.claude/settings.json`:
+- **Credenciales:** la skill nunca abre `.env.testigo`; usa solo los nombres de las variables. Para que Claude Code tampoco pueda abrirlo con su herramienta de lectura, agrega en la suite un `.claude/settings.json`:
 
   ```json
   { "permissions": { "deny": ["Read(./.env.testigo)"] } }
   ```
+
+  Esa regla no alcanza a un comando de la terminal que recorra la carpeta (`grep -r`) ni a un script que lo abra: revisa los comandos antes de aprobarlos, o guarda las claves en otra carpeta y pásalas con `--env-file`.
 
 - **Evidencia:** lee `summary.md` y, de la red y el logcat, solo líneas filtradas (método, código y ruta; errores), nunca los cuerpos.
 
