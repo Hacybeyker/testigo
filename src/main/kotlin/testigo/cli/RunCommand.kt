@@ -292,8 +292,14 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
         warnings.forEach { echo("  ! $it") }
 
         echo("\nFlows")
+        val stale = StaleMaestro.of(
+            TestigoHome.dir().resolve("run"),
+            preflight.device.serial,
+            deleteVideo = { ScreenRecorder.deleteLeftover(preflight.adb, preflight.device.serial, ProcessCommandRunner(), it) },
+            restorePointer = { ScreenRecorder.restorePointer(preflight.adb, preflight.device.serial, ProcessCommandRunner(), it) },
+        )
         val recorder: ((String) -> Recorder)? = if (plan.record.value) {
-            { serial -> ScreenRecorder(preflight.adb, serial, plan.videoBitrate.value, ProcessCommandRunner()) }
+            { serial -> ScreenRecorder(preflight.adb, serial, plan.videoBitrate.value, ProcessCommandRunner(), rememberPointer = stale::pointer) }
         } else {
             null
         }
@@ -372,9 +378,7 @@ class RunCommand(private val asker: (Terminal) -> Asker? = MordantAsker::open) :
             terminalEnv = terminalEnv,
             keepRaw = plan.keepRaw.value,
             timeout = plan.flowTimeout.value.seconds,
-            stale = StaleMaestro.of(TestigoHome.dir().resolve("run"), preflight.device.serial) { remote ->
-                ScreenRecorder.deleteLeftover(preflight.adb, preflight.device.serial, ProcessCommandRunner(), remote)
-            },
+            stale = stale,
             space = place::problem,
             staleLogs = { logCapture(preflight.device.serial).closeStale() },
             guard = AdbDeviceGuard(Adb(preflight.adb, ProcessCommandRunner()), preflight.device.serial, preflight.app.packageName, preflight.device.sdk, preflight.device.user),

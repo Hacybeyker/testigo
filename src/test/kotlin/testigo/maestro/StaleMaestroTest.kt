@@ -90,6 +90,28 @@ class StaleMaestroTest {
     }
 
     @Test
+    fun `deja la barra del puntero como la habia encontrado una corrida que murio al final de un video`() {
+        val restored = mutableListOf<String>()
+        fun state(answers: Boolean = true) = StaleMaestro.of(tmp, "emulator-5554", home = tmp, restorePointer = { restored += it; answers })
+        state().pointer("0")
+        val file = folder.listDirectoryEntries().single()
+
+        assertEquals(emptyList<String>(), state().close().notes)
+        assertEquals(emptyList<String>(), restored, "la de una corrida en marcha no se toca")
+
+        val dead = ProcessBuilder("true").start().also { it.waitFor() }.pid()
+        file.writeText(file.readText().replace(Regex("owner=\\d+"), "owner=$dead"))
+        assertTrue("Ubicación del puntero" in state(answers = false).close().notes.single())
+        assertEquals(emptyList<String>(), state().close().notes)
+        assertEquals(listOf("0", "0"), restored)
+        assertEquals(emptyList<Path>(), folder.listDirectoryEntries())
+
+        state().pointer("1")
+        state().pointer(null)
+        assertEquals(emptyList<Path>(), folder.listDirectoryEntries())
+    }
+
+    @Test
     fun `no toca el de una corrida en marcha`() {
         state.record(orphan.toHandle(), tmp.resolve("testigo-maestro-123").createDirectories())
 

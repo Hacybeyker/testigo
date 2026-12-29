@@ -2,11 +2,13 @@ package testigo.video
 
 import testigo.TestigoException
 import testigo.process.Cleanup
+import testigo.process.CommandResult
 import testigo.process.CommandRunner
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -57,9 +59,14 @@ class ScreenRecorder(
     private val tail: Duration = 1.seconds,
     /** Lo que se espera después de los cuadros de relleno, para que el encoder los procese. */
     private val settle: Duration = 500.milliseconds,
-    private val startProcess: (List<String>) -> Process = { command ->
-        ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
-    },
+    /** Lo que tarda screenrecord en cerrar el .mp4 cuando lo corta que se fue su adb: nadie avisa que terminó. */
+    private val finishing: Duration = 1.seconds,
+    /** Lo que se espera a que screenrecord empiece. */
+    private val startLimit: Duration = 5.seconds,
+    /** Recibe si la barra del puntero estaba encendida (`1` o `0`) antes de tocarla, y null cuando ya quedó como estaba. */
+    private val rememberPointer: (String?) -> Unit = {},
+    /** Su salida se lee solo cuando ya terminó: screenrecord escribe únicamente si falla. */
+    private val startProcess: (List<String>) -> Process = { command -> ProcessBuilder(command).redirectErrorStream(true).start() },
 ) : Recorder {
     private val remoteBase = "$REMOTE_PREFIX${UUID.randomUUID().toString().take(8)}"
     private val lock = Any()
@@ -90,7 +97,16 @@ class ScreenRecorder(
             stop(flush = false)
             deleteFromDevice(synchronized(lock) { segments.toList() })
         }
-        waitUntilRecording(first)
+        try {
+            waitUntilRecording(first)
+        } catch (e: TestigoException) {
+            // Si no, podría seguir grabando sin que nadie la pare ni la borre.
+            val _ = runCatching {
+                stop(flush = false)
+                if (deleteFromDevice(listOf(first))) Cleanup.unregister(this)
+            }
+            throw e
+        }
         watcher = thread(isDaemon = true, name = "testigo-screenrecord") { keepRecording() }
     }
 
@@ -106,9 +122,17 @@ class ScreenRecorder(
         } ?: return
         // Al cerrarse testigo no hay tiempo para eso.
         if (flush && !Cleanup.closing && process.isAlive) flushLastFrames()
-        // SIGINT: screenrecord cierra el .mp4 bien. Matar el proceso de adb lo dejaría corrupto.
-        runner.run(listOf(adb.toString(), "-s", serial, "shell", "pkill", "-INT", "screenrecord"), 15.seconds)
-        if (!process.waitFor(15, TimeUnit.SECONDS)) process.destroyForcibly()
+        val cut = !process.isAlive
+        // SIGINT: screenrecord cierra el .mp4 bien. Solo a la de esta grabación: puede haber otra, de quien usa el dispositivo.
+        val asked = runCatching { runner.run(listOf(adb.toString(), "-s", serial, "shell", interrupt(remoteBase)), 15.seconds).ok }.getOrDefault(false)
+        val ended = process.waitFor(if (asked) 15 else 1, TimeUnit.SECONDS)
+        if (!ended) {
+            // Al irse su adb, el dispositivo le manda SIGHUP a screenrecord, que también cierra el .mp4.
+            process.destroy()
+            if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly()
+            problems("al video le puede faltar el final: screenrecord no contestó cuando se le pidió parar")
+        }
+        if (!ended || cut && Cleanup.closing) sleep(finishing)
         watcher?.join(5_000)
     }
 
@@ -125,7 +149,12 @@ class ScreenRecorder(
             } catch (_: TestigoException) {
                 false
             }
-            if (copied) pulled += remote else missing += "no se pudo traer ${local.fileName}" to remote
+            if (copied) {
+                pulled += remote
+            } else {
+                missing += "no se pudo traer ${local.fileName}" to remote
+                val _ = runCatching { local.deleteIfExists() }
+            }
             local.takeIf { copied }
         }
         val deleted = runCatching { deleteFromDevice(pulled) }.getOrDefault(false)
@@ -151,18 +180,26 @@ class ScreenRecorder(
      */
     private fun flushLastFrames() {
         sleep(tail)
-        try {
-            val shell = listOf(adb.toString(), "-s", serial, "shell")
-            val original = if (runner.run(shell + listOf("settings", "get", "system", POINTER_LOCATION), 10.seconds).stdout.trim() == "1") "1" else "0"
-            val other = if (original == "1") "0" else "1"
-            Cleanup.register(pointerKey) { runner.run(shell + listOf("settings", "put", "system", POINTER_LOCATION, original), 10.seconds) }
-            val toggles = List(FLUSH_CYCLES) {
-                "settings put system $POINTER_LOCATION $other; sleep $FLUSH_GAP; settings put system $POINTER_LOCATION $original; sleep $FLUSH_GAP"
-            }.joinToString("; ")
-            runner.run(shell + toggles, 20.seconds)
+        fun shell(command: String, timeout: Duration) =
+            runCatching { runner.run(listOf(adb.toString(), "-s", serial, "shell", command), timeout) }.getOrNull()?.takeIf { it.ok }
+        // Sin saber cómo estaba no se toca: el video puede perder lo último, y no es motivo para fallar la corrida.
+        val original = shell("settings get system $POINTER_LOCATION", 10.seconds)?.let(::pointer) ?: return
+        val other = if (original == "1") "0" else "1"
+        rememberPointer(original)
+        Cleanup.register(pointerKey) { if (restorePointer(adb, serial, runner, original)) rememberPointer(null) }
+        val toggles = List(FLUSH_CYCLES) {
+            "settings put system $POINTER_LOCATION $other; sleep $FLUSH_GAP; settings put system $POINTER_LOCATION $original; sleep $FLUSH_GAP"
+        }.joinToString("; ")
+        // Si adb se corta a la mitad, la barra se queda como haya caído: solo se olvida cuando se leyó que está como estaba.
+        val left = shell("$toggles; settings get system $POINTER_LOCATION", 20.seconds)?.let(::pointer)
+        if (left == original || restorePointer(adb, serial, runner, original)) {
             Cleanup.unregister(pointerKey)
-        } catch (e: Exception) {
-            // Sin cuadros de relleno, el video puede perder lo último; no es motivo para fallar la corrida.
+            rememberPointer(null)
+        } else if (!Cleanup.closing) {
+            problems(
+                "la barra «Ubicación del puntero» puede haber quedado ${if (other == "1") "encendida" else "apagada"} en el dispositivo; " +
+                    "se cambia en las opciones de desarrollador",
+            )
         }
         sleep(settle)
     }
@@ -191,7 +228,7 @@ class ScreenRecorder(
                 if (stopping) return
                 // Si screenrecord terminó enseguida, no es el límite de tiempo sino un error: no se reintenta.
                 if (System.nanoTime() - startedAt < minSegment.inWholeNanoseconds) {
-                    problems("el video está incompleto: screenrecord dejó de grabar antes de que terminara el flow")
+                    problems("el video está incompleto: screenrecord dejó de grabar antes de que terminara el flow${said(process)}")
                     return
                 }
                 launchSegment()
@@ -217,13 +254,25 @@ class ScreenRecorder(
 
     /** screenrecord crea el archivo apenas empieza a grabar: se espera a que exista. */
     private fun waitUntilRecording(remote: String) {
-        repeat(50) {
-            val process = synchronized(lock) { current }
-            if (process == null || !process.isAlive) throw TestigoException("screenrecord terminó antes de empezar a grabar.")
-            if (runner.run(listOf(adb.toString(), "-s", serial, "shell", "ls", remote), 5.seconds).ok) return
+        val process = synchronized(lock) { current } ?: return
+        val deadline = System.nanoTime() + startLimit.inWholeNanoseconds
+        var answered = false
+        do {
+            if (!process.isAlive) throw TestigoException("screenrecord terminó antes de empezar a grabar${said(process)}.")
+            val listed = runCatching { runner.run(listOf(adb.toString(), "-s", serial, "shell", "ls", remote), startLimit) }.getOrNull()
+            if (listed?.ok == true) return
+            if (listed != null) answered = true
             Thread.sleep(100)
-        }
-        throw TestigoException("screenrecord no empezó a grabar en 5 s.")
+        } while (System.nanoTime() < deadline)
+        // Con el dispositivo lento no se llega a saber, pero lo más probable es que esté grabando: si no, lo dirá al traerlo.
+        if (answered) throw TestigoException("screenrecord no empezó a grabar en ${startLimit.inWholeSeconds} s.")
+    }
+
+    /** Lo último que dijo un screenrecord que ya terminó, para sumarlo a un mensaje: ` (No space left on device)`. */
+    private fun said(process: Process): String {
+        if (process.isAlive) return ""
+        val last = runCatching { process.inputStream.bufferedReader().readText() }.getOrDefault("").lines().lastOrNull { it.isNotBlank() }
+        return last?.let { " (${it.trim()})" } ?: ""
     }
 
     companion object {
@@ -236,15 +285,33 @@ class ScreenRecorder(
         private const val REMOTE_PREFIX = "/sdcard/testigo-video-"
         private const val POINTER_LOCATION = "pointer_location"
 
+        /** Lo que contesta `settings get`: sin haberlo tocado nunca, dice `null`. */
+        private fun pointer(answer: CommandResult): String = if (answer.stdout.trim() == "1") "1" else "0"
+
+        /** Deja la barra del puntero en [value]. false si no se pudo comprobar que quedó así. */
+        fun restorePointer(adb: Path, serial: String, runner: CommandRunner, value: String): Boolean {
+            if (value != "0" && value != "1") return true
+            val command = "settings put system $POINTER_LOCATION $value; settings get system $POINTER_LOCATION"
+            repeat(3) { attempt ->
+                if (attempt > 0) Thread.sleep(300)
+                val answer = runCatching { runner.run(listOf(adb.toString(), "-s", serial, "shell", command), 10.seconds) }.getOrNull()
+                if (answer?.ok == true && pointer(answer) == value) return true
+            }
+            return false
+        }
+
+        /** `pkill -f` mira también el comando del shell que lo ejecuta: por eso el corchete. */
+        private fun interrupt(remote: String) = "pkill -INT -f '[t]estigo-video-${remote.removePrefix(REMOTE_PREFIX)}'"
+
         /**
          * Termina y borra la grabación [remote] de una corrida que murió sin hacerlo. false si no quedaba nada o si no es un nombre
-         * de testigo; null si adb no contestó o no pudo. `pkill -f` mira también el comando del shell que lo ejecuta: por eso el corchete, y el borrado va en otro.
+         * de testigo; null si adb no contestó o no pudo. El borrado va en otro comando: nombra el archivo, y [interrupt] lo cerraría.
          */
         fun deleteLeftover(adb: Path, serial: String, runner: CommandRunner, remote: String): Boolean? {
             val id = remote.removePrefix(REMOTE_PREFIX)
             if (id == remote || !Regex("[0-9a-f]{8}").matches(id)) return false
             fun shell(command: String) = runCatching { runner.run(listOf(adb.toString(), "-s", serial, "shell", command), 30.seconds).stdout.trim() }.getOrNull()
-            shell("pkill -INT -f '[t]estigo-video-$id' && sleep 1")
+            shell("${interrupt(remote)} && sleep 1")
             return when (shell("if ls $remote-*.mp4 > /dev/null 2>&1; then rm -f $remote-*.mp4 && echo borrado; else echo nada; fi")) {
                 "borrado" -> true
                 "nada" -> false

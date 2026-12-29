@@ -27,11 +27,14 @@ class StaleMaestro(
     private val dir: Path,
     /** Maestro todavía da por viva una sesión en este dispositivo. Ver [MaestroCli.SESSION_TTL]. */
     private val heldSession: () -> Boolean = { false },
+    /** Deja la barra «Ubicación del puntero» en ese valor. false: adb no contestó. */
+    private val restorePointer: (String) -> Boolean = { true },
     /** false: no había ninguno. null: adb no contestó, y puede seguir ahí. */
     private val deleteVideo: (String) -> Boolean? = { false },
 ) {
     private val self = ProcessHandle.current()
     private val file = dir.resolve("${self.pid()}.maestro")
+    private val pointerFile = dir.resolve("${self.pid()}.pointer")
 
     /** [process] es null mientras Maestro no arranca: lo demás ya existe. */
     internal fun record(process: ProcessHandle?, work: Path, video: String? = null, wrapper: Path? = null) {
@@ -50,15 +53,46 @@ class StaleMaestro(
         val _ = runCatching { file.deleteIfExists() }
     }
 
+    /**
+     * La barra «Ubicación del puntero», mientras se la prende y apaga al final de un video. [original] es cómo estaba; null
+     * cuando ya quedó así. En otro archivo: lo escribe otro hilo.
+     */
+    fun pointer(original: String?) {
+        val _ = runCatching {
+            if (original == null) {
+                pointerFile.deleteIfExists()
+            } else {
+                Files.createDirectories(dir)
+                pointerFile.writeText("$OWNER=${self.pid()}\n$OWNER_START=${Identity.startOf(self) ?: ""}\n$POINTER=$original")
+            }
+        }
+    }
+
+    private fun closePointers(notes: MutableList<String>) =
+        runCatching { dir.listDirectoryEntries("*.pointer") }.getOrDefault(emptyList()).forEach { entry ->
+            val values = valuesOf(entry)
+            if (ownerAlive(values)) return@forEach
+            if (values[POINTER]?.let(restorePointer) != false) {
+                val _ = runCatching { entry.deleteIfExists() }
+            } else {
+                notes += "no pude apagar en el dispositivo la barra «Ubicación del puntero» que dejó una corrida anterior (adb no contestó): lo intenta la siguiente"
+            }
+        }
+
+    private fun valuesOf(entry: Path): Map<String, String> = runCatching { entry.readLines() }.getOrDefault(emptyList())
+        .mapNotNull { line -> line.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+
+    private fun ownerAlive(values: Map<String, String>): Boolean =
+        values[OWNER]?.toLongOrNull()?.let { Owner.alive(it, values[OWNER_START]?.toLongOrNull()) } == true
+
     internal fun close(): ClosedMaestro {
         if (!dir.isDirectory()) return ClosedMaestro(emptyList(), forced = false)
         val notes = mutableListOf<String>()
+        closePointers(notes)
         var forced = false
         runCatching { dir.listDirectoryEntries("*.maestro") }.getOrDefault(emptyList()).forEach { entry ->
-            val values = runCatching { entry.readLines() }.getOrDefault(emptyList())
-                .mapNotNull { line -> line.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
-            val owner = values[OWNER]?.toLongOrNull()
-            if (owner != null && Owner.alive(owner, values[OWNER_START]?.toLongOrNull())) return@forEach
+            val values = valuesOf(entry)
+            if (ownerAlive(values)) return@forEach
             val handle = orphan(values)
             if (handle != null) {
                 if (!MaestroCli.close(handle, MaestroCli.CLOSE_GRACE)) forced = true
@@ -115,6 +149,7 @@ class StaleMaestro(
         private const val WORK = "work"
         private const val VIDEO = "video"
         private const val WRAPPER = "wrapper"
+        private const val POINTER = "pointer"
 
         /** El de [serial] dentro de [stateDir] (`~/.testigo/run`). */
         fun of(
@@ -122,10 +157,12 @@ class StaleMaestro(
             serial: String,
             // La de Java y no $HOME: es la que usa Maestro para anotar sus sesiones.
             home: Path = Path.of(System.getProperty("user.home")),
+            restorePointer: (String) -> Boolean = { true },
             deleteVideo: (String) -> Boolean? = { false },
         ) = StaleMaestro(
             stateDir.resolve("maestro-" + serial.replace(Regex("[^A-Za-z0-9._-]"), "_")),
             { heldSession(home.resolve(".maestro/sessions"), serial) },
+            restorePointer,
             deleteVideo,
         )
 
