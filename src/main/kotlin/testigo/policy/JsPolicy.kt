@@ -21,9 +21,15 @@ internal object JsPolicy {
         "eval" to PolicyRule.UNVERIFIABLE,
         "Function" to PolicyRule.UNVERIFIABLE,
         "import" to PolicyRule.UNVERIFIABLE,
+        // De GraalJS: ejecutan el código que reciben.
+        "load" to PolicyRule.UNVERIFIABLE,
+        "loadWithNewGlobal" to PolicyRule.UNVERIFIABLE,
     )
 
-    /** Objetos a través de los cuales `x.http` sigue siendo el cliente http global. */
+    /**
+     * Objetos a través de los cuales `x.http` sigue siendo el cliente http global. En Maestro 2.11.0 solo existe `globalThis`
+     * (`this` es undefined, porque corre en modo estricto), pero no cuesta cubrir los demás.
+     */
     private val GLOBAL_OBJECTS = setOf("globalThis", "this", "self", "window", "global")
 
     fun check(code: String): List<Finding> {
@@ -36,30 +42,26 @@ internal object JsPolicy {
         for ((i, token) in tokens.withIndex()) {
             when (token.kind) {
                 JsToken.Kind.IDENT -> {
-                    if (isConstructorAccess(tokens, i)) {
-                        findings += Finding(token.line, PolicyRule.UNVERIFIABLE, "`constructor` permite ejecutar código que no se puede revisar")
-                    }
+                    if (isConstructorAccess(tokens, i)) findings += constructorFinding(token.line)
                     if (isPropertyOfAnotherObject(tokens, i) || isObjectKey(tokens, i)) continue
                     when (token.text) {
                         "http" -> checkHttp(tokens, i)?.let(findings::add)
-                        // `globalThis.x` se sigue; guardarlo en una variable o usar `globalThis[…]` esconde a qué se accede.
-                        "globalThis" -> if (tokens.getOrNull(i + 1)?.text != ".") {
+                        // `globalThis.x` se sigue; guardarlo, `globalThis[…]` o `globalThis.valueOf()` esconden a qué se accede.
+                        "globalThis" -> if (tokens.getOrNull(i + 1)?.text != "." || tokens.getOrNull(i + 3)?.text == "(") {
                             findings += Finding(token.line, PolicyRule.UNVERIFIABLE, "uso de `globalThis` que no se puede verificar; usa el nombre directo")
-                        }
-                        // El de GraalJS ejecuta el código que recibe. Una función del script con ese nombre no.
-                        "load" -> if (tokens.getOrNull(i + 1)?.text == "(" && !declares(tokens, "load")) {
-                            findings += Finding(token.line, PolicyRule.UNVERIFIABLE, "`load` ejecuta código que no se puede revisar")
                         }
                         in BLOCKED -> findings += Finding(
                             token.line,
                             BLOCKED.getValue(token.text),
-                            "`${token.text}` no está permitido en los scripts de los flows",
+                            "`${token.text}` no está permitido en los scripts de los flows (si es un nombre tuyo, cámbialo)",
                         )
                     }
                 }
                 JsToken.Kind.STRING -> {
                     val indirect = tokens.getOrNull(i - 1)?.text == "["
-                    if (indirect && tokens.getOrNull(i - 2)?.text != "globalThis" && (token.text == "http" || token.text == "constructor" || token.text in BLOCKED)) {
+                    if (token.text == "constructor") {
+                        findings += constructorFinding(token.line)
+                    } else if (indirect && tokens.getOrNull(i - 2)?.text != "globalThis" && (token.text == "http" || token.text in BLOCKED)) {
                         findings += Finding(token.line, PolicyRule.UNVERIFIABLE, "acceso indirecto a `${token.text}`: no se puede verificar")
                     }
                 }
@@ -107,13 +109,22 @@ internal object JsPolicy {
     private fun isObjectKey(tokens: List<JsToken>, i: Int): Boolean =
         tokens.getOrNull(i + 1)?.text == ":" && tokens.getOrNull(i - 1)?.text in setOf("{", ",")
 
-    /** `x.constructor("código")`: el constructor de una función compila texto. `x.constructor.name` solo da un nombre. */
-    private fun isConstructorAccess(tokens: List<JsToken>, i: Int): Boolean =
-        tokens[i].text == "constructor" && tokens.getOrNull(i - 1)?.text == "." &&
-            !(tokens.getOrNull(i + 1)?.text == "." && tokens.getOrNull(i + 2)?.text == "name")
+    /**
+     * `x.constructor("código")`, `{constructor: c} = x`: el constructor de una función compila texto. Se permiten el de una
+     * clase (`constructor(a) {`) y `x.constructor.name`, que solo da un nombre.
+     */
+    private fun isConstructorAccess(tokens: List<JsToken>, i: Int): Boolean {
+        if (tokens[i].text != "constructor") return false
+        val before = tokens.getOrNull(i - 1)?.text
+        val after = tokens.getOrNull(i + 1)?.text
+        return when {
+            before == "." -> !(after == "." && tokens.getOrNull(i + 2)?.text == "name")
+            else -> after != "("
+        }
+    }
 
-    private fun declares(tokens: List<JsToken>, name: String): Boolean =
-        tokens.indices.any { it > 0 && tokens[it].text == name && tokens[it - 1].text in setOf("function", "var", "let", "const") }
+    private fun constructorFinding(line: Int) =
+        Finding(line, PolicyRule.UNVERIFIABLE, "`constructor` permite ejecutar código que no se puede revisar")
 }
 
 /** Extrae las expresiones `${…}` de un texto del YAML: Maestro evalúa cada una como JavaScript. */
@@ -223,7 +234,7 @@ internal object JsTokenizer {
             return when (last.kind) {
                 JsToken.Kind.STRING, JsToken.Kind.NUMBER, JsToken.Kind.REGEX -> false
                 JsToken.Kind.IDENT -> {
-                    if (isKeyword(out.size - 1, CONTEXTUAL)) throw ambiguousSlash()
+                    if (isKeyword(out.size - 1, OTHER_WORDS)) throw ambiguousSlash()
                     isKeyword(out.size - 1, BEFORE_REGEX)
                 }
                 JsToken.Kind.PUNCT -> when (last.text) {
@@ -368,11 +379,16 @@ internal object JsTokenizer {
     }
 
     private val LINE_ENDS = setOf('\n', '\r', '\u2028', '\u2029')
-    private const val SYMBOLS = "{}()[];,<>=!+-*/%&|^~?:.@#"
+    // Sin `#` ni `@`: un campo privado puede llamarse como una palabra reservada (`this.#return`), y casi nadie los usa aquí.
+    private const val SYMBOLS = "{}()[];,<>=!+-*/%&|^~?:."
     private val NUMBER = Regex("""0[xXbBoO][0-9a-fA-F_]+n?|[0-9][0-9_]*(?:\.[0-9_]*)?(?:[eE][+-]?[0-9_]+)?n?""")
     private val CONDITIONS = setOf("if", "while", "for", "with")
-    private val BEFORE_REGEX = setOf("return", "typeof", "case", "in", "instanceof", "delete", "void", "throw", "new", "else", "do")
+    private val BEFORE_REGEX =
+        setOf("return", "typeof", "case", "in", "instanceof", "delete", "void", "throw", "new", "else", "do", "extends", "default")
 
-    /** Reservadas o nombres comunes, según dónde estén. */
-    private val CONTEXTUAL = setOf("await", "yield", "of")
+    /** Reservadas que casi nunca van antes de una `/`, o que también son nombres comunes: no se adivina. */
+    private val OTHER_WORDS = setOf(
+        "await", "yield", "of", "let", "static", "async", "get", "set", "break", "continue", "debugger", "var", "const", "function",
+        "class", "import", "export", "try", "catch", "finally", "switch", "if", "while", "for", "with", "enum",
+    )
 }
