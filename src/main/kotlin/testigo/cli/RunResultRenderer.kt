@@ -36,7 +36,7 @@ object RunResultRenderer {
             1 -> appendLine("! 1 imagen o video sin enmascarar: --redact no puede revisarlo. Míralo antes de compartir la evidencia.")
             else -> appendLine("! $count imágenes o videos sin enmascarar: --redact no puede revisarlos. Míralos antes de compartir la evidencia.")
         }
-        when (val count = result.flows.sumOf { it.possibleLeaks.size }) {
+        when (val count = result.saved.sumOf { it.possibleLeaks.size }) {
             0 -> Unit
             1 -> appendLine("! 1 dato posible sin enmascarar: míralo antes de compartir la evidencia.")
             else -> appendLine("! $count datos posibles sin enmascarar: míralos antes de compartir la evidencia.")
@@ -58,6 +58,8 @@ object RunResultRenderer {
         appendLine("  – ${result.label(flow)} quedó a medias, a los ${FlowExecutor.format(flow.duration)}: ${flow.dir.displayFrom(cwd)}")
         flow.reason?.lines()?.forEach { appendLine("      $it") }
         flow.videos.forEach { appendLine("      video: ${it.displayFrom(cwd)}") }
+        // Con --repeat ya va junto con lo que les falta a las demás corridas.
+        if (result.repeat == 1) result.missing.filter { flow.title in it.runs }.forEach { appendLine("      ! ${it.what.lowercase()}: ${it.reason}") }
         leaks(flow, "      ")
     }
 
@@ -112,7 +114,7 @@ object RunResultRenderer {
             appendLine("  ${symbol(flow)} ${flow.title.padEnd(nameWidth)}  ${count.padStart(5)}  ${flow.label.padEnd(labelWidth)}  $mean")
             flow.runs.forEach { run -> attempt(run, cwd) }
         }
-        result.missing.forEach { appendLine("  ! ${it.what.lowercase()}: ${it.reason} (${it.runs.size} de ${result.flows.size} corridas)") }
+        result.missing.forEach { appendLine("  ! ${it.what.lowercase()}: ${it.reason} (${it.runs.size} de ${result.saved.size} corridas)") }
     }
 
     /** Lo de una corrida que vale mirar: si falló, el motivo, el reporte, el crash y el video; y siempre, los leaks. */

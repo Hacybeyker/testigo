@@ -274,6 +274,23 @@ class RunReportTest {
 
         assertTrue("### Evidencia que falta\n- **Red** (en todos): run-as falló en com.empresa.app\n- **Video** (dos): no se pudo traer" in summary, summary)
         assertFalse("Evidencia que falta" in RunReport.summary(result(), context(), tmp))
+
+        // En una segunda ronda, sin que `#2` quede como un enlace a otro issue ni como código.
+        val rounds = run.copy(repeat = 2, flows = listOf(flow("entrar", FlowStatus.PASSED), flow("entrar", FlowStatus.PASSED).copy(attempt = 2, logsNote = "sin logcat")))
+        assertTrue("- **Logs** (entrar (ronda 2)): sin logcat" in RunReport.summary(rounds, context(), tmp))
+    }
+
+    @Test
+    fun `lo que falta y los datos posibles del flow que quedo a medias tambien se dicen`() {
+        val base = result(sanitized = true)
+        val cut = flow("pagar", FlowStatus.FAILED).copy(dir = base.dir.resolve("pagar"), possibleLeaks = listOf(Leak(Path.of("logcat.txt"), 4, "posible clave password")), videoNote = "sin video")
+        val run = base.copy(flows = listOf(flow("login", FlowStatus.PASSED)), aborted = "se cortó antes de terminar (Ctrl+C)", interrupted = cut, cancelled = true)
+
+        val summary = RunReport.summary(run, context(), tmp)
+
+        assertTrue("sin hallazgos seguros" in summary && "`pagar/logcat.txt:4`" in summary, summary)
+        assertTrue("- **Video** (pagar): sin video" in summary, summary)
+        assertTrue("! 1 dato posible sin enmascarar" in RunResultRenderer.render(run, tmp))
     }
 
     @Test

@@ -117,10 +117,10 @@ object RunReport {
             appendLine()
             appendLine("### Evidencia que falta")
             result.missing.forEach { missing ->
-                val names = missing.runs.map { text(it).replace(ROUND, " (ronda $1)") }
+                val names = missing.runs.map { text(it.replace(ROUND, " (ronda $1)")) }
                 val others = missing.runs.size - MAX_RUNS_PER_NOTE
                 val runs = when {
-                    missing.runs.size == result.flows.size && result.flows.size > 1 ->
+                    missing.runs.size == result.saved.size && result.saved.size > 1 ->
                         if (result.notRun > 0) "en todos los que corrieron" else "en todos"
                     others > 0 -> names.take(MAX_RUNS_PER_NOTE).joinToString() + " y $others más"
                     else -> names.joinToString()
@@ -300,7 +300,7 @@ object RunReport {
     private fun leak(leak: Leak): Map<String, Any?> = linkedMapOf("file" to leak.file.toString(), "line" to leak.line, "rule" to leak.rule)
 
     /** Lo que parece un dato y no es seguro, con la carpeta de su flow: `login/logcat.txt:12`. */
-    private fun possible(result: RunResult): List<String> = result.flows.flatMap { flow ->
+    private fun possible(result: RunResult): List<String> = result.saved.flatMap { flow ->
         flow.possibleLeaks.map { result.dir.relativize(flow.dir).toString().replace('\\', '/') + "/" + it.place }
     }
 
