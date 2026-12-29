@@ -277,6 +277,29 @@ class FlowExecutorTest {
         assertEquals(flow.dir.resolve("crash.txt"), flow.crashFile)
     }
 
+    /** Logs de un flow que terminó con [outcome]. */
+    private class FixedLogs(private val outcome: LogOutcome) : LogCollector {
+        override fun start(dir: Path) = Unit
+
+        override fun finish(dir: Path, redactor: Redactor) = outcome
+    }
+
+    private fun runWith(logs: LogOutcome, file: String = "falla.yaml", guard: DeviceGuard? = null): FlowResult =
+        FlowExecutor(MaestroCli(fakeMaestro()), logs = { FixedLogs(logs) }, guard = guard)
+            .run(listOf(flow(file, null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app").flows.single()
+
+    @Test
+    fun `si adb pierde el dispositivo a mitad, el fallo no se toma como de la app`() {
+        val cut = LogOutcome(null, null, null, note = "adb perdió la conexión", disconnected = true)
+
+        val failed = runWith(cut)
+        assertEquals("adb perdió la conexión con el dispositivo durante este flow", failed.deviceNote)
+        assertTrue(failed.reason!!.lines().first().contains("no lo tomes como un defecto de la app"), failed.reason)
+
+        assertNull(runWith(cut, file = "ok.yaml").deviceNote, "si pasó, no hay nada que explicar")
+        assertNull(runWith(cut.copy(crash = "java.lang.Error: x")).deviceNote, "un crash ya explica el fallo, y es de la app")
+    }
+
     @Test
     fun `sin sanitizar la evidencia queda tal cual y no hay leak scan`() {
         val result = FlowExecutor(MaestroCli(fakeMaestro()))

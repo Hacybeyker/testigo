@@ -110,14 +110,14 @@ class LogCaptureTest {
 
     @Test
     @DisabledOnOs(OS.WINDOWS)
-    fun `sin crash no hay crash txt, y en Android 9 no se filtra por uid`() {
+    fun `sin crash no hay crash txt, y en Android 11 no se filtra por uid`() {
         val launched = mutableListOf<List<String>>()
         val capture = LogCapture(
             adb = Path.of("/sdk/platform-tools/adb"),
             serial = "NJ4",
             packageName = "com.empresa.app",
             uid = 10234,
-            sdk = 28,
+            sdk = 30,
             runner = FakeAdb(""),
             startProcess = { command, output ->
                 launched += command
@@ -175,7 +175,7 @@ class LogCaptureTest {
 
         val sizes = adb.logcat.filter { "-G" in it }
         assertEquals(
-            listOf(listOf("logcat", "-G", "16M"), listOf("logcat", "-b", "main,system", "-G", "256K")),
+            listOf(listOf("logcat", "-G", "16M"), listOf("logcat", "-b", "main", "-b", "system", "-G", "256K")),
             sizes,
             "sube a 16M y vuelve a los 256 KiB que tenía",
         )
@@ -193,6 +193,51 @@ class LogCaptureTest {
         assertTrue(outcome.note!!.contains("no dejó agrandar el buffer"), outcome.note)
         assertEquals(1, adb.commands.count { "-G" in it }, "no intenta restaurar lo que no cambió")
         assertTrue(outcome.logcat!!.exists(), "la captura sigue funcionando")
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `si adb no contesta al agrandar el buffer tambien lo avisa`() {
+        val outcome = outcome { command, _ ->
+            if ("16M" in command) throw TestigoException("adb logcat no terminó en 30s.")
+            CommandResult(0, if ("-g" in command) EMULATOR_SIZES else "", "")
+        }
+
+        assertTrue(outcome.note!!.contains("no dejó agrandar el buffer"), outcome.note)
+    }
+
+    /** Un `adb logcat` que escribe [raw] y termina solo, como cuando se corta la conexión. */
+    private fun cutAfter(raw: String): LogOutcome {
+        lateinit var started: Process
+        val capture = LogCapture(
+            adb = Path.of("/sdk/platform-tools/adb"), serial = "NJ4", packageName = "com.empresa.app", uid = 10234, sdk = 33, runner = SizedAdb(),
+            startProcess = { _, output ->
+                output.writeText(raw)
+                ProcessBuilder("true").start().also { started = it }
+            },
+        )
+        capture.start(tmp)
+        started.waitFor()
+        return capture.finish(tmp, Redactor(RedactRules.NONE))
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `si adb se corta durante el flow, la nota dice que a logcat le falta el final`() {
+        val outcome = cutAfter("10-16 15:10:00.000  5555  5555 I MiApp: error: hola\n")
+
+        assertTrue(outcome.disconnected)
+        assertTrue(outcome.note!!.contains("adb perdió la conexión"), outcome.note)
+        assertTrue(outcome.note.contains("a logcat.txt le falta"), outcome.note)
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `si logcat termina con un error propio, la nota lo trae y no culpa a la conexion`() {
+        val outcome = cutAfter("10-16 15:10:00.000  5555  5555 I MiApp: hola\nlogcat: Unexpected EOF!\n\n")
+
+        assertFalse(outcome.disconnected)
+        assertTrue(outcome.note!!.contains("logcat: Unexpected EOF!"), outcome.note)
     }
 
     @Test
@@ -231,7 +276,7 @@ class LogCaptureTest {
 
         val restored = adb.logcat.filter { "-G" in it && "16M" !in it }
         assertEquals(
-            listOf(listOf("logcat", "-b", "main,system", "-G", "256K"), listOf("logcat", "-b", "crash", "-G", "64K")),
+            listOf(listOf("logcat", "-b", "main", "-b", "system", "-G", "256K"), listOf("logcat", "-b", "crash", "-G", "64K")),
             restored,
             "el buffer de crashes de 64 KiB no se sube a 256 KiB",
         )

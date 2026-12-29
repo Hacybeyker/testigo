@@ -384,9 +384,12 @@ class FlowExecutor(
             outcome.exitCode == 0 -> "Maestro terminó sin generar report.html"
             else -> lastLines(consoleText) ?: "Maestro terminó con código ${outcome.exitCode}"
         }
+        // Lo que explica un fallo de Maestro sin que sea de la app. Con un crash, la causa ya se sabe.
+        val unexplained = maestroReason != null && logOutcome?.crash == null
         val deviceNote = listOfNotNull(
             "el dispositivo se reinició antes de este flow".takeIf { restartedBefore },
             "el dispositivo se reinició o dejó de responder durante este flow".takeIf { restartedDuring },
+            "adb perdió la conexión con el dispositivo durante este flow".takeIf { unexplained && !restartedDuring && logOutcome?.disconnected == true },
         ).joinToString("; ").takeIf { it.isNotEmpty() }
         // Un crash de la app es un fallo aunque Maestro haya terminado bien.
         val failure = listOfNotNull(logOutcome?.crash?.let { "crash de la app: $it" }, maestroReason)

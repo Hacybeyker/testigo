@@ -75,7 +75,7 @@ class LogCaptureRecoveryTest {
                 "-G" in args -> {
                     if (unreachableOnSet) throw TestigoException("adb no terminó en 15s.")
                     if (failsOnSet) return CommandResult(1, "", "adb: device 'NJ4' not found")
-                    val names = if ("-b" in args) args[args.indexOf("-b") + 1].split(",") else sizes.keys.toList()
+                    val names = args.zipWithNext().filter { it.first == "-b" }.map { it.second }.ifEmpty { sizes.keys.toList() }
                     names.forEach { sizes[it] = args.last() }
                     if (killedOnSet) return CommandResult(130, "", "")
                     CommandResult(0, "", "")

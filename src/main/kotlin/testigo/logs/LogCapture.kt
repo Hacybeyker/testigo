@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.io.path.copyTo
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
+import kotlin.io.path.useLines
 import kotlin.io.path.writeText
 import kotlin.time.Duration.Companion.seconds
 
@@ -19,7 +20,14 @@ import kotlin.time.Duration.Companion.seconds
  * Lo que quedó de logs de un flow. [crash] es el resumen del crash de la app, si hubo. [note] avisa de algo que el dev
  * debe saber de la captura, como una anterior que había quedado abierta.
  */
-data class LogOutcome(val logcat: Path?, val crashFile: Path?, val crash: String?, val note: String? = null)
+data class LogOutcome(
+    val logcat: Path?,
+    val crashFile: Path?,
+    val crash: String?,
+    val note: String? = null,
+    /** adb perdió el dispositivo mientras corría el flow: si el flow falló, puede ser por eso y no por la app. */
+    val disconnected: Boolean = false,
+)
 
 /** Captura de logs alrededor de un flow. Una interfaz para poder probar sin dispositivo. */
 interface LogCollector {
@@ -41,7 +49,7 @@ interface LogCollector {
  *   lo llenan, y con el buffer chico se pierden líneas antes de que se lean. Al final cada buffer vuelve a su tamaño.
  * - Luego `logcat -c`: así un crash en el buffer es de este flow.
  * - Durante el flow, un solo `logcat -v threadtime --uid=<uid de la app>` corriendo hacia `logcat.txt`: solo los logs de
- *   la app, no los de otras apps del dispositivo. Leer con `logcat -d` en un bucle pierde líneas; esto no. Android 9 o
+ *   la app, no los de otras apps del dispositivo. Leer con `logcat -d` en un bucle pierde líneas; esto no. Android 11 o
  *   anterior no tiene `--uid`: ahí se guarda todo.
  * - Al final, `logcat -b crash -d`: si hay un crash de la app, va a `crash.txt` y el flow queda marcado.
  * - La corrida puede morir con los buffers agrandados y el `adb logcat` abierto. Para que eso no pase: [Cleanup] lo deshace
@@ -112,10 +120,18 @@ class LogCapture(
     fun closeStale(): List<String> = store?.let { StaleCapture.close(it, serial, ::restore) }.orEmpty()
 
     override fun finish(dir: Path, redactor: Redactor): LogOutcome {
+        // `adb logcat` no termina solo: si ya no vive, se cortó y lo que vino después no está.
+        val cut = process?.isAlive == false
         process?.let {
             it.destroy()
             if (!it.waitFor(5, TimeUnit.SECONDS)) it.destroyForcibly()
         }
+        val cutBy = if (cut) raw?.let(::ownError) else null
+        if (cut) {
+            val cause = cutBy?.let { "logcat se cortó durante el flow ($it)" } ?: "adb perdió la conexión con el dispositivo durante el flow"
+            notes += "$cause: a logcat.txt le falta lo que vino después"
+        }
+        val disconnected = cut && cutBy == null
         val logcat = raw?.takeIf { it.exists() }?.let { file ->
             dir.resolve("logcat.txt").also {
                 // Sin sanitizar, byte a byte: un log puede traer bytes que no son UTF-8.
@@ -139,10 +155,18 @@ class LogCapture(
             Cleanup.unregister(this)
         }
         val note = notes.takeIf { it.isNotEmpty() }?.joinToString(" · ")
-        if (crash == null) return LogOutcome(logcat, null, null, note)
+        if (crash == null) return LogOutcome(logcat, null, null, note, disconnected)
         val crashFile = dir.resolve("crash.txt").also { it.writeText(redactor.text(crash)) }
-        return LogOutcome(logcat, crashFile, redactor.text(CrashLog.summary(crash)), note)
+        return LogOutcome(logcat, crashFile, redactor.text(CrashLog.summary(crash)), note, disconnected)
     }
+
+    /**
+     * El error propio con el que terminó `adb logcat` (`logcat: Unexpected EOF!`, si no pudo leer tan rápido como se escribía).
+     * null si solo hay líneas de la app: entonces el que se cortó fue adb.
+     */
+    private fun ownError(file: Path): String? = runCatching {
+        file.useLines(Charsets.ISO_8859_1) { lines -> lines.lastOrNull { it.isNotBlank() } }?.trim()?.takeIf { OWN_ERROR.containsMatchIn(it) }
+    }.getOrNull()
 
     private fun crashBuffer() = runner.run(adb(listOf("logcat", "-b", "crash", "-d", "-v", "threadtime")), 30.seconds)
 
@@ -162,7 +186,7 @@ class LogCapture(
     /**
      * Sube los buffers a [bufferSize]. Un dispositivo que no lo deja cambiar (algunos de fábrica) sigue con el suyo: no es
      * un error, solo hay más riesgo de perder líneas. Si no se puede leer el tamaño que tenían, no se agrandan: no habría
-     * cómo devolverlos, y `logcat -G` se queda aunque el dispositivo se reinicie.
+     * cómo devolverlos, y `logcat -G` dura hasta que el dispositivo se reinicie.
      */
     private fun enlargeBuffer() {
         val size = bufferSize ?: return
@@ -176,7 +200,7 @@ class LogCapture(
         // Se anota antes de tocar el dispositivo: si la corrida muere justo después, la siguiente sabe cómo estaba.
         update(record.copy(buffers = original))
         val set = runCatching { runner.run(adb(listOf("logcat", "-G", size)), 30.seconds) }.getOrNull()
-        if (set != null && !set.ok) {
+        if (set?.ok != true) {
             // Un Ctrl+C también corta a adb, con el dispositivo ya cambiado: solo se olvidan si de verdad siguen iguales.
             if (currentBuffers() == original) update(record.copy(buffers = emptyMap()))
             notes += "el dispositivo no dejó agrandar el buffer de logcat a $size: si faltan líneas, es por eso"
@@ -205,11 +229,14 @@ class LogCapture(
         return true
     }
 
-    /** Cada buffer vuelve a su propio tamaño; los que tenían el mismo se piden juntos. false si adb no contestó o no pudo. */
+    /**
+     * Cada buffer vuelve a su propio tamaño; los que tenían el mismo se piden juntos, con un `-b` por buffer: Android 7.0 no
+     * acepta `-b main,system`. false si adb no contestó o no pudo.
+     */
     private fun restore(sizes: Map<String, String>): Boolean {
         var reached = true
         sizes.entries.groupBy({ it.value }, { it.key }).forEach { (size, buffers) ->
-            val ran = runCatching { runner.run(adb(listOf("logcat", "-b", buffers.joinToString(","), "-G", size)), 15.seconds) }
+            val ran = runCatching { runner.run(adb(listOf("logcat") + buffers.flatMap { listOf("-b", it) } + listOf("-G", size)), 15.seconds) }
             if (ran.getOrNull()?.ok != true) reached = false
         }
         return reached
@@ -223,8 +250,10 @@ class LogCapture(
     private fun adb(args: List<String>) = listOf(adb.toString(), "-s", serial) + args
 
     companion object {
-        /** `logcat --uid` existe desde Android 10. */
-        const val UID_FILTER_MIN_SDK = 29
+        /** `logcat --uid` existe desde Android 12: antes, logcat termina con `Unknown option` y no guarda nada. */
+        const val UID_FILTER_MIN_SDK = 31
+
+        private val OWN_ERROR = Regex("^(logcat|adb|error): ")
 
         /** Los emuladores y muchos teléfonos traen 256 KiB: una ráfaga de `input` lo llena antes de que se lea. */
         const val DEFAULT_BUFFER = "16M"
