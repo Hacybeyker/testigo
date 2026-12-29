@@ -149,6 +149,16 @@ class InstallerTest {
     }
 
     @Test
+    fun `si no se puede abrir el candado, la instalacion se anota igual`() {
+        val file = tmp.resolve("home/installs.properties")
+        file.resolveSibling("installs.properties.lock").createDirectories()
+
+        InstallState(file).put("NJ4", "com.empresa.app", InstallState.Record("sha", "hoy"))
+
+        assertEquals("sha", InstallState(file).get("NJ4", "com.empresa.app")?.sha256)
+    }
+
+    @Test
     fun `si dumpsys falla no dice que la app no esta`() {
         val broken = Adb(Path.of("adb")) { _, _ -> CommandResult(20, "", "cmd: Can't find service: package") }
 

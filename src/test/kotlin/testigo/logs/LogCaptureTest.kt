@@ -15,6 +15,7 @@ import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -490,6 +491,21 @@ class LogCaptureTest {
         assertEquals("linea de la app\n", outcome.logcat!!.readText())
         assertNull(outcome.crash)
         assertTrue(outcome.note!!.contains("no pude revisar si la app se cerró por un error"), outcome.note)
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `con el disco lleno el crash no se pierde, aunque no se guarde ni un archivo`() {
+        // Una carpeta con el nombre del archivo: escribir ahí falla, como con el disco lleno.
+        listOf("logcat.txt/x", "crash.txt/x").forEach { tmp.resolve(it).createDirectories() }
+
+        val outcome = outcome(FakeAdb(java(1, "com.empresa.app", "a.b: boom")))
+
+        assertEquals("a.b: boom", outcome.crash)
+        assertNull(outcome.logcat)
+        assertNull(outcome.crashFile)
+        assertTrue(outcome.unsaved != null)
+        assertTrue("no se guardó entero: " in outcome.note!! && "crash.txt" in outcome.note, outcome.note)
     }
 
     @Test

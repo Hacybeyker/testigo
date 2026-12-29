@@ -92,6 +92,8 @@ data class FlowResult(
     val title: String = name,
     /** Por qué no se pudo guardar lo de Maestro (un disco lleno, por ejemplo). El resultado del flow vale igual. */
     val evidenceNote: String? = null,
+    /** Lo primero que el disco de esta máquina no dejó guardar, sea de Maestro, de los logs o de la red: los flows siguientes tampoco se podrían guardar. */
+    val unsaved: String? = null,
 )
 
 data class RunResult(
@@ -121,7 +123,9 @@ data class RunResult(
     val failed: Int get() = flows.size - passed
 
     val passed: Int get() = flows.count { it.status == FlowStatus.PASSED }
-    private val saved: List<FlowResult> get() = flows + listOfNotNull(interrupted)
+
+    /** Los que tienen evidencia: los que terminaron y el que quedó a medias. */
+    val saved: List<FlowResult> get() = flows + listOfNotNull(interrupted)
     val leaks: List<Leak> get() = saved.flatMap { it.leaks }
     val leakAdvice: LeakAdvice get() = LeakAdvice.of(leaks, presets)
 
@@ -139,7 +143,7 @@ data class RunResult(
 
     /** Lo que se pidió y no se pudo guardar entero. El mismo motivo va una sola vez, con todas las corridas a las que les falta. */
     val missing: List<MissingEvidence>
-        get() = flows.flatMap { flow ->
+        get() = saved.flatMap { flow ->
             listOfNotNull(
                 flow.evidenceNote?.let { ("Maestro" to it) to flow },
                 flow.network?.note?.let { ("Red" to it) to flow },
@@ -351,9 +355,9 @@ class FlowExecutor(
                 val timedOut = if (result.timedOut) " · cortado por el tiempo máximo" else ""
                 progress("  ${result.status.symbol} ${result.status.label}$crash$timedOut · ${format(result.duration)}$leaks")
                 result.deviceNote?.let { progress("  ! $it") }
-                if (result.evidenceNote != null) {
+                if (result.unsaved != null) {
                     // Un disco lleno o una carpeta de solo lectura: los siguientes tampoco se podrían guardar.
-                    aborted = "la evidencia de $name no se pudo guardar: ${result.evidenceNote}."
+                    aborted = "la evidencia de $name no se pudo guardar: ${result.unsaved}."
                     progress("  ✗ $aborted")
                     break@rounds
                 }
@@ -486,11 +490,18 @@ class FlowExecutor(
         heldSession = outcome.forced
         val restartedDuring = !cut && guard?.restartedDuringFlow() == true
         val screenOff = !cut && !restartedDuring && guard?.screenOff() == true
-        // El flow ya corrió: si adb deja de contestar al guardar su evidencia, falta esa parte y se anota, pero el resultado de
-        // este flow y los de los anteriores no se pierden.
+        // El flow ya corrió: si adb deja de contestar o el disco se llena al guardar su evidencia, falta esa parte y se anota, pero
+        // el resultado de este flow y los de los anteriores no se pierden.
+        var unsaved: String? = null
+        fun <T> orNote(failed: (String) -> T, action: () -> T): T = try {
+            action()
+        } catch (e: Exception) {
+            if (e is IOException) unsaved = unsaved ?: e.detail(dir.parent)
+            failed((e as? IOException)?.reason() ?: e.message ?: e.javaClass.simpleName)
+        }
         val videoOutcome = video?.let { orNote({ note -> VideoOutcome(emptyList(), "no se pudo guardar el video: $note") }) { it.finish(dir) } }
-        // Recién aquí: hasta traerlo, el video sigue en el dispositivo.
-        stale?.clear()
+        // Recién aquí: hasta traerlo, el video sigue en el dispositivo. Si tampoco se pudo borrar, lo borra la corrida siguiente.
+        if (recording?.leftover != true) stale?.clear()
         val logOutcome = logCollector?.let { collector ->
             orNote({ note ->
                 collector.abort()
@@ -498,6 +509,7 @@ class FlowExecutor(
             }) { collector.finish(dir, redactor) }
         }
         logOutcome?.note?.let { progress("  ! logcat: $it") }
+        logOutcome?.unsaved?.let { unsaved = unsaved ?: it.detail(dir.parent) }
         val networkOutcome = networkCollector?.let { orNote({ note -> NetworkOutcome(note = note) }) { it.finish(dir, redactor) } }
         var stepsFile: Path? = null
         // Desde aquí, un error de archivos no borra el resultado: el flow ya corrió.
@@ -506,6 +518,7 @@ class FlowExecutor(
             action()
         } catch (e: IOException) {
             evidenceNote = evidenceNote ?: e.detail(dir.parent)
+            unsaved = unsaved ?: evidenceNote
             null
         }
         val screenshotFile = captured?.let { saving { Files.move(it, dir.resolve(SCREENSHOT), StandardCopyOption.REPLACE_EXISTING) } }
@@ -584,6 +597,7 @@ class FlowExecutor(
             screenshot = screenshotFile,
             deviceNote = deviceNote,
             evidenceNote = evidenceNote,
+            unsaved = unsaved,
         ).also { if (cut) stopHere(it, ledger) }
     }
 
@@ -602,12 +616,6 @@ class FlowExecutor(
         runCatching { target.deleteIfExists() }
         progress("  ! no se pudo tomar la captura de la pantalla")
         return null
-    }
-
-    private fun <T> orNote(failed: (String) -> T, action: () -> T): T = try {
-        action()
-    } catch (e: Exception) {
-        failed((e as? IOException)?.reason() ?: e.message ?: e.javaClass.simpleName)
     }
 
     /**

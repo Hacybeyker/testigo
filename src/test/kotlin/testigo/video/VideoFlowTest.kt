@@ -3,6 +3,7 @@ package testigo.video
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class VideoFlowTest {
@@ -107,10 +108,17 @@ class VideoFlowTest {
     }
 
     @Test
+    fun `un name o un appId vacios se completan en su linea`() {
+        assertEquals("appId: a\nname: \"abrir_app\" # pendiente\nenv:", copy("appId: a\nname: # pendiente\nenv:\n  A: b\n---\n- back")!!.lines().filter { !it.startsWith("#") }.take(3).joinToString("\n"))
+        assertTrue("\nappId: \"com.empresa.app\"\n" in copy("appId:\ntags: [a]\n---\n- back")!!)
+    }
+
+    @Test
     fun `si no sabe editar la configuracion no hay copia`() {
         listOf(
             "{ appId: a }\n---\n- back",
             "appId: a\nonFlowStart: ~\n---\n- back",
+            "appId: a\nname: ~\n---\n- back",
             "appId: a\nx: &h [back]\nonFlowStart: *h\n---\n- back",
             "- back",
             "",

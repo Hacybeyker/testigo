@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.FileSystemException
 import java.nio.file.Path
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -211,6 +212,32 @@ class FlowExecutorTest {
             assertEquals(listOf("Maestro"), result.missing.map { it.what })
             assertTrue("  ✗ ${result.aborted}" in progress, progress.toString())
         }
+    }
+
+    @Test
+    fun `si el disco no deja guardar los logs o la red, la corrida se detiene y un crash sigue siendo un fallo`() {
+        val full = FileSystemException("logcat.txt", null, "No space left on device")
+        val logs = object : LogCollector {
+            override fun start(dir: Path) = Unit
+            override fun finish(dir: Path, redactor: Redactor) = LogOutcome(null, null, crash = "a.b: boom", note = "no se guardó entero", unsaved = full)
+        }
+        val network = object : NetworkCollector {
+            override fun start() = Unit
+            override fun finish(dir: Path, redactor: Redactor): NetworkOutcome = throw full
+        }
+        fun run(name: String, logs: LogCollector?, network: NetworkCollector?) = FlowExecutor(MaestroCli(fakeMaestro()), logs = logs?.let { { _ -> it } }, network = network?.let { { _ -> it } })
+            .run(listOf(flow("ok.yaml", null), flow("dos.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve(name), "com.empresa.app")
+
+        val crashed = run("logs", logs, null)
+        assertEquals("crash de la app: a.b: boom", crashed.flows.single().reason)
+        assertEquals("la evidencia de ok no se pudo guardar: no queda espacio en el disco (logcat.txt).", crashed.aborted)
+        assertEquals(ExitCode.ENVIRONMENT, crashed.exitCode)
+        assertEquals(listOf("Logs"), crashed.missing.map { it.what }, "lo de Maestro sí se guardó")
+
+        val offline = run("red", null, network)
+        assertEquals(FlowStatus.PASSED, offline.flows.single().status)
+        assertEquals("no queda espacio en el disco", offline.flows.single().network!!.note)
+        assertEquals(1, offline.notRun)
     }
 
     @Test
@@ -1119,6 +1146,22 @@ class FlowExecutorTest {
             val _ = runCatching { executor.run(listOf(flow("ok.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app") }
 
             assertEquals(listOf("capturas viejas", "logs [video, wrapper]", "maestro [maestro, video, wrapper]", "quedan ${if (leftover) 1 else 0}"), events)
+        }
+    }
+
+    @Test
+    fun `si al terminar el flow el video no se pudo borrar del dispositivo, la anotacion se queda`() {
+        for (leftover in listOf(true, false)) {
+            val state = tmp.resolve("estado-$leftover")
+            val recorder = object : Recorder by FakeRecorder() {
+                override val leftover = leftover
+            }
+            val executor = FlowExecutor(MaestroCli(fakeMaestro()), recorder = { recorder }, stale = StaleMaestro.of(state, "emulator-5554", home = tmp))
+
+            val result = executor.run(listOf(flow("ok.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+
+            assertEquals(ExitCode.OK, result.exitCode)
+            assertEquals(if (leftover) 1 else 0, state.listDirectoryEntries().sumOf { it.listDirectoryEntries().size })
         }
     }
 

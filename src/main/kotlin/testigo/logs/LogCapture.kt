@@ -7,6 +7,8 @@ import testigo.process.CommandRunner
 import testigo.redact.EvidenceFiles
 import testigo.redact.RawEvidence
 import testigo.redact.Redactor
+import testigo.util.detail
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -33,6 +35,8 @@ data class LogOutcome(
     val anrFile: Path? = null,
     /** Por qué terminó la app, si se cerró sin un crash ni un ANR. Solo explica un fallo: cerrarse puede ser lo esperado. */
     val exit: String? = null,
+    /** El disco no dejó escribir algo de esto, con el motivo y el archivo. */
+    val unsaved: IOException? = null,
 )
 
 /** Captura de logs alrededor de un flow. Una interfaz para poder probar sin dispositivo. */
@@ -145,13 +149,6 @@ class LogCapture(
             notes += "$cause: a logcat.txt le falta lo que vino después"
         }
         val disconnected = cut && cutBy == null
-        val logcat = raw?.takeIf { it.exists() }?.let { file ->
-            dir.resolve("logcat.txt").also {
-                // Sin sanitizar, byte a byte: un log puede traer bytes que no son UTF-8.
-                if (redactor.active) it.writeText(redactor.text(EvidenceFiles.read(file))) else file.copyTo(it, overwrite = true)
-            }
-        }
-        raw?.let { RawEvidence.keepOrDelete(it, dir, "logcat.txt", keepRaw) }
 
         // Primero se leen los buffers: devolverlos a un tamaño menor poda lo más viejo de cada uno.
         var crash: String? = null
@@ -170,16 +167,40 @@ class LogCapture(
             process?.let(Cleanup::unregister)
             Cleanup.unregister(this)
         }
-        fun write(name: String, text: String) = dir.resolve(name).also { it.writeText(redactor.text(text)) }
+        // Con el disco lleno se pierde el archivo, no lo que ya se sabe: un crash sigue siendo un fallo. El logcat, que es lo que pesa, al final.
+        var unsaved: IOException? = null
+        fun <T> saving(action: () -> T): T? = try {
+            action()
+        } catch (e: IOException) {
+            unsaved = unsaved ?: e
+            null
+        }
+        fun write(name: String, text: String) = saving { dir.resolve(name).also { it.writeText(redactor.text(text)) } }
+        val crashFile = crash?.let { write("crash.txt", it) }
+        val anrFile = anr?.let { write("anr.txt", it) }
+        val logcat = raw?.takeIf { it.exists() }?.let { file ->
+            saving {
+                dir.resolve("logcat.txt").also {
+                    // Sin sanitizar, byte a byte: un log puede traer bytes que no son UTF-8.
+                    if (redactor.active) it.writeText(redactor.text(EvidenceFiles.read(file))) else file.copyTo(it, overwrite = true)
+                }
+            }
+        }
+        raw?.let { file ->
+            saving { RawEvidence.keepOrDelete(file, dir, "logcat.txt", keepRaw) }
+            val _ = runCatching { file.deleteIfExists() }
+        }
+        unsaved?.let { notes += "no se guardó entero: ${it.detail(dir.parent)}" }
         return LogOutcome(
             logcat = logcat,
-            crashFile = crash?.let { write("crash.txt", it) },
+            crashFile = crashFile,
             crash = crash?.let { redactor.text(CrashLog.summary(it)) },
             note = notes.takeIf { it.isNotEmpty() }?.joinToString(" · "),
             disconnected = disconnected,
             anr = anr?.let { redactor.text(AnrLog.summary(it)) },
-            anrFile = anr?.let { write("anr.txt", it) },
+            anrFile = anrFile,
             exit = exit,
+            unsaved = unsaved,
         )
     }
 

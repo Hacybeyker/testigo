@@ -42,8 +42,8 @@ internal object VideoFlow {
             first("onFlowStart", start)
             last("onFlowComplete", stop)
             variable("env", FILENAME, quote(fileName))
-            if (!has("name")) append("name: ${quote(fileName)}")
-            if (!has("appId")) append("appId: ${quote(appId)}")
+            missing("name", quote(fileName))
+            missing("appId", quote(appId))
             result()
         } ?: return null
 
@@ -94,10 +94,15 @@ internal object VideoFlow {
         private val appended = StringBuilder()
         private var broken = false
 
-        fun has(key: String) = entries.any { it.key.content == key }
-
         fun append(line: String) {
             appended.append("$indent$line\n")
+        }
+
+        /** Escribe la clave, o su valor si está vacía (`name:`). Con un valor, manda el del flow. */
+        fun missing(key: String, value: String) {
+            val entry = entries.firstOrNull { it.key.content == key } ?: return append("$key: $value")
+            if (entry.value !is YamlNull) return
+            if (isEmpty(entry.key)) edit(colon(entry.key) + 1, " $value") else broken = true
         }
 
         fun first(key: String, command: String) = into(key, "- $command") { node, _ ->
@@ -151,13 +156,15 @@ internal object VideoFlow {
                 present(value, end)
                 return
             }
-            val lineEnd = text.indexOf('\n', offset(entries[index].key))
-            if (EMPTY_VALUE.matches(text.substring(text.indexOf(':', offset(entries[index].key)), lineEnd))) {
-                edit(lineEnd + 1, "$indent  $child\n")
-            } else {
-                broken = true
-            }
+            if (isEmpty(entries[index].key)) edit(lineEnd(entries[index].key) + 1, "$indent  $child\n") else broken = true
         }
+
+        /** `clave:`, sin nada más que un comentario. Un `~` o un `null` también son vacíos, pero están escritos. */
+        private fun isEmpty(key: YamlNode): Boolean = EMPTY_VALUE.matches(text.substring(colon(key), lineEnd(key)))
+
+        private fun colon(key: YamlNode): Int = text.indexOf(':', offset(key))
+
+        private fun lineEnd(key: YamlNode): Int = text.indexOf('\n', offset(key))
 
         private fun edit(at: Int, inserted: String) {
             if (at < 0) broken = true else edits += at to inserted
