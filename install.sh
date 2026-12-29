@@ -133,10 +133,18 @@ latest_version() {
     esac
 }
 
-# Descarga $1 en $2. Con terminal y sin un tercer argumento `quiet`, con barra de progreso.
+# Descarga $1 en $2, con hasta tres reintentos. Con terminal y sin un tercer argumento `quiet`, con barra de progreso.
+# No usa --retry: con él, el curl 8.14.1 de macOS sale con 0 aunque la descarga se corte (corregido en la 8.15.0).
 download() {
     if [ -t 2 ] && [ "${3:-}" != quiet ]; then download_progress="--progress-bar"; else download_progress="-sS"; fi
-    curl --proto '=https' --tlsv1.2 -fL --retry 3 --retry-delay 2 "$download_progress" -o "$2" "$1"
+    for download_left in 3 2 1 0; do
+        if curl --proto '=https' --tlsv1.2 -fL "$download_progress" -o "$2" "$1"; then return 0; fi
+        if [ "$download_left" -gt 0 ]; then
+            warn "la descarga falló: reintento en 2 segundos (quedan $download_left)."
+            sleep 2
+        fi
+    done
+    return 1
 }
 
 # true si existe $1 (un archivo pequeño del release): para saber qué formatos publicó esa versión.
@@ -295,6 +303,10 @@ install_testigo() {
     elif [ -e "$link" ] && ! link_points_into "$link" "$cli_dir"; then
         link_ok=false
         warn "ya existe $(tilde "$link") y no es de este instalador: no lo toqué."
+    elif [ -L "$link" ] && ! link_points_into "$link" "$cli_dir"; then
+        # -e no ve un enlace roto: puede apuntar a un disco sin montar.
+        link_ok=false
+        warn "$(tilde "$link") es un enlace roto que no es de este instalador (apunta a $(readlink "$link")): no lo toqué. Si no lo usas, bórralo y vuelve a instalar."
     else
         ln -sfn "$link_target" "$link"
         say "✔ $(tilde "$link") → $(tilde "$link_target")"
@@ -352,7 +364,9 @@ report() {
 
     if [ "$report_link_ok" = true ]; then report_cmd="$(tilde "$report_link")"; else report_cmd="$(tilde "$report_exe")"; fi
     case ":$PATH:" in
-        *":$report_bin:"*) if [ "$shadowed" = false ]; then report_cmd="testigo"; fi ;;
+        *":$report_bin:"*)
+            # Sin el enlace, `testigo` a secas solo existe si cli/current ya está en el PATH.
+            if [ "$shadowed" = false ] && { [ "$report_link_ok" = true ] || [ "$mine" = true ]; }; then report_cmd="testigo"; fi ;;
         *) say "  $(tilde "$report_bin") no está en tu PATH: testigo setup lo resuelve." ;;
     esac
     say ""
