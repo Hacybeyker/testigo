@@ -136,7 +136,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
 
     private fun redact(value: String, ownNumbers: Boolean): String {
         if (!active) return value
-        val parts = JsonParts.of(value, rules) ?: return plain(value)
+        val parts = JsonParts.of(value, rules) ?: return if (HtmlTexts.isHtml(value)) html(value) else plain(value)
         return apply(value, parts.mapNotNull { edit(it, ownNumbers) })
     }
 
@@ -156,6 +156,11 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
             val masked = if (variable) ENV_MASK else TextPatterns.redact(part.raw, rules.patterns)
             if (masked == part.raw) null else Edit(part.start, part.end, Json.quote(masked))
         }
+    }
+
+    private fun html(value: String): String {
+        val masked = apply(value, HtmlTexts.of(value).mapNotNull { part -> changed(part.content)?.let { Edit(part.start, part.end, part.written(it)) } })
+        return apply(masked, TextKeys.xml(masked, rules).filterNot { it.masked }.map { Edit(it.start, it.end, it.replacement) })
     }
 
     private fun plain(value: String): String {
@@ -179,7 +184,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
 
     /** Dónde empieza cada hallazgo y su regla; el de un string de un JSON, donde empieza el string. */
     private fun scan(text: String, ownNumbers: Boolean): List<Pair<Int, String>> {
-        val parts = JsonParts.of(text, rules) ?: return scanPlain(text)
+        val parts = JsonParts.of(text, rules) ?: return if (HtmlTexts.isHtml(text)) scanHtml(text) else scanPlain(text)
         return parts.flatMap { part ->
             when (part) {
                 is JsonPart.Declared -> if (part.hit.masked) emptyList() else listOf(part.start to "clave ${part.hit.key}")
@@ -194,6 +199,10 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
             }
         }
     }
+
+    private fun scanHtml(text: String): List<Pair<Int, String>> =
+        HtmlTexts.of(text).flatMap { part -> scan(part.content, ownNumbers = false).map { part.start to it.second } } +
+            TextKeys.xml(text, rules).filterNot { it.masked }.map { it.start to "clave ${it.key}" }
 
     private fun scanPlain(text: String): List<Pair<Int, String>> =
         env.variables.flatMap { variable ->

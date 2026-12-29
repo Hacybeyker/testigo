@@ -61,7 +61,6 @@ internal object TextKeys {
     /** `<string name="token">…</string>`, `<param name="password" value="…"/>`. */
     private val XML_WITH_ATTRIBUTES = Regex("""<([A-Za-z][\w:.\-]*)(?=\s)""")
     private val NAME_ATTRIBUTES = listOf("name", "key")
-    private val HTML = Regex("""^\s*<(?:!doctype\s+html|html)\b""", RegexOption.IGNORE_CASE)
     private val ANY_TAG = Regex("""<(/?)([\p{L}_][$LETTERS:.\-]*)(?=[\s/>])""")
 
     /** Las etiquetas de HTML que nunca se cierran: `<input name="password">`. */
@@ -165,10 +164,11 @@ internal object TextKeys {
         return closings
     }
 
-    private fun xml(text: String, rules: RedactRules, cut: Boolean): List<KeyHit> {
+    /** Los elementos y campos que llevan el nombre de una clave: `<token>…</token>`, `<input name="password" value="…">`. */
+    fun xml(text: String, rules: RedactRules, cut: Boolean = true): List<KeyHit> {
         if ('<' !in text) return emptyList()
         // Un body que Chucker cortó: el elemento sin cerrar llega hasta el final. Un HTML puede nombrar un `<token>` en su texto.
-        val document = cut && text.trimStart().startsWith("<") && !HTML.containsMatchIn(text)
+        val document = cut && text.trimStart().startsWith("<") && !HtmlTexts.isHtml(text)
         val closings by lazy(LazyThreadSafetyMode.NONE) { closings(text) }
         fun content(open: Int, start: Int, tag: String): IntRange? =
             closings[open]?.let { start until it } ?: when {
@@ -183,7 +183,7 @@ internal object TextKeys {
             val (attributes, end) = attributes(text, match.range.last + 1)
             val name = NAME_ATTRIBUTES.firstNotNullOfOrNull { attributes[it] }?.let(text::substring) ?: return@mapNotNull null
             val normalized = rules.keyOf(KeyValues.field(name)) ?: return@mapNotNull null
-            val range = attributes["value"] ?: if (text.getOrNull(end - 1) != '>' || text[end - 2] == '/') null else content(match.range.first, end, match.groupValues[1])
+            val range = attributes["value"] ?: attributes["content"] ?: if (text.getOrNull(end - 1) != '>' || text[end - 2] == '/') null else content(match.range.first, end, match.groupValues[1])
             range?.let { whole(it, text.substring(it), name, normalized, rules) }
         }
         return named.toList() + XML_TAG.findAll(text).mapNotNull { match ->
@@ -198,7 +198,7 @@ internal object TextKeys {
      * o la otra comilla dentro de un valor no lo cortan; una comilla sin cerrar llega hasta el final de la línea. En un log, la
      * comilla puede ir escapada: `name=\"token\"`.
      */
-    private fun attributes(text: String, from: Int): Pair<Map<String, IntRange>, Int> {
+    fun attributes(text: String, from: Int): Pair<Map<String, IntRange>, Int> {
         val found = linkedMapOf<String, IntRange>()
         fun skip(start: Int, matches: (Char) -> Boolean): Int {
             var p = start
