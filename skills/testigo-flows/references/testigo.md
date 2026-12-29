@@ -1,6 +1,6 @@
 # testigo: lo que revisa y cómo leer lo que deja
 
-Según el código de testigo 0.4.0.
+Según el código de testigo 0.5.0.
 
 ## Qué flows ejecuta
 

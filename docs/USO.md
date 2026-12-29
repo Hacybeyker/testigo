@@ -237,14 +237,14 @@ Lo que depende de algo que falló queda sin revisar (`–`): sin dispositivo no 
 testigo doctor · revisa la máquina, el dispositivo y la app sin instalar ni cambiar nada
 
 Herramientas
-  ✔ testigo     0.4.0 · instalado con install.sh · ~/.testigo/cli/0.4.0
+  ✔ testigo     0.5.0 · instalado con install.sh · ~/.testigo/cli/0.5.0
   ✔ Java        21.0.8 · JAVA_HOME · /Applications/Android Studio.app/Contents/jbr/Contents/Home
   ✔ Maestro     2.11.0 · ~/.maestro/bin/maestro
   ! Fijada      testigo.yaml fija 2.10.0, pero tienes 2.11.0
                 → Instala esa versión con testigo setup desde esta carpeta o, si el equipo ya cambió de versión, actualiza maestro.version.
   ✔ adb         36.0.0 · ~/Library/Android/sdk/platform-tools/adb
   ✔ aapt2       build-tools 36.1.0 · ~/Library/Android/sdk/build-tools/36.1.0/aapt2
-  ✔ bundletool  1.18.3 · ~/.testigo/cli/0.4.0/tools/bundletool-all-1.18.3.jar
+  ✔ bundletool  1.18.3 · ~/.testigo/cli/0.5.0/tools/bundletool-all-1.18.3.jar
 
 Dispositivo
   ✔ Conectado   8a7b6c5d · 2201117TG · Android 13 (API 33)
@@ -566,12 +566,12 @@ Cada versión lleva `bin/`, `lib/`, `tools/` (bundletool), el README, el `CHANGE
 **A mano.** Se descomprime el archivo donde se quiera y se ejecuta su `bin/testigo setup`:
 
 ```bash
-shasum -a 256 -c testigo-0.4.0.zip.sha256              # verifica que el zip llegó entero
-unzip testigo-0.4.0.zip -d ~/herramientas
-~/herramientas/testigo-0.4.0/bin/testigo setup         # prepara la máquina y deja testigo en el PATH
+shasum -a 256 -c testigo-0.5.0.zip.sha256              # verifica que el zip llegó entero
+unzip testigo-0.5.0.zip -d ~/herramientas
+~/herramientas/testigo-0.5.0/bin/testigo setup         # prepara la máquina y deja testigo en el PATH
 ```
 
-En Windows (todavía sin probar) se descomprime igual, se agrega `testigo-0.4.0\bin` al PATH y el comando es `testigo` (`bin\testigo.bat`).
+En Windows (todavía sin probar) se descomprime igual, se agrega `testigo-0.5.0\bin` al PATH y el comando es `testigo` (`bin\testigo.bat`).
 
 **Actualizar.** Con `install.sh`, la misma línea: deja la versión nueva al lado de la anterior, mueve `cli/current` y borra las más viejas, así que quedan la activa y la anterior. La terminal ya apunta a `cli/current`, y si `testigo` es el de esta instalación y `~/.testigo/env.sh` ya usa `cli/current`, el instalador termina con «Listo: tu terminal ya usa esta versión». Si otro `testigo` va antes en el PATH (un zip a mano, o la carpeta de una versión que puso un setup anterior a la 0.3.0), lo avisa y pide `testigo setup` con la ruta completa. Para volver a la anterior, `TESTIGO_VERSION=<versión>`: no la descarga otra vez, porque sigue en la máquina (con una copia de `install.sh`, funciona sin red). Una instalación a mano se actualiza borrando su carpeta y descomprimiendo el archivo nuevo en el mismo lugar; con otra carpeta, su `bin/testigo setup` actualiza el PATH. El estado del runner, el Java descargado y la configuración de la terminal viven aparte, en `~/.testigo/`, y no cambian. Detalle en la [guía](GUIA.md#actualizar-el-cli).
 
