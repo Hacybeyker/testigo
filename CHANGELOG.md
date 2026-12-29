@@ -76,6 +76,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - La política detecta una credencial escrita como respaldo de una variable (`PASSWORD: ${PASSWORD || '…'}`).
 - `summary.md` nombra el archivo de red que de verdad se escribió (`network.har` con `--network-format har`), y el plan dice de dónde salen la calidad del video y el formato de red si no es de donde sale su fila.
 - `--save` avisa si la captura elegida en las preguntas no es la de ningún perfil y por eso no se guarda.
+- Repetir la línea de `install.sh` repara una instalación a la que le falta un archivo de `bin/` o de `lib/`, o que se cortó a la mitad, y sigue en la carpeta donde se instaló aunque no repitas `TESTIGO_HOME`; `--uninstall` también.
 
 ## 0.4.0 - 2026-11-09
 

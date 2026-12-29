@@ -543,7 +543,7 @@ Cada proceso de Maestro se lanza con `MAESTRO_CLI_NO_ANALYTICS=1`, `MAESTRO_DISA
 | `ANDROID_HOME`, `ANDROID_SDK_ROOT` | El Android SDK, en ese orden. Si no hay ninguna, la carpeta por defecto de Android Studio |
 | `ANDROID_SDK_HOME` | La carpeta que contiene `.android/`, con la debug key, si no es la de tu usuario |
 | `MAESTRO_DIR` | La carpeta de Maestro, si no es `~/.maestro` |
-| `TESTIGO_HOME` | La carpeta de `testigo`, si no es `~/.testigo`. La que usaste al instalar se recuerda |
+| `TESTIGO_HOME` | La carpeta de `testigo`, si no es `~/.testigo`. La que usaste al instalar se recuerda; `install.sh`, por el enlace de `~/.local/bin`: si también cambiaste `TESTIGO_BIN_DIR`, repítela |
 | `TESTIGO_BUNDLETOOL` | Otro jar de `bundletool`, en lugar del incluido |
 | `JAVA_OPTS`, `TESTIGO_OPTS` | Opciones de la JVM para `testigo` |
 | `NO_COLOR` | Sin colores |

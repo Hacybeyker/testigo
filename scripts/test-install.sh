@@ -22,7 +22,7 @@ zip=$dist/testigo-$version.zip
 [ -f "$zip" ] || fail "falta testigo-$version.zip en $dist"
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 unset TESTIGO_VERSION TESTIGO_ARCHIVE XDG_CONFIG_HOME
 HOME=$work/home
 mkdir "$HOME"
@@ -176,7 +176,17 @@ mkdir "$work/releases"
 for fake_version in 1.0.0 1.1.0 1.2.0; do
     fake=$work/releases/testigo-$fake_version
     mkdir -p "$fake/bin" "$fake/lib"
-    printf '#!/bin/sh\necho "testigo version %s"\n' "$fake_version" >"$fake/bin/testigo"
+    # Como el de verdad, no arranca sin su jar, y nombra otro que --version no carga.
+    echo jar >"$fake/lib/testigo-$fake_version.jar"
+    echo jar >"$fake/lib/otro.jar"
+    cat >"$fake/bin/testigo" <<EOF
+#!/bin/sh
+CLASSPATH=\$APP_HOME/lib/testigo-$fake_version.jar:\$APP_HOME/lib/otro.jar
+if [ -n "\$FAKE_NO_JAVA" ]; then echo "no encontré Java" >&2; exit 2; fi
+self=\$(readlink "\$0") || self=\$0
+if [ ! -f "\${self%/bin/testigo}/lib/testigo-$fake_version.jar" ]; then echo "Unable to access jarfile" >&2; exit 1; fi
+echo "testigo version $fake_version"
+EOF
     chmod +x "$fake/bin/testigo"
     (cd "$work/releases" && tar -czf "testigo-$fake_version.tar.gz" "testigo-$fake_version" && rm -rf "testigo-$fake_version")
     if command -v sha256sum >/dev/null 2>&1; then sha256sum "$fake.tar.gz"; else shasum -a 256 "$fake.tar.gz"; fi >"$fake.tar.gz.sha256"
@@ -213,6 +223,54 @@ active "volver atrás sin red" 1.0.0 "1.0.0 1.1.0 current "
 release FAKE_DOWN=1; expect "la última" 0 "reintento en 2 segundos"
 active "la última" 1.2.0 "1.0.0 1.2.0 current "
 ok "actualiza, repite sin descargar, vuelve atrás sin red y conserva la activa y la anterior"
+
+# Una instalación dañada se repara al repetir la línea, y la que un kill -9 dejó apartada vuelve sin red.
+rm "$cli/1.2.0/lib/testigo-1.2.0.jar"
+release; expect "sin un jar" 0 "testigo version 1.2.0"
+rm -rf "$cli/1.2.0/bin"
+release; expect "sin bin/" 0 "testigo version 1.2.0"
+: >"$cli/1.2.0/lib/otro.jar"
+release; expect "un jar vacío que --version no carga" 0
+[ -s "$cli/1.2.0/lib/otro.jar" ] || fail "no reparó un jar vacío que --version no carga"
+active "reparar" 1.2.0 "1.0.0 1.2.0 current "
+mkdir "$cli/.install.cortada"
+echo 999999 >"$cli/.install.cortada/pid"
+mv "$cli/1.2.0" "$cli/.install.cortada/old"
+# Con ese instalador todavía en marcha no se toca: está justo entre los dos mv.
+mv "$cli/.install.cortada/pid" "$work/pid"
+echo $$ >"$cli/.install.cortada/pid"
+release TESTIGO_VERSION=1.2.0 FAKE_DOWN=99; expect "otro instalador en marcha" 1 "no pude consultar"
+[ -d "$cli/.install.cortada/old" ] || fail "le quitó la versión a otro instalador en marcha"
+mv "$work/pid" "$cli/.install.cortada/pid"
+release TESTIGO_VERSION=1.2.0 FAKE_DOWN=99; expect "cortada entre los dos mv" 0 "ya está en esta máquina"
+rm -rf "$cli/.install.cortada"
+active "cortada entre los dos mv" 1.2.0 "1.0.0 1.2.0 current "
+ok "repara una instalación dañada o cortada"
+
+# Sin Java la versión está bien: volver atrás no descarga nada, y dice cómo conseguirlo.
+release TESTIGO_VERSION=1.0.0 FAKE_DOWN=99 FAKE_NO_JAVA=1; expect "volver atrás sin Java ni red" 0 "necesita Java 17 o más"
+release TESTIGO_VERSION=1.2.0 FAKE_DOWN=99 FAKE_NO_JAVA=1; expect "otra vez la 1.2.0" 0 "ya está en esta máquina"
+active "sin Java" 1.2.0 "1.0.0 1.2.0 current "
+ok "sin Java no da por dañado lo que ya está"
+
+# Una versión que no se puede borrar. root borra cualquiera.
+if [ "$(id -u)" != 0 ]; then
+    chmod 555 "$cli/1.0.0/lib"
+    release TESTIGO_VERSION=1.1.0; expect "no puede borrar la que sobra" 0 "no pude borrar"
+    for entry in "$cli"/.install.*; do touch -t 202601010000 "$entry"; done
+    release TESTIGO_VERSION=1.2.0 FAKE_DOWN=99; expect "con restos que no puede borrar" 0 "no pude borrar"
+    code=0
+    sh "$installer" --uninstall >"$work/log" 2>&1 || code=$?
+    # El enlace ya no está para recordar la carpeta: el mensaje la da.
+    expect "--uninstall sin permisos" 1 "revisa sus permisos y repite con TESTIGO_HOME=\"${cli%/cli}\""
+    if grep -q "no son de testigo" "$work/log"; then fail "dice que no es de testigo lo que no pudo borrar"; fi
+    chmod -R u+w "$cli"
+    run "--uninstall con permisos" sh "$installer" --uninstall
+    [ ! -e "$cli" ] || fail "--uninstall dejó restos: $(entries)"
+    release TESTIGO_VERSION=1.0.0; expect "de nuevo la 1.0.0" 0
+    release; expect "de nuevo la 1.2.0" 0
+    ok "lo que no puede borrar se dice, y no impide la próxima instalación"
+fi
 
 release TESTIGO_VERSION=9.9.9; expect "versión que no existe" 1 "no existe la versión 9.9.9"
 release TESTIGO_VERSION=1.1.0 FAKE_DOWN=99; expect "sin red" 1 "no pude consultar"
@@ -279,7 +337,36 @@ release TESTIGO_HOME="$TESTIGO_HOME/" TESTIGO_VERSION=1.1.0; expect "TESTIGO_HOM
 [ "$("$TESTIGO_BIN_DIR/testigo" --version)" = "testigo version 1.1.0" ] || fail "con / al final no reconoce su enlace"
 run "--uninstall con / al final" env TESTIGO_HOME="$TESTIGO_HOME/" sh "$installer" --uninstall
 if [ -L "$TESTIGO_BIN_DIR/testigo" ] || [ -e "$cli" ]; then fail "--uninstall con / al final dejó algo"; fi
-ok "reconoce TESTIGO_HOME relativa y con / al final"
+# shellcheck disable=SC2088 # la ~ sin cambiar, como llega entre comillas
+release TESTIGO_HOME="~/estado" TESTIGO_VERSION=1.0.0; expect "TESTIGO_HOME con ~ entre comillas" 0
+[ -d "$HOME/estado/cli/1.0.0" ] || fail "la ~ de TESTIGO_HOME no es la carpeta del usuario"
+rm -rf "$HOME/estado" "$TESTIGO_BIN_DIR/testigo"
+ok "reconoce TESTIGO_HOME relativa, con ~ y con / al final"
+
+# Instalado en otra carpeta: la línea de siempre, sin la variable, sigue en ella, y --uninstall también.
+other=$work/otra
+release TESTIGO_HOME="$other" TESTIGO_VERSION=1.0.0; expect "otra TESTIGO_HOME" 0
+release TESTIGO_HOME=; expect "actualizar sin TESTIGO_HOME" 0 "sigo ahí"
+[ "$("$TESTIGO_BIN_DIR/testigo" --version)" = "testigo version 1.2.0" ] || fail "sin TESTIGO_HOME actualizó otra carpeta"
+# También si un kill -9 dejó apartada la versión activa.
+mkdir "$other/cli/.install.cortada"
+mv "$other/cli/1.2.0" "$other/cli/.install.cortada/old"
+release TESTIGO_HOME= TESTIGO_VERSION=1.2.0 FAKE_DOWN=99; expect "cortada, sin TESTIGO_HOME" 0 "sigo ahí"
+[ "$("$TESTIGO_BIN_DIR/testigo" --version)" = "testigo version 1.2.0" ] || fail "sin TESTIGO_HOME no recuperó la versión apartada"
+run "--uninstall sin TESTIGO_HOME" env TESTIGO_HOME= sh "$installer" --uninstall
+grep -q "$other/jdk" "$work/log" || { cat "$work/log" >&2; fail "--uninstall habla de otra carpeta"; }
+if [ -L "$TESTIGO_BIN_DIR/testigo" ] || [ -e "$other/cli" ]; then fail "--uninstall sin TESTIGO_HOME dejó algo"; fi
+# Un enlace con la misma forma, pero a una carpeta que no es de testigo: no se sigue ni se toca.
+mkdir -p "$other/cli/1.0.0/bin"
+ln -s 1.0.0 "$other/cli/current"
+: >"$other/cli/1.0.0/bin/testigo"
+ln -s "$other/cli/current/bin/testigo" "$TESTIGO_BIN_DIR/testigo"
+release TESTIGO_HOME= TESTIGO_VERSION=1.0.0; expect "un enlace que solo se parece" 0 "no lo toqué"
+[ -d "$HOME/.testigo/cli/1.0.0" ] || fail "siguió el enlace de otra cosa"
+[ "$(ls "$other/cli")" = "1.0.0
+current" ] || fail "tocó la carpeta de otra cosa"
+rm -rf "$HOME/.testigo" "$TESTIGO_BIN_DIR/testigo"
+ok "recuerda la carpeta en la que se instaló"
 
 # El script cortado a media descarga no hace nada: todo está en funciones y la última línea llama a main.
 script_lines=$(wc -l <"$installer")
