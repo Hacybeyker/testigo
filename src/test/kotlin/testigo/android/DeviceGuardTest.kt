@@ -186,6 +186,17 @@ class DeviceGuardTest {
     }
 
     @Test
+    fun `despues del flow dice si la pantalla quedo apagada`() {
+        val device = FakeDevice()
+        val guard = guard(device)
+
+        assertFalse(guard.screenOff())
+        device.asleep = true
+        assertTrue(guard.screenOff())
+        assertTrue(device.shells.none { it.startsWith("input ") }, "solo mira: no la enciende")
+    }
+
+    @Test
     fun `un bloqueo con PIN no se puede saltar, lo dice y detiene la corrida`() {
         val device = FakeDevice().apply {
             asleep = true

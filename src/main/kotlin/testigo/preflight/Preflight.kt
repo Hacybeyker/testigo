@@ -4,6 +4,7 @@ import testigo.TestigoException
 import testigo.android.Adb
 import testigo.android.AndroidSdk
 import testigo.android.BootWait
+import testigo.android.DeviceHealth
 import testigo.android.DeviceInfo
 import testigo.android.DeviceSelector
 import testigo.artifact.AabSigning
@@ -94,7 +95,7 @@ class Preflight(
         progress("Instalación    ${outcome.label}")
         val uid = adb.installedPackage(device.serial, app.packageName)?.uid
 
-        return PreflightResult(sdk.adb, device, app, uid, outcome, warnings(plan, app))
+        return PreflightResult(sdk.adb, device, app, uid, outcome, warnings(plan, app) + DeviceHealth.warnings(adb, device).map { "${it.name}: ${it.what}. ${it.fix}" })
     }
 
     private fun signing(plan: RunPlan): AabSigning? {

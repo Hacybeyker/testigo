@@ -319,6 +319,17 @@ class FlowExecutorTest {
     }
 
     @Test
+    fun `si la pantalla quedo apagada, el fallo lo dice, y si el flow paso no`() {
+        val clean = LogOutcome(null, null, null)
+        fun off() = FakeGuard(listOf(DeviceCheck()), off = true)
+
+        val failed = runWith(clean, guard = off())
+        assertEquals("la pantalla estaba apagada al terminar este flow", failed.deviceNote)
+        assertTrue(failed.reason!!.startsWith("la pantalla estaba apagada"), failed.reason)
+        assertNull(runWith(clean, file = "ok.yaml", guard = off()).deviceNote)
+    }
+
+    @Test
     fun `sin sanitizar la evidencia queda tal cual y no hay leak scan`() {
         val result = FlowExecutor(MaestroCli(fakeMaestro()))
             .run(listOf(flow("con_jwt.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("e0"), "com.empresa.app")
@@ -507,13 +518,15 @@ class FlowExecutorTest {
     }
 
     /** Un guardián con respuestas fijas, una por flow. */
-    private class FakeGuard(private val checks: List<DeviceCheck>, private val restartedDuring: List<Boolean> = emptyList()) : DeviceGuard {
+    private class FakeGuard(private val checks: List<DeviceCheck>, private val restartedDuring: List<Boolean> = emptyList(), private val off: Boolean = false) : DeviceGuard {
         private var before = 0
         private var during = 0
 
         override fun beforeFlow(): DeviceCheck = checks[before++]
 
         override fun restartedDuringFlow(): Boolean = restartedDuring.getOrElse(during++) { false }
+
+        override fun screenOff(): Boolean = off
     }
 
     @Test

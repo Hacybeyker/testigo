@@ -357,6 +357,7 @@ class FlowExecutor(
         val duration = (System.nanoTime() - started).nanoseconds
         heldSession = outcome.forced
         val restartedDuring = guard?.restartedDuringFlow() == true
+        val screenOff = !restartedDuring && guard?.screenOff() == true
         // El flow ya corrió: si adb deja de contestar al guardar su evidencia, falta esa parte y se anota, pero el resultado de
         // este flow y los de los anteriores no se pierden.
         val videoOutcome = video?.let { orNote({ note -> VideoOutcome(emptyList(), "no se pudo guardar el video: $note") }) { it.finish(dir) } }
@@ -397,6 +398,7 @@ class FlowExecutor(
             "el dispositivo se reinició antes de este flow".takeIf { restartedBefore },
             "el dispositivo se reinició o dejó de responder durante este flow".takeIf { restartedDuring },
             "adb perdió la conexión con el dispositivo durante este flow".takeIf { unexplained && !restartedDuring && logOutcome?.disconnected == true },
+            "la pantalla estaba apagada al terminar este flow".takeIf { unexplained && screenOff },
         ).joinToString("; ").takeIf { it.isNotEmpty() }
         // Un crash o un ANR de la app es un fallo aunque Maestro haya terminado bien.
         val failure = listOfNotNull(

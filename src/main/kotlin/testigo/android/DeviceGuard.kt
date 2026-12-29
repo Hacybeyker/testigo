@@ -28,6 +28,9 @@ interface DeviceGuard {
 
     /** Después del flow: true si el dispositivo se reinició, o dejó de responder, mientras corría. */
     fun restartedDuringFlow(): Boolean
+
+    /** La pantalla está apagada: después de un flow que falló, puede ser la causa. */
+    fun screenOff(): Boolean = false
 }
 
 /**
@@ -105,6 +108,8 @@ class AdbDeviceGuard(
         knownBoot = null
         return true
     }
+
+    override fun screenOff(): Boolean = !awake()
 
     /** null si la pantalla quedó encendida y sin keyguard; si no, por qué no se puede seguir. */
     private fun prepareScreen(notes: MutableList<String>): String? {

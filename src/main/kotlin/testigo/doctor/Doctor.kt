@@ -6,6 +6,7 @@ import testigo.ExitCode
 import testigo.android.Adb
 import testigo.android.AndroidSdk
 import testigo.android.AppFiles
+import testigo.android.DeviceHealth
 import testigo.android.DeviceInfo
 import testigo.android.DeviceSelector
 import testigo.android.InstalledPackage
@@ -297,8 +298,11 @@ class Doctor(
         } catch (e: TestigoException) {
             Check("Conectado", CheckStatus.FAIL, e.message.orEmpty().lines().first().removeSuffix(":"), deviceFix(e.message.orEmpty()))
         }
-        return DoctorSection("Dispositivo", listOfNotNull(check, miui(adb)))
+        return DoctorSection("Dispositivo", listOfNotNull(check, miui(adb)) + health(adb))
     }
+
+    private fun health(adb: Adb): List<Check> =
+        deviceInfo?.let { DeviceHealth.warnings(adb, it) }.orEmpty().map { Check(it.name, CheckStatus.WARN, it.what, it.fix) }
 
     /**
      * Xiaomi (MIUI o HyperOS) pide confirmar en el teléfono cada instalación por USB, y Maestro instala su driver en cada

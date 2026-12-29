@@ -61,6 +61,7 @@ class DoctorTest {
         var pageSize = "4096"
         var adbVersion: CommandResult = ok("Android Debug Bridge version 1.0.41\nVersion 36.0.0-13206524\nInstalled as /sdk/platform-tools/adb\n")
         var aapt2Version: CommandResult = ok("Android Asset Packaging Tool (aapt) 2.19-13193326\n")
+        var health = "/dev/block/dm-44 6082144 848196 5091736 15% /data\n1800000\n  mStayOn=false\n"
         val commands = mutableListOf<List<String>>()
 
         override fun run(command: List<String>, timeout: Duration): CommandResult {
@@ -102,6 +103,7 @@ class DoctorTest {
                 "id -u" -> ok(if (root) "0\n" else "2000\n")
                 "getprop ro.miui.ui.version.name; getprop ro.mi.os.version.name; getprop persist.security.adbinstall" ->
                     ok("$miui\n$hyperOs\n$adbInstall\n")
+                "df -k /data; settings get system screen_off_timeout; dumpsys power | grep mStayOn=" -> ok(health)
                 "getconf PAGE_SIZE; getprop ro.product.cpu.abi" -> ok("$pageSize\narm64-v8a\n")
                 "run-as $pkg ls databases", "ls /data/data/$pkg/databases" -> if (databasesError.isEmpty()) ok(databases) else CommandResult(1, "", databasesError)
                 else -> error("shell inesperado: $shell")
@@ -506,6 +508,15 @@ class DoctorTest {
         assertTrue(unknown.detail.endsWith("no pude saber si «Instalar vía USB» está activado"), unknown.detail)
 
         assertTrue(doctor().sections.flatMap { it.checks }.none { it.name == "Xiaomi" })
+    }
+
+    @Test
+    fun `avisa si al dispositivo le queda poco espacio o apaga pronto la pantalla`() {
+        val report = doctor(FakeTools().apply { health = "/dev/block/dm-44 6082144 5919956 19976 100% /data\n30000\n  mStayOn=false\n" })
+
+        assertEquals(listOf("Conectado", "Espacio", "Pantalla"), report.sections[1].checks.map { it.name })
+        assertEquals(CheckStatus.WARN, report.check("Espacio").status)
+        assertTrue(report.check("Pantalla").fix!!.contains("adb -s abc123 shell settings put system screen_off_timeout"), report.check("Pantalla").fix)
     }
 
     @Test
