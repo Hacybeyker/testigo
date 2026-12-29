@@ -20,6 +20,11 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Si ningún flow tiene un tag de `--tags`, `run` y `list` lo avisan y dicen qué tags hay en la suite.
 - `--no-keep-raw`, para una corrida que no conserve los datos crudos aunque `evidence.keep_raw` diga que sí.
 - El plan avisa de un flag sin efecto: `--video-bitrate` en una corrida sin video o `--network-format` en una sin red.
+- Autocompletado con Tab en zsh y bash: comandos, opciones, valores y archivos. Lo carga el `env.sh` de `testigo setup`. Si ya usabas `testigo`, ejecuta `testigo setup` una vez para activarlo: hasta entonces, `testigo doctor` avisa que tu terminal está desactualizada.
+- `testigo setup` encuentra también el Java de Homebrew, SDKMAN, IntelliJ y JetBrains Toolbox.
+- `testigo doctor` avisa si el entorno que dejó `testigo setup` quedó viejo o si tu perfil no lo carga.
+- `install.sh` dice de qué versión a cuál pasaste y la línea para volver.
+- La guía explica cómo correr `testigo` desde un `cron`, por `ssh` o en un servidor de CI.
 
 ### Cambiado
 
@@ -29,6 +34,10 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Fuera de una suite, `testigo list` y `testigo run` dicen que no encontraron `testigo.yaml` y cómo seguir, antes de preguntar nada. `testigo doctor` ya no dice «Listo para testigo run».
 - La consola y `summary.md` muestran el `name` del flow como está escrito (`Iniciar sesión`). El de la carpeta queda para las rutas, `metadata.json` y `junit.xml`.
 - La carpeta de un flow pierde las tildes, no las letras: `Iniciar sesión` deja la evidencia en `Iniciar_sesion/`, no en `Iniciar_sesi_n/`. Ese nombre también es el `name` de `metadata.json`.
+- `testigo setup --yes` descarga Java sin preguntar, también sin una terminal: es lo que decía su ayuda. Antes, en un script, terminaba con código 2.
+- El Java que descarga `testigo setup` es Eclipse Temurin 21.0.13.1.
+- `install.sh` se niega a correr con `sudo` sobre tu carpeta personal, porque quedaría de root. Si ya te pasó, muestra el comando que lo arregla.
+- `install.sh --uninstall` nombra solo lo que de verdad queda de `testigo setup`, con el comando exacto para quitar cada cosa.
 
 ### Corregido
 
@@ -46,12 +55,25 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - La guía recomienda Chucker 4.4.0: la 4.3.1 no compila con JDK 17.
 - Con `--redact`, la consola y `summary.md` dicen cuántas imágenes y videos quedaron sin enmascarar. Antes la evidencia salía como sanitizada sin mencionarlos.
 - Modo interactivo: en una terminal angosta, cada tecla ya no deja una copia del título en la pantalla.
-- En una terminal que no deja leer tecla por tecla (un contenedor de solo lectura), `testigo run` y `testigo init` lo dicen y siguen sin preguntar. Antes `init` terminaba con un stacktrace.
+- En una terminal que no deja leer tecla por tecla (un contenedor de solo lectura), `testigo run`, `init` y `setup` lo dicen y siguen sin preguntar. Antes `init` terminaba con un stacktrace.
 - Una carpeta de evidencia donde no se puede escribir se avisa antes de instalar la app, con código 2, no después.
 - El plan ya no muestra dos veces una variable de `.env.testigo` que `--env` reemplaza, y dice cuál gana.
 - `testigo list --tags ""` avisa que no filtra, igual que `testigo run`.
 - Si el propio `testigo` falla por la JVM (sin memoria, una librería que no carga), termina con código 2. Antes salía con 1, que significa «un flow falló».
 - `--save` conserva el comentario de un valor sin comillas que tiene una coma y un apóstrofo, y el final de cada línea en un `testigo.yaml` que mezcla los de Windows y Unix.
+- En un Linux sin locale (un `cron`, un contenedor, un servidor de CI), `testigo` ya funciona si tu carpeta personal o la suite tienen un acento en la ruta, y Maestro recibe bien los valores con acentos de `.env.testigo`.
+- La licencia del Android SDK la sigues aceptando tú con las command-line tools más nuevas de Google, que la dan por aceptada sin mostrarla. `testigo setup` pregunta antes; con `--yes`, no instala el SDK y dice qué hacer. Tampoco manda datos de uso a Google.
+- Una red que deja de responder ya no deja esperando para siempre a `install.sh` ni a `testigo setup`. `testigo setup` reintenta además un corte, como ya hacía `install.sh`.
+- Si una descarga falla, el error dice el motivo: no queda espacio, `curl` no reconoce el certificado (el proxy de una empresa) o la red. Antes siempre culpaba a la conexión.
+- `testigo setup` y `testigo doctor` comprueban que Maestro, `adb` y `aapt2` arranquen, y dicen por qué no. Antes bastaba con que el archivo estuviera, y el error salía en `testigo run`. Si el Maestro dañado es el de `testigo setup`, ofrece reinstalarlo.
+- En Linux ARM, `testigo setup` ya no descarga el `adb` y el `aapt2` de Google, que ahí no arrancan: usa los de tu distribución y dice cómo instalarlos.
+- `testigo setup` configura la terminal que usas aunque falte la variable `SHELL`, no toca `~/.profile` si tu terminal no lo lee (tcsh, nu, PowerShell) y no pide agregar `testigo` al PATH si ya está por `~/.local/bin`.
+- Si `HOME` no es la carpeta personal del sistema (pasa en contenedores), `testigo` usa siempre `HOME`: antes no veía el Maestro ni el SDK instalados ahí.
+- `sdkmanager` usa tu proxy también si lo defines en minúsculas (`https_proxy`).
+- `install.sh` repara una versión con un archivo cortado o que falta. Antes la daba por buena y fallaba después, en `testigo run`.
+- Varios `install.sh` a la vez en la misma máquina ya no se estorban, y un disco que no deja ejecutar programas o una carpeta de otro usuario tienen un mensaje claro.
+- Si no se puede crear la debug key, `testigo setup` muestra el error completo de `keytool`.
+- El comando de las notas del release para verificar los archivos ya no da error si no los bajaste todos.
 
 ## 0.5.0 - 2026-12-29
 
