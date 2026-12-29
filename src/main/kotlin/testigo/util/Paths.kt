@@ -4,6 +4,15 @@ import java.nio.file.Path
 
 private val HOME_PREFIX = Regex("^~(?=/|$)")
 
+/**
+ * La carpeta de la persona: `$HOME`, la misma que usan `install.sh`, `bin/testigo` y la terminal. Java la saca del sistema
+ * (`user.home`): en un contenedor de CI es otra, y con un usuario sin nombre es `?`. En Windows, `HOME` no es lo habitual.
+ */
+fun userHome(env: Map<String, String> = System.getenv()): Path {
+    val shell = env["HOME"]?.takeIf { java.io.File.separatorChar == '/' && it.startsWith("/") }
+    return Path.of(shell ?: System.getProperty("user.home"))
+}
+
 /** En Windows, la `\` separa carpetas: solo se quita delante de un espacio. */
 private val ESCAPED = Regex(if (java.io.File.separatorChar == '\\') """\\( )""" else """\\(.)""")
 
@@ -11,7 +20,7 @@ private val ESCAPED = Regex(if (java.io.File.separatorChar == '\\') """\\( )""" 
  * `~/builds/app.apk` con la carpeta del usuario en lugar del `~`. La terminal solo lo hace cuando el `~` va suelto: no en
  * `--app=~/x`, ni en un valor de `testigo.yaml`, ni en una respuesta escrita.
  */
-fun String.expandHome(home: String = System.getProperty("user.home")): String =
+fun String.expandHome(home: String = userHome().toString()): String =
     HOME_PREFIX.replace(this) { home }
 
 /** [path] relativa a esta carpeta, con el `~` inicial expandido y sin `..`. */

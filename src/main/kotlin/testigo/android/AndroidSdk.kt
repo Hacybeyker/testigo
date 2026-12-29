@@ -1,6 +1,7 @@
 package testigo.android
 
 import testigo.TestigoException
+import testigo.util.userHome
 import java.nio.file.Path
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
@@ -25,7 +26,7 @@ data class AndroidSdk(val adb: Path, private val aapt2Path: Path?) {
          */
         fun locate(
             env: Map<String, String> = System.getenv(),
-            home: Path = Path.of(System.getProperty("user.home")),
+            home: Path = userHome(env),
             osName: String = System.getProperty("os.name"),
         ): AndroidSdk {
             val windows = osName.startsWith("Windows", ignoreCase = true)

@@ -5,6 +5,7 @@ import testigo.artifact.ArtifactFormat
 import testigo.cli.EquivalentCommand
 import testigo.maestro.FlowHeader
 import testigo.maestro.FlowHeaderReader
+import testigo.util.userHome
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -343,7 +344,7 @@ class RunPlannerTest {
 
     @Test
     fun `una ruta con tilde es la carpeta del usuario, en testigo yaml y en los flags`() {
-        val home = Path.of(System.getProperty("user.home"))
+        val home = userHome()
         val config = ProjectConfig(app = AppConfig(artifact = "~/builds/app.apk"), evidence = EvidenceConfig(dir = "~/evidencia"))
 
         val fromProject = plan(project = project(config))

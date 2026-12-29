@@ -1,5 +1,6 @@
 package testigo.artifact
 
+import testigo.util.userHome
 import java.io.IOException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -29,7 +30,7 @@ object BuildFinder {
     private const val MAX_DEPTH = 6
     private const val MAX_DIRS = 5_000
 
-    fun near(dir: Path, home: Path = Path.of(System.getProperty("user.home")), max: Int = 10): List<Path> {
+    fun near(dir: Path, home: Path = userHome(), max: Int = 10): List<Path> {
         val base = dir.toAbsolutePath().normalize()
         val parent = base.parent?.takeIf { it.parent != null && !(home.startsWith(it) && it != home) }
         val roots = listOfNotNull(base, parent).distinct()

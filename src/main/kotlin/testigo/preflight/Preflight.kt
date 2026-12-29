@@ -19,6 +19,7 @@ import testigo.config.RunPlan
 import testigo.process.CommandRunner
 import testigo.util.displayFrom
 import testigo.util.resolvePath
+import testigo.util.userHome
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
@@ -35,7 +36,7 @@ data class PreflightResult(
 
 /** Carpeta del runner en la máquina del dev: estado de instalaciones y caché de APKs generados desde AAB. */
 object TestigoHome {
-    fun dir(env: Map<String, String> = System.getenv(), home: Path = Path.of(System.getProperty("user.home"))): Path =
+    fun dir(env: Map<String, String> = System.getenv(), home: Path = userHome(env)): Path =
         env["TESTIGO_HOME"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: home.resolve(".testigo")
 }
 

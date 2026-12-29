@@ -7,6 +7,7 @@ import testigo.doctor.CheckStatus
 import testigo.maestro.MaestroCli
 import testigo.policy.MaestroEnvironment
 import testigo.util.tilde
+import testigo.util.userHome
 import java.nio.file.Path
 import java.nio.file.Files
 import kotlin.io.path.isDirectory
@@ -29,7 +30,7 @@ private val SDK_PARTS = listOf("platform-tools", "build-tools", "cmdline-tools",
 /** Lo que `testigo setup` sabe de esta máquina. Se arma con [Machine.inspect]; las reglas están en [SetupPlan]. */
 data class MachineState(
     val windows: Boolean,
-    /** `user.home`: donde viven las herramientas (`~/.maestro`, `~/Library/Android/sdk`). */
+    /** Ver [userHome]: donde viven las herramientas (`~/.maestro`, `~/Library/Android/sdk`). */
     val home: Path,
     /** `$HOME`: donde la terminal busca sus archivos de inicio. Casi siempre es la misma carpeta. */
     val shellHome: Path,
@@ -100,7 +101,7 @@ object Machine {
         env: Map<String, String> = System.getenv(),
         osName: String = System.getProperty("os.name"),
         arch: String = System.getProperty("os.arch"),
-        home: Path = Path.of(System.getProperty("user.home")),
+        home: Path = userHome(env),
         javaVersion: String = System.getProperty("java.version"),
         javaHomeProperty: Path = Path.of(System.getProperty("java.home")),
         appHome: Path? = appHome(env),

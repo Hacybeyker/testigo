@@ -104,7 +104,7 @@ Ninguna: el build deja un solo artefacto, en `.zip` y `.tar.gz`. `examples/demo-
 - El shell corre con el bash 3.2 de macOS y con `dash`; los scripts de Python, con 3.8.
 - `install.sh` hace sus propios reintentos: no uses `curl --retry`. El `curl` 8.14.1 de macOS sale con 0 aunque la descarga falle.
 - Gradle (wrapper) va con la versión más nueva que Kotlin soporta oficialmente, salvo por seguridad; la excepción vigente y su motivo están en `gradle/libs.versions.toml`.
-- **Pruebas en la máquina de quien desarrolla:** en macOS, cambiar `HOME` no aísla a Java. Para probar `testigo setup`, define `HOME`, `TESTIGO_HOME` y `JAVA_TOOL_OPTIONS=-Duser.home=<carpeta temporal>`, y quita `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `MAESTRO_DIR` y `ZDOTDIR`.
+- **Pruebas en la máquina de quien desarrolla:** `testigo` sigue a `HOME`, pero Maestro, `sdkmanager` y `bundletool` usan la carpeta que Java saca del sistema. Para probar `testigo setup`, define `HOME`, `TESTIGO_HOME` y `JAVA_TOOL_OPTIONS=-Duser.home=<carpeta temporal>`, y quita `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `MAESTRO_DIR` y `ZDOTDIR`.
 
 ## Git
 

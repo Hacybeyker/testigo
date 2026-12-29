@@ -175,6 +175,17 @@ check "JAVA_HOME=$work/jdk21"
 expect "sin el comando locale" 0 "LC_ALL= "
 ok "en Linux sin locale UTF-8 usa C.UTF-8, para las rutas con acentos"
 
+# Un usuario sin nombre en el sistema (docker run -u 12345): Java no sabe su carpeta, y la llamaría «?».
+check "JAVA_HOME=$work/jdk21"
+silent "un usuario con nombre" user.home
+rm "$work/tools/id"
+printf '#!/bin/sh\necho "id: cannot find name for user ID 12345" >&2\nexit 1\n' >"$work/tools/id"
+chmod +x "$work/tools/id"
+check "JAVA_HOME=$work/jdk21"
+expect "un usuario sin nombre" 0 "\"-Duser.home=$home\""
+rm "$work/tools/id"
+ok "con un usuario sin nombre, le dice a Java cuál es su carpeta"
+
 # Con una terminal, que da script(1). Las opciones cambian entre macOS y Linux.
 if ! command -v script >/dev/null 2>&1; then
     printf '%s\n' "--   sin script(1): no se probó la oferta de descargar el JDK"

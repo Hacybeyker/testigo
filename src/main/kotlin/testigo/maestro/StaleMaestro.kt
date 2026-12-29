@@ -120,6 +120,7 @@ class StaleMaestro(
         fun of(
             stateDir: Path,
             serial: String,
+            // La de Java y no $HOME: es la que usa Maestro para anotar sus sesiones.
             home: Path = Path.of(System.getProperty("user.home")),
             deleteVideo: (String) -> Boolean? = { false },
         ) = StaleMaestro(

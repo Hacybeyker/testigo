@@ -42,6 +42,7 @@ import testigo.setup.Machine
 import testigo.util.displayFrom
 import testigo.util.readTextOrFail
 import testigo.util.resolvePath
+import testigo.util.userHome
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.deleteIfExists
@@ -79,7 +80,7 @@ class Doctor(
     private val headerReader: FlowHeaderReader,
     private val cwd: Path,
     private val env: Map<String, String> = System.getenv(),
-    private val home: Path = Path.of(System.getProperty("user.home")),
+    private val home: Path = userHome(env),
     private val osName: String = System.getProperty("os.name"),
     private val runner: CommandRunner = ProcessCommandRunner(),
     private val maestroVersion: (MaestroCli) -> String? = { it.version() },

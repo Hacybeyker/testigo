@@ -3,6 +3,7 @@ package testigo.maestro
 import testigo.TestigoException
 import testigo.policy.MaestroProcess
 import testigo.process.Cleanup
+import testigo.util.userHome
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -130,7 +131,7 @@ class MaestroCli(
          */
         fun locate(
             env: Map<String, String> = System.getenv(),
-            home: Path = Path.of(System.getProperty("user.home")),
+            home: Path = userHome(env),
             osName: String = System.getProperty("os.name"),
         ): MaestroCli {
             val names = if (osName.startsWith("Windows", ignoreCase = true)) {

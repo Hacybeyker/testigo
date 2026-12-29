@@ -11,6 +11,7 @@ import testigo.config.RunOptions
 import testigo.config.RunPlanner
 import testigo.maestro.FlowHeader
 import testigo.maestro.FlowHeaderReader
+import testigo.util.userHome
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -203,7 +204,7 @@ class InteractiveRunTest {
         assertEquals("Ruta del APK o AAB (no hay app.artifact en testigo.yaml)", typed.asked.last())
 
         // Como la deja el arrastre a la terminal o la escribe una persona: con ~, comillas o espacios escapados.
-        val home = Path.of(System.getProperty("user.home"))
+        val home = userHome()
         listOf("~/builds/mi app.apk", "'~/builds/mi app.apk'", "~/builds/mi\\ app.apk").forEach { path ->
             val picked = InteractiveRun(FakeAsker(text = path), reader, tmp.resolve("suite")).ask(RunOptions(), noApp)!!
             assertEquals(home.resolve("builds/mi app.apk"), picked.app, path)

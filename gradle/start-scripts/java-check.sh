@@ -254,4 +254,8 @@ fi
 
 # testigo: la salida va siempre en UTF-8. Sin locale (contenedores, SSH, CI), Java escribiría "?" en vez de acentos y ✔.
 TESTIGO_OPTS="-Dfile.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8 -Dsun.stderr.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 $TESTIGO_OPTS"
+# Un usuario sin nombre en el sistema (docker run -u 12345): user.home sería «?», y Java crearía esa carpeta en la actual.
+if [ -n "$HOME" ] && ! id -un >/dev/null 2>&1 ; then
+    TESTIGO_OPTS="\"-Duser.home=$HOME\" $TESTIGO_OPTS"
+fi
 
