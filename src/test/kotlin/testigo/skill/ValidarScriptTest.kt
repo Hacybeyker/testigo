@@ -33,14 +33,14 @@ class ValidarScriptTest {
     }
 
     /** El código de salida y la salida de `validar.py <flow>`. */
-    private fun validar(flow: String): Pair<Int, String> {
+    private fun validar(vararg flows: String): Pair<Int, String> {
         val python = Python.find()
         assumeTrue(python != null, "no hay python3 en esta máquina")
         val bin = tmp.resolve("bin").createDirectories()
         bin.resolve("testigo").also { it.writeText("#!/bin/sh\necho 'Política local-only: OK'\n") }.toFile().setExecutable(true)
         bin.resolve("maestro").also { it.writeText("#!/bin/sh\nexit 0\n") }.toFile().setExecutable(true)
         val output = tmp.resolve("salida.txt")
-        val builder = ProcessBuilder(python!!, "-I", script.toString(), flow)
+        val builder = ProcessBuilder(listOf(python!!, "-I", script.toString()) + flows)
             .directory(tmp.toFile())
             .redirectErrorStream(true)
             .redirectOutput(output.toFile())
@@ -75,6 +75,42 @@ class ValidarScriptTest {
         for ((line, target) in listOf(5 to "../afuera", 8 to "/absoluta", 9 to "../en-linea", 10 to "../corta", 12 to "../entre-comillas")) {
             assertTrue("capturas.yaml:$line takeScreenshot con ruta fuera de la carpeta de la corrida ($target)" in out, "falta $target (línea $line):\n$out")
         }
+    }
+
+    @Test
+    fun `un flow que no existe o una carpeta no quedan como validados`() {
+        val good = flow("bien.yaml", "- launchApp\n")
+
+        for (bad in listOf("flows/no.yaml", "flows")) {
+            val (code, out) = validar(good, bad)
+            assertEquals(1, code, out)
+            assertTrue("No es un archivo: $bad." in out && "OK" !in out, out)
+        }
+    }
+
+    @Test
+    fun `revisa la sintaxis de cada subflow, se llame como se llame`() {
+        for (name in 'a'..'f') flow("sub_$name.yaml", "- launchApp\n")
+        val flow = flow(
+            "llama.yaml",
+            """
+            |- runFlow: sub_a.yaml
+            |- runFlow: { file: sub_b.yaml }
+            |- runFlow: {env: {A: b}, file: "sub_c.yaml"}
+            |- runFlow:
+            |    file: 'sub_d.yaml'
+            |- retry: {maxRetries: 2, file: sub_e.yaml}
+            |- retry:
+            |    maxRetries: 2
+            |    file: sub_f.yaml
+            |
+            """.trimMargin(),
+        )
+
+        val (code, out) = validar(flow)
+
+        assertEquals(0, code, out)
+        assertEquals(listOf("llama") + ('a'..'f').map { "sub_$it" }, Regex("sintaxis OK: flows/(\\w+)").findAll(out).map { it.groupValues[1] }.toList())
     }
 
     @Test

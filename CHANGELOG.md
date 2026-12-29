@@ -61,6 +61,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Se entiende el serial de la depuración inalámbrica con espacios, y con un teléfono sin permisos en Linux el mensaje dice cómo arreglarlo.
 - `testigo doctor` avisa de un AAB cuyas libs nativas quedarían sin alinear a 16 KB en los APKs que saca `bundletool`.
 - Tras un `kill -9`, la corrida siguiente borra también el video que quedó en el dispositivo, y Ctrl+C durante la instalación ya no deja archivos temporales.
+- La skill `testigo-flows`: `validar.py` ya no da por bueno un flow que no existe y revisa también los subflows llamados con `{ file: … }` o con `retry`.
 
 ## 0.4.0 - 2026-11-09
 

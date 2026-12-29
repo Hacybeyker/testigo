@@ -15,8 +15,12 @@ from pathlib import Path
 flows = [Path(a) for a in sys.argv[1:]]
 if not flows:
     sys.exit(__doc__)
+missing = [str(f) for f in flows if not f.is_file()]
+if missing:
+    sys.exit(f"No es un archivo: {', '.join(missing)}. Ejecuta el script desde la carpeta de la suite, con la ruta de cada flow.")
 maestro_local = Path(__file__).with_name("maestro-local.sh")
-RUNFLOW = re.compile(r"""(?:runFlow:\s*|^\s*file:\s*)["']?([^"'\s#]+\.ya?ml)""", re.M)
+# `runFlow: x.yaml`, y `file: x.yaml` en su línea o dentro de `{ }` (runFlow y retry).
+RUNFLOW = re.compile(r"""(?:runFlow:\s*|(?:^|[{,])\s*file:\s*)["']?([^"'\s#{},]+\.ya?ml)""", re.M)
 
 
 def referenced(flow, seen):
