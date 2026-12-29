@@ -658,6 +658,7 @@ testigo doctor && testigo run --ci --profile smoke
 | `No hay con qué firmar los APKs … AAB` | Crea la debug key con `testigo setup`, o define `app.signing`. |
 | `la política local-only bloqueó la corrida` | `testigo run --dry-run` dice qué flow, en qué línea y qué regla. |
 | `Maestro no aceptaría un archivo de flows` o `Config Section Required` | A ese archivo (casi siempre un subflow) le falta la configuración. Agrega al inicio `appId: <el de tus flows>` y una línea con `---`; `testigo run --dry-run` dice cuál. |
+| `No se pudo instalar … INSTALL_FAILED_…` | Debajo del código, `testigo` dice qué lo causa y cómo seguir. Los más comunes: el build es para otra arquitectura (`NO_MATCHING_ABIS`), pide un Android más nuevo (`OLDER_SDK`) o choca con otra variante instalada (`CONFLICTING_PROVIDER`). |
 | `INSTALL_FAILED_USER_RESTRICTED`, o en Xiaomi Maestro no instala su driver | El teléfono pidió confirmar la instalación y nadie tocó *Instalar*. Activa *Instalar vía USB* en las opciones de desarrollador; `testigo doctor` dice si está activado. |
 | `… tu usuario de Linux no tiene permiso para usarlo` | Faltan las reglas de udev de Android: en Debian y Ubuntu, instala el paquete `android-sdk-platform-tools-common`, y vuelve a conectar el teléfono. |
 | «Android App Compatibility» tapa la app y los flows fallan a veces | El dispositivo usa páginas de 16 KB y el build trae libs nativas sin alinear; `testigo doctor` dice cuáles. Usa un dispositivo o emulador de 4 KB, o alinea el build (AGP 8.5.1+, NDK r28+). |

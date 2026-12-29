@@ -9,6 +9,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Si un flow supera el tiempo máximo, el motivo dice en qué paso se quedó (`Assert that "Mi cuenta" is visible`), o que Maestro no llegó a ejecutar ninguno.
 - Los errores de `testigo.yaml` salen en español, con lo que se acepta en ese lugar y, si parece un error de tipeo, la sugerencia: «no existe la clave «netwrok». ¿Querías escribir network?».
 - La consola y `summary.md` dicen qué evidencia falta, por qué y en qué flows (la red de un build que no es debuggable, un video cortado, un logcat que no se pudo leer). Antes estaba solo en `metadata.json`.
+- Si Android rechaza la app al instalar, el error explica el código y cómo seguir: otra arquitectura, `minSdk` o `targetSdk`, sin espacio, versión más vieja, un provider repetido, un APK sin firma o incompleto.
 
 ### Cambiado
 
