@@ -7,8 +7,19 @@ package testigo.redact
  */
 internal class EnvValues(env: Map<String, String>) {
     class Variable(val name: String, val value: String) {
-        val pattern: Regex by lazy { Regex(forms(value).joinToString("|") { it.codePoints().toArray().joinToString("", transform = ::written) }) }
-        val numeric: Boolean get() = value.all { it.isDigit() }
+        private val pattern: Regex by lazy {
+            val long = value.length >= LONG
+            // Un teléfono o un documento también se escriben en grupos: `987 654 321`, `45.678.912`.
+            val gap = if (long && value.all { it.isDigit() }) "[ .\\-]?" else ""
+            val written = forms(value).joinToString("|") { it.codePoints().toArray().joinToString(gap, transform = ::written) }
+            if (long) return@lazy Regex(written, RegexOption.IGNORE_CASE)
+            // Uno corto, solo suelto: `per` no está en `superior`, y si `123` estuviera en `51234` borraría media evidencia.
+            // En `acmeLogin`, la mayúscula empieza otra palabra.
+            Regex("""(?<![\p{L}\p{N}])(?:$written)(?![\p{Ll}\p{N}])""")
+        }
+
+        /** Dónde está su valor en [text], sin contar la hora, el proceso ni el hilo de cada línea de logcat. */
+        fun find(text: String): List<IntRange> = pattern.findAll(text).map { it.range }.filterNot { LogBlocks.inPrefix(text, it.first) }.toList()
     }
 
     /** De la más larga a la más corta: una puede ser parte de otra. */
@@ -18,10 +29,15 @@ internal class EnvValues(env: Map<String, String>) {
         .map { Variable(it.key, it.value) }
         .sortedByDescending { it.value.length }
 
-    fun mask(text: String): String = variables.fold(text) { acc, variable -> variable.pattern.replace(acc, Redactor.ENV_MASK) }
+    fun mask(text: String): String = variables.fold(text) { acc, variable ->
+        Redactor.apply(acc, variable.find(acc).map { Redactor.Edit(it.first, it.last + 1, Redactor.ENV_MASK) })
+    }
 
     companion object {
         private const val MIN_LENGTH = 3
+
+        /** Desde aquí, un valor no aparece por casualidad dentro de otra palabra. */
+        private const val LONG = 6
         private val ESCAPED_EXPRESSION = Regex("""\\(\$\{[^$]*\})""")
 
         /** Cómo llega [value] al flow: si tiene un `\${…}`, Maestro le quita la barra. */

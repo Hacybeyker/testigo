@@ -186,7 +186,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
                     val written = line.written(from, to)
                     found += Edit(start + written.first, start + written.last + 1, mask) to rule
                 }
-                env.variables.forEach { variable -> variable.pattern.findAll(line.text).forEach { add(it.range.first, it.range.last + 1, ENV_MASK, "variable ${variable.name}") } }
+                env.variables.forEach { variable -> variable.find(line.text).forEach { add(it.first, it.last + 1, ENV_MASK, "variable ${variable.name}") } }
                 TextKeys.find(line.text, rules).filterNot { it.masked }.forEach { hit -> hit.inside(line.text).let { add(it.start, it.end, it.replacement, "clave ${hit.key}") } }
                 TextPattern.entries.filter { it in patterns }.forEach { pattern -> TextPatterns.find(line.text, pattern).forEach { add(it.start, it.end, it.replacement, pattern.label) } }
             }
@@ -228,9 +228,9 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
 
     private fun scanPlain(text: String): List<Pair<Int, String>> =
         env.variables.flatMap { variable ->
-            variable.pattern.findAll(text).map { it.range.first }
+            variable.find(text).map { it.first }
                 .filterNot { inOwnLine(text, it) }
-                .map { it to "variable ${variable.name}" }.toList()
+                .map { it to "variable ${variable.name}" }
         } + encodedParameters(text).filter { (_, pair) -> parameter(pair) != pair }.map { (start, pair) -> start to "parámetro ${pair.substringBefore('=')}" } +
             encodedJson(text).map { it.start to "JSON codificado" } +
             TextKeys.find(text, rules).filterNot { it.masked }.map { it.start to "clave ${it.key}" } +

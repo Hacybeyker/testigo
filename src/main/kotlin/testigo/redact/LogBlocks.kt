@@ -7,6 +7,8 @@ package testigo.redact
  * ellos y se devuelve qué hay que enmascarar en cada línea.
  */
 internal object LogBlocks {
+    private val PREFIX = Regex("""(?:\d{4}-)?\d\d-\d\d \d\d:\d\d:\d\d\.\d+ +\d+ +\d+ [VDIWEFA] """)
+    private const val MAX_PREFIX = 48
     private val LINE = Regex("""^(?:\d{4}-)?\d\d-\d\d \d\d:\d\d:\d\d\.\d+ +(\d+ +\d+ [VDIWEFA] [^:\n]*): ?""", RegexOption.MULTILINE)
 
     /** Un mensaje de este largo o más está cortado: el siguiente continúa la misma línea. */
@@ -14,6 +16,13 @@ internal object LogBlocks {
 
     /** Con más líneas de otros en medio, ya es otra cosa. */
     private const val MAX_GAP = 200
+
+    /** [position] cae en la hora, el proceso o el hilo de una línea de logcat. */
+    fun inPrefix(text: String, position: Int): Boolean {
+        var start = position
+        while (start > 0 && text[start - 1] != '\n') if (position - --start > MAX_PREFIX) return false
+        return PREFIX.matchAt(text, start)?.let { position <= it.range.last } == true
+    }
 
     /** [start]..[end] del texto y lo que va en su lugar. [first]: la parte de la línea donde está la clave. */
     class Part(val start: Int, val end: Int, val replacement: String, val key: String, val first: Boolean)
