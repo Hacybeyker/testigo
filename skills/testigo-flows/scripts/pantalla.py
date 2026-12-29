@@ -18,11 +18,20 @@ import xml.etree.ElementTree as ET
 args = sys.argv[1:]
 if not args or args[0].startswith("-"):
     sys.exit(__doc__)
-package = args[0]
-mask = "--sin-texto" in args
+package, rest = args[0], args[1:]
+mask = False
 adb = ["adb"]
-if "--serial" in args:
-    adb += ["-s", args[args.index("--serial") + 1]]
+# Una opción mal escrita no se ignora: con `--sintexto` saldrían los textos que se querían ocultar.
+while rest:
+    option = rest.pop(0)
+    if option == "--sin-texto":
+        mask = True
+    elif option == "--serial" and rest:
+        adb += ["-s", rest.pop(0)]
+    elif option == "--serial":
+        sys.exit("--serial necesita el serial del dispositivo (adb devices).")
+    else:
+        sys.exit(f"No conozco {option}. Uso: pantalla.py <package> [--sin-texto] [--serial ID]")
 
 remote = "/sdcard/testigo-pantalla.xml"
 
@@ -48,7 +57,10 @@ adb_run("shell", "rm", "-f", remote)
 start = dump.find("<?xml")
 if start < 0:
     sys.exit("El volcado de uiautomator no trae la jerarquía. ¿Está el dispositivo conectado y desbloqueado?")
-root = ET.fromstring(dump[start:])
+try:
+    root = ET.fromstring(dump[start:])
+except ET.ParseError:
+    sys.exit("El volcado de uiautomator llegó incompleto. Vuelve a ejecutarlo.")
 
 
 def shown(value):

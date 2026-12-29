@@ -63,6 +63,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Tras un `kill -9`, la corrida siguiente borra también el video que quedó en el dispositivo, y Ctrl+C durante la instalación ya no deja archivos temporales.
 - La skill `testigo-flows`: `validar.py` ya no da por bueno un flow que no existe y revisa también los subflows llamados con `{ file: … }` o con `retry`.
 - La skill `testigo-flows`: `maestro-local.sh` solo ejecuta los comandos de Maestro que no envían datos (`hierarchy`, `check-syntax`, `test` y `--version`); con `cloud`, `record`, `login` o `test --analyze` termina con código 3.
+- La skill `testigo-flows`: `pantalla.py` rechaza una opción mal escrita en vez de mostrar los textos que se querían ocultar, y `mapa.py` entiende claves con comentarios o entre comillas.
 
 ## 0.4.0 - 2026-11-09
 
