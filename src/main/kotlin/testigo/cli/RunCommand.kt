@@ -4,7 +4,7 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.terminal
-import com.github.ajalt.clikt.parameters.options.associate
+import com.github.ajalt.clikt.parameters.options.convert
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.nullableFlag
@@ -70,10 +70,12 @@ class RunCommand : CliktCommand(name = "run") {
     private val flows by option("--flows", help = "Flow o carpeta de flows; se puede repetir. Por defecto, flows de testigo.yaml o flows/.")
         .path()
         .multiple()
-    private val tags by option("--tags", help = "Solo flows con alguno de estos tags, separados por coma.")
+    private val tags by option("--tags", help = "Solo flows con alguno de estos tags, separados por coma; se puede repetir.")
         .split(",")
-    private val excludeTags by option("--exclude-tags", help = "Excluye flows con alguno de estos tags, separados por coma.")
+        .multiple()
+    private val excludeTags by option("--exclude-tags", help = "Excluye flows con alguno de estos tags, separados por coma; se puede repetir.")
         .split(",")
+        .multiple()
     private val record by option("--record", help = "Graba un video por flow. Por defecto, según el perfil.")
         .nullableFlag("--no-record")
     private val videoBitrate by option("--video-bitrate", help = "Calidad del video en Mbps, de 4 a 8. Por defecto, video.bitrate_mbps o 4.")
@@ -86,7 +88,12 @@ class RunCommand : CliktCommand(name = "run") {
         .nullableFlag("--no-logs")
     private val device by option("--device", help = "Serial de adb del dispositivo. Por defecto, el único conectado.")
     private val env by option("--env", help = "Variable para los flows, KEY=VALOR; se puede repetir y gana sobre .env.testigo.")
-        .associate()
+        .convert { entry ->
+            // Sin el valor en el mensaje: puede ser una credencial.
+            if ('=' !in entry) fail("espera KEY=VALOR (para un valor vacío, KEY=)")
+            entry.substringBefore('=') to entry.substringAfter('=')
+        }
+        .multiple()
     private val envFile by option("--env-file", help = "Archivo de variables. Por defecto, .env.testigo junto a testigo.yaml.")
         .path()
     private val out by option("--out", help = "Carpeta de evidencia. Por defecto, evidence.dir de testigo.yaml o evidence/.")
@@ -118,20 +125,22 @@ class RunCommand : CliktCommand(name = "run") {
 
     override fun run() {
         val cwd = Path.of("").toAbsolutePath().normalize()
+        // Sin tags no filtra: --tags "$TAGS" con la variable vacía ejecutaría toda la suite sin que se note.
+        if (tags.isNotEmpty() && tags.cleanedTags().isEmpty()) echo("! --tags está vacío: no filtra, van todos los flows.")
         val given = RunOptions(
             config = config,
             profile = profile,
             app = app,
             flows = flows,
-            tags = tags.cleaned(),
-            excludeTags = excludeTags.cleaned(),
+            tags = tags.cleanedTags(),
+            excludeTags = excludeTags.cleanedTags(),
             record = record,
             videoBitrate = videoBitrate,
             network = network,
             networkFormat = networkFormat,
             logs = logs,
             device = device,
-            env = env,
+            env = env.toMap(),
             envFile = envFile,
             out = out,
             ci = ci,
@@ -300,7 +309,7 @@ class RunCommand : CliktCommand(name = "run") {
 
     /** Sin flags de selección, con `--ci` apagado y en una terminal: se pregunta qué ejecutar. */
     private fun interactive(): Boolean {
-        if (ci || profile != null || flows.isNotEmpty() || tags != null || excludeTags != null || app != null) return false
+        if (ci || profile != null || flows.isNotEmpty() || tags.isNotEmpty() || excludeTags.isNotEmpty() || app != null) return false
         val info = terminal.terminalInfo
         return info.inputInteractive && info.outputInteractive
     }
@@ -400,7 +409,7 @@ class RunCommand : CliktCommand(name = "run") {
         echo("  $question [s/N] ", trailingNewline = false)
         return readlnOrNull()?.trim()?.lowercase() in setOf("s", "si", "sí", "y", "yes")
     }
-
-    private fun List<String>?.cleaned(): List<String> =
-        orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 }
+
+/** Los tags de una opción que se puede repetir: `--tags a,b --tags c` son los tres. */
+internal fun List<List<String>>.cleanedTags(): List<String> = flatten().map { it.trim() }.filter { it.isNotEmpty() }.distinct()

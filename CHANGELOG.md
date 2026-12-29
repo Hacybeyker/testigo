@@ -14,6 +14,8 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - `install.sh` ya no reemplaza un enlace `~/.local/bin/testigo` que no creó, tampoco si está roto (por ejemplo, si apunta a un disco sin montar): lo avisa, dice a dónde apunta y sugiere un comando que sí existe.
 - Una ruta con `~` funciona también donde la terminal no lo cambia por tu carpeta: en `testigo.yaml` (`app.artifact`, `flows`, `evidence.dir`), pegada al signo igual (`--app=~/app.apk`) y al escribirla cuando `testigo run` la pide. Ahí también acepta la ruta tal como queda al arrastrar el archivo a la terminal, con comillas o con `\ ` en los espacios.
 - Un `testigo.yaml`, un `.env.testigo` o una carpeta sin permiso de lectura termina con un mensaje claro, no con «Error inesperado del runner» y un stacktrace.
+- `testigo run` termina con código 2 si una ruta de `--flows` no existe, aunque las demás existan. Antes solo avisaba, seguía con el resto y podía terminar con 0 sin ejecutar lo que se pidió. Si la ruta que falta es la de `testigo.yaml`, sigue siendo un aviso en `--dry-run`.
+- `--tags` y `--exclude-tags` se pueden repetir: antes solo contaba el último. Un `--tags` vacío avisa que no filtra. Y `--env CLAVE`, sin `=`, es un error: antes dejaba la variable vacía, por encima de la de `.env.testigo`.
 
 ## 0.4.0 - 2026-11-09
 

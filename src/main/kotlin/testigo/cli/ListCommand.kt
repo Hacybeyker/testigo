@@ -31,10 +31,12 @@ class ListCommand : CliktCommand(name = "list") {
     private val flows by option("--flows", help = "Flow o carpeta de flows; se puede repetir. Por defecto, flows de testigo.yaml o flows/.")
         .path()
         .multiple()
-    private val tags by option("--tags", help = "Solo flows con alguno de estos tags, separados por coma.")
+    private val tags by option("--tags", help = "Solo flows con alguno de estos tags, separados por coma; se puede repetir.")
         .split(",")
-    private val excludeTags by option("--exclude-tags", help = "Excluye flows con alguno de estos tags, separados por coma.")
+        .multiple()
+    private val excludeTags by option("--exclude-tags", help = "Excluye flows con alguno de estos tags, separados por coma; se puede repetir.")
         .split(",")
+        .multiple()
 
     override fun run() {
         val cwd = Path.of("").toAbsolutePath().normalize()
@@ -50,8 +52,8 @@ class ListCommand : CliktCommand(name = "list") {
             else -> listOf(project.dir.resolve(ProjectConfig.DEFAULT_FLOWS).normalize()) to "por defecto"
         }
         val discovery = FlowDiscovery.discover(roots, YamlFlowHeaderReader())
-        val include = tags.cleaned()
-        val exclude = excludeTags.cleaned()
+        val include = tags.cleanedTags()
+        val exclude = excludeTags.cleanedTags()
         val selected = FlowDiscovery.filterByTags(discovery.flows, include, exclude)
 
         echo(FlowListRenderer.render(roots, origin, discovery.flows, selected, include, exclude, cwd))
@@ -59,8 +61,6 @@ class ListCommand : CliktCommand(name = "list") {
         discovery.unreadable.forEach { (path, reason) -> echo("! No pude leer el header de ${path.displayFrom(cwd)}: $reason", err = true) }
         if (discovery.missingRoots.isNotEmpty()) throw ProgramResult(ExitCode.ENVIRONMENT.code)
     }
-
-    private fun List<String>?.cleaned(): List<String> = orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 }
 
 /** Texto de `testigo list`: una línea por flow (archivo, nombre y tags) y el conteo por tag. */

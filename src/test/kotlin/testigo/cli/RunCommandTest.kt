@@ -127,6 +127,40 @@ class RunCommandTest {
     }
 
     @Test
+    fun `una ruta de --flows que no existe termina con codigo 2 aunque las demas existan`() {
+        val config = suite()
+
+        val result = cli().test("run --dry-run --config $config --flows ${tmp.resolve("flows")} --flows ${tmp.resolve("no-existe.yaml")}")
+
+        assertEquals(2, result.statusCode, result.output)
+        assertTrue(result.stderr.contains("No existe la ruta de --flows"), result.stderr)
+        assertTrue(result.stderr.contains("no-existe.yaml"), result.stderr)
+    }
+
+    @Test
+    fun `--tags y --exclude-tags se pueden repetir, y --env exige el signo igual`() {
+        val config = suite()
+        tmp.resolve("flows/otro.yaml").writeText("appId: com.empresa.app\ntags: [pagos]\n---\n- launchApp\n")
+        tmp.resolve("flows/tercero.yaml").writeText("appId: com.empresa.app\ntags: [login]\n---\n- launchApp\n")
+
+        val two = cli().test("run --dry-run --config $config --tags smoke --tags pagos,login")
+        assertTrue(two.stdout.contains("Flows: 3 de 3 (tags: smoke, pagos, login)"), two.output)
+        val excluded = cli().test("run --dry-run --config $config --exclude-tags smoke --exclude-tags pagos")
+        assertTrue(excluded.stdout.contains("Flows: 1 de 3"), excluded.output)
+        val empty = cli().test(listOf("run", "--dry-run", "--config", config.toString(), "--tags", ""))
+        assertTrue(empty.stdout.contains("--tags está vacío: no filtra"), empty.output)
+
+        val env = cli().test("run --dry-run --config $config --env CLAVE_SECRETA")
+        assertEquals(2, exitCodeOf(env.statusCode), env.output)
+        assertTrue(env.output.contains("--env: espera KEY=VALOR"), env.output)
+        assertFalse(env.output.contains("CLAVE_SECRETA"), "puede ser un valor: no se repite")
+        assertEquals(0, cli().test("run --dry-run --config $config --env VACIA= --env URL=a=b").statusCode)
+    }
+
+    /** `main` pasa a 2 el 1 de un error de uso de Clikt. */
+    private fun exitCodeOf(status: Int) = if (status == 1) 2 else status
+
+    @Test
     fun `--version muestra la version`() {
         val result = cli().test("--version")
 
