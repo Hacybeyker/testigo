@@ -16,7 +16,7 @@ import java.util.regex.Pattern
 internal object TextKeys {
     /** Una clave puede llevar tildes o ñ. PHP las escribe `\u00f1`. */
     private const val LETTERS = """\p{L}\p{N}_"""
-    private val WORD: Pattern = Pattern.compile("""(?<![$LETTERS\-])(?!\d)(?:[$LETTERS\-]|\\++u00[c-fC-F][0-9A-Fa-f])++""")
+    private val WORD: Pattern = Pattern.compile("""(?<![$LETTERS\-])(?!\d)(?:[$LETTERS\-]|\\{1,8}u00[c-fC-F][0-9A-Fa-f])++""")
 
     /**
      * Un número en grupos o una fecha con espacios: `987 654 321`, `(01) 555 1234`, `4111 1111 1111 1111`, `12 / 29`, `1 de enero de
@@ -49,7 +49,7 @@ internal object TextKeys {
     private val LAST_QUOTE: Pattern = Pattern.compile("""[)\]},;: \t]*\\?(?:[\r\n]|\z)""")
 
     /** En un string de JSON, el final de la línea va escrito `\r\n`. */
-    private val ESCAPED_NEWLINE: Pattern = Pattern.compile("""(?:\\++r)?\\++n""")
+    private val ESCAPED_NEWLINE: Pattern = Pattern.compile("""(?:\\{1,8}+r)?\\{1,8}+n""")
 
     /** `</i>`, `<br/>`, `<a href=…`. */
     private val TAG: Pattern = Pattern.compile("""</?\p{L}[$LETTERS:.\-]*(?:\s|/?>)|<!--""")
@@ -89,7 +89,7 @@ internal object TextKeys {
     private val SYSTEM_NUMBER = Regex("""-?\d{1,4}""")
     private val NUMBERED = setOf("token", "sessionid")
 
-    private val FORM_FIELD = Regex("""Content-Disposition:[^\r\n]*?\bname=(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s;"']+))""", RegexOption.IGNORE_CASE)
+    private val FORM_FIELD = Regex("""Content-Disposition:[^\r\n]{0,300}?\bname=(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s;"']+))""", RegexOption.IGNORE_CASE)
 
     /** Con espacios: `network.txt` y logcat ponen sangría también en las líneas vacías. */
     private val BLANK_LINE = Regex("""\r?\n[ \t]*\r?\n[ \t]*""")
@@ -113,6 +113,7 @@ internal object TextKeys {
         val hits = mutableListOf<KeyHit>()
         val words = WORD.matcher(text)
         val line = LineState(text)
+        val brackets = Brackets(text)
         var from = 0
         while (from < text.length && words.find(from)) {
             from = words.end()
@@ -120,8 +121,8 @@ internal object TextKeys {
             val word = text.substring(words.start(), from)
             val normalized = rules.keyOf(word)
             val hit = when {
-                normalized != null -> Finder(text, words.start(), words.end(), normalized, rules, line, cut).find()
-                word.lowercase() in PAIR_NAMES -> pair(text, words.start(), rules, line, cut)
+                normalized != null -> Finder(text, words.start(), words.end(), normalized, rules, line, brackets, cut).find()
+                word.lowercase() in PAIR_NAMES -> pair(text, words.start(), rules, line, brackets, cut)
                 else -> null
             } ?: continue
             hits += hit
@@ -138,18 +139,21 @@ internal object TextKeys {
     }
 
     /** El par que empieza en la palabra `name` de [start], si nombra una clave declarada. */
-    private fun pair(text: String, start: Int, rules: RedactRules, line: LineState, cut: Boolean): KeyHit? {
+    private fun pair(text: String, start: Int, rules: RedactRules, line: LineState, brackets: Brackets, cut: Boolean): KeyHit? {
         val match = PAIR.matcher(text).region(start, text.length).takeIf { it.lookingAt() } ?: return null
         val group = if (match.start(2) >= 0) 2 else 3
         val normalized = rules.keyOf(KeyValues.field(match.group(group))) ?: return null
-        return Finder(text, match.start(group), match.end(group), normalized, rules, line, cut).valueAt(match.end(), quoted = group == 2)
+        return Finder(text, match.start(group), match.end(group), normalized, rules, line, brackets, cut).valueAt(match.end(), quoted = group == 2)
     }
 
     /** El valor de un campo multipart empieza después de la línea en blanco que cierra sus headers, y termina en el separador. */
     private fun multipart(text: String, rules: RedactRules): List<KeyHit> {
         val blanks = Next(text, BLANK_LINE)
         val boundaries = Next(text, BOUNDARY)
+        var covered = 0
         return FORM_FIELD.findAll(text).mapNotNull { match ->
+            // Sin separador, el valor de otro campo ya llega hasta aquí.
+            if (match.range.first < covered) return@mapNotNull null
             val name = match.groupValues.drop(1).first { it.isNotEmpty() }
             val normalized = rules.keyOf(KeyValues.field(name)) ?: return@mapNotNull null
             val blank = blanks.from(match.range.last) ?: return@mapNotNull null
@@ -163,6 +167,7 @@ internal object TextKeys {
             // Un campo vacío: el separador va pegado a la línea en blanco.
             if (boundary != null && text.startsWith(boundary, start)) return@mapNotNull null
             val end = (if (boundary == null) boundaries.from(start)?.first else separator(text, boundary, start)) ?: text.length
+            covered = end
             whole(start until end, text.substring(start, end), name, normalized, rules)
         }.toList()
     }
@@ -339,6 +344,70 @@ internal object TextKeys {
         }
     }
 
+    /**
+     * Dónde cierra cada objeto o lista. Lo que se recorrió una vez se recuerda: en un body cortado con miles de `{` sin cerrar,
+     * buscar el cierre de cada uno desde cero tardaría minutos.
+     */
+    private class Brackets(private val text: String) {
+        private val ends = HashMap<Int, Int>()
+
+        /** Lo que suman los que abren y restan los que cierran hasta cada carácter de la última línea que se pidió, y su mínimo desde ahí. */
+        private var lineStart = 0
+        private var depths = IntArray(0)
+        private var lowest = IntArray(0)
+
+        /** La posición después del cierre de lo que abre en [from], o la del final de su línea de log. null si no cierra. */
+        fun end(from: Int): Int? {
+            if (from !in ends) scan(from)
+            return ends.getValue(from).takeIf { it != OPEN }
+        }
+
+        private fun scan(from: Int) {
+            val open = ArrayDeque<Int>()
+            var quoted = false
+            var i = from
+            while (i < text.length) {
+                val c = text[i]
+                when {
+                    c == '\n' && LOG_LINE.matcher(text).region(i + 1, text.length).lookingAt() -> break
+                    c == '\\' -> i++
+                    c == '"' -> quoted = !quoted
+                    quoted -> Unit
+                    c in OPENING -> open.addLast(i)
+                    c in CLOSING -> {
+                        ends[open.removeLast()] = i + 1
+                        if (open.isEmpty()) return
+                    }
+                }
+                i++
+            }
+            open.forEach { ends[it] = if (i < text.length) i else OPEN }
+        }
+
+        /** En lo que queda de la línea, después de [index], hay otro cierre sin su apertura: el del objeto donde está. */
+        fun closesAfter(index: Int): Boolean {
+            if (index !in lineStart until lineStart + depths.size) measure(index)
+            return lowest[index - lineStart] < depths[index - lineStart]
+        }
+
+        private fun measure(index: Int) {
+            lineStart = maxOf(text.lastIndexOf('\n', index), text.lastIndexOf('\r', index)) + 1
+            val end = text.indexOfAny(charArrayOf('\n', '\r'), index).let { if (it < 0) text.length else it }
+            var depth = 0
+            depths = IntArray(end - lineStart) {
+                val c = text[lineStart + it]
+                if (c in OPENING) depth++ else if (c in CLOSING) depth--
+                depth
+            }
+            lowest = depths.copyOf()
+            for (i in lowest.size - 2 downTo 0) lowest[i] = minOf(lowest[i], lowest[i + 1])
+        }
+
+        private companion object {
+            const val OPEN = -1
+        }
+    }
+
     /** El valor de la clave que está en [start]..[end]. */
     private class Finder(
         private val text: String,
@@ -347,6 +416,7 @@ internal object TextKeys {
         private val normalized: String,
         private val rules: RedactRules,
         private val line: LineState,
+        private val brackets: Brackets,
         private val cut: Boolean,
     ) {
         /** Unas comillas con las barras que las escapan (`"`, `\"`, `\\\"`, `'`), o como las escribe un HTML (`&quot;`). */
@@ -545,47 +615,20 @@ internal object TextKeys {
                 val c = text[i]
                 if (c in OPENING) depth++
                 // `password=ab)cd)`: el primero es parte del valor.
-                if (c in CLOSING && depth-- == 0 && !(continues(i) && closedAfter(i))) return i
+                if (c in CLOSING && depth-- == 0 && !(continues(i) && brackets.closesAfter(i))) return i
                 if (c == ',' && depth <= 0 && looksAt(next, i)) return i
                 i++
             }
             return i
         }
 
-        /** En lo que queda de la línea hay otro cierre sin su apertura: el del objeto. */
-        private fun closedAfter(index: Int): Boolean {
-            var depth = 0
-            var i = index + 1
-            while (i < text.length && text[i] != '\n' && text[i] != '\r') {
-                if (text[i] in OPENING) depth++
-                if (text[i] in CLOSING && depth-- == 0) return true
-                i++
-            }
-            return false
-        }
-
         /**
          * Hasta el cierre del objeto o la lista que abre en [from]. Si no cierra, hasta el final de la línea; en un body que
          * Chucker cortó, hasta el final: todo lo que sigue es de ese objeto.
          */
-        private fun blockEnd(from: Int): Int {
-            var depth = 0
-            var i = from
-            var quoted = false
-            while (i < text.length) {
-                val c = text[i]
-                when {
-                    c == '\n' && LOG_LINE.matcher(text).region(i + 1, text.length).lookingAt() -> return i
-                    c == '\\' -> i++
-                    c == '"' -> quoted = !quoted
-                    quoted -> Unit
-                    c in OPENING -> depth++
-                    c in CLOSING -> if (--depth == 0) return i + 1
-                }
-                i++
-            }
-            if (cut && text.firstOrNull { !it.isWhitespace() } in OPENING) return text.length
-            return text.indexOfAny(charArrayOf('\n', '\r'), from).let { if (it < 0) text.length else it }
+        private fun blockEnd(from: Int): Int = brackets.end(from) ?: when {
+            cut && text.firstOrNull { !it.isWhitespace() } in OPENING -> text.length
+            else -> text.indexOfAny(charArrayOf('\n', '\r'), from).let { if (it < 0) text.length else it }
         }
 
         private fun match(pattern: Pattern, from: Int): Int? = pattern.matcher(text).region(from, text.length).takeIf { it.lookingAt() }?.end()
@@ -598,13 +641,13 @@ internal object TextKeys {
 
         private fun slashesBefore(index: Int, from: Int): Int {
             var i = index
-            while (i > from && text[i - 1] == '\\') i--
+            while (i > from && text[i - 1] == '\\' && index - i < MAX_SLASHES) i--
             return index - i
         }
 
         private fun markAt(index: Int): Mark? {
             var i = index
-            while (text.getOrNull(i) == '\\') i++
+            while (text.getOrNull(i) == '\\' && i - index < MAX_SLASHES) i++
             return QUOTES.firstOrNull { text.startsWith(it, i) }?.let { Mark(i - index, it) }
         }
 
@@ -620,6 +663,8 @@ internal object TextKeys {
         }
     }
 
+    /** Un string dentro de otro duplica sus barras: seis niveles ya son 63. */
+    private const val MAX_SLASHES = 64
     private val QUOTES = listOf("\"", "'", "&quot;", "&#34;", "&#39;", "&apos;")
 
     private const val SEPARATORS = ":={"

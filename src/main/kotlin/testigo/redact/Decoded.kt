@@ -17,7 +17,7 @@ internal class Decoded private constructor(val text: String, private val origins
 
         /** `\"` no: las comillas escapadas ya las entiende [TextKeys], y sin su barra cerrarían el string de afuera. */
         private val UNIT = Regex(
-            """\\++(?:u(?<unicode>[0-9A-Fa-f]{4})|(?<control>[nrt])|(?<slash>/))|(?<entity>&(?:#\d{1,7}|#[xX][0-9A-Fa-f]{1,6}|amp|lt|gt|quot|apos|nbsp);)|(?<bytes>(?:%(?:25)*[0-9A-Fa-f]{2})++)""",
+            """(?<!\\)\\++(?:u(?<unicode>[0-9A-Fa-f]{4})|(?<control>[nrt])|(?<slash>/))|(?<entity>&(?:#\d{1,7}|#[xX][0-9A-Fa-f]{1,6}|amp|lt|gt|quot|apos|nbsp);)|(?<bytes>(?:%(?:25)*[0-9A-Fa-f]{2})++)""",
         )
         private val BYTE = Regex("""%(?:25)*([0-9A-Fa-f]{2})""")
 
