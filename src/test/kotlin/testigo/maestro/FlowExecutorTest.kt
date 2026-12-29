@@ -717,6 +717,23 @@ class FlowExecutorTest {
     }
 
     @Test
+    fun `si algo cerro a Maestro, el motivo es ese y no un paso que nombra un error`() {
+        val console = "Running on emulator-5554\n\nAssert that \"Error de red\" is visible... COMPLETED\nTap on \"Entrar\"... RUNNING\n"
+
+        assertEquals(
+            "algo cerró a Maestro antes de que terminara el flow (código 137, quizá porque a esta máquina se le acabó la memoria); se quedó en el paso «Tap on Entrar»",
+            FlowExecutor.maestroFailure(137, console, "se quedó en el paso «Tap on Entrar»"),
+        )
+        assertEquals("algo cerró a Maestro antes de que terminara el flow (código 143)", FlowExecutor.maestroFailure(143, console, null))
+        assertEquals(
+            "Maestro terminó con código 1. Lo último que mostró:\nRunning on emulator-5554\nAssert that \"Error de red\" is visible... COMPLETED\nTap on \"Entrar\"... RUNNING",
+            FlowExecutor.maestroFailure(1, console, null),
+        )
+        assertEquals("Maestro terminó con código 1, sin decir por qué", FlowExecutor.maestroFailure(1, "\n", null))
+        assertEquals("[Failed] entrar (2s) (Error)", FlowExecutor.maestroFailure(1, console + "[Failed] entrar (2s) (Error)", null))
+    }
+
+    @Test
     fun `resume el motivo del fallo desde la consola`() {
         val console = """
             Running on emulator-5554

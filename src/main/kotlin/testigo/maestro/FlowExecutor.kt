@@ -506,7 +506,7 @@ class FlowExecutor(
             null
         }
         val screenshotFile = captured?.let { saving { Files.move(it, dir.resolve(SCREENSHOT), StandardCopyOption.REPLACE_EXISTING) } }
-        val lastStep = if (outcome.timedOut || cut) LastStep.describe(rawOutput, terminalEnv + env, redactor::text) else null
+        val lastStep = if (outcome.timedOut || cut || outcome.exitCode >= SIGNALED) LastStep.describe(rawOutput, terminalEnv + env, redactor::text) else null
         // Antes de recoger, que con --keep-raw mueve los crudos: el motivo de un fallo tiene que salir aunque no se pueda guardar nada.
         val consoleText = saving { console.takeIf { it.exists() }?.let { redactor.text(EvidenceFiles.read(it)) } }.orEmpty()
         var bodySkipped = false
@@ -531,7 +531,7 @@ class FlowExecutor(
                 "onFlowComplete. No probó nada"
             outcome.exitCode == 0 && (hasReport || evidenceNote != null) -> null
             outcome.exitCode == 0 -> "Maestro terminó sin generar report.html"
-            else -> lastLines(consoleText) ?: "Maestro terminó con código ${outcome.exitCode}"
+            else -> maestroFailure(outcome.exitCode, consoleText, lastStep)
         }
         // Maestro falló y no se sabe por qué: con un crash o un ANR, la causa es esa.
         val unexplained = maestroReason != null && logOutcome?.crash == null && logOutcome?.anr == null
@@ -734,14 +734,33 @@ class FlowExecutor(
 
         /** CI mata a testigo poco después de pedirle que se cierre: mejor el resumen sin este flow que nada. */
         private val SAVE_LIMIT = 20.seconds
+
+        /** El código de un proceso al que lo terminó una señal: 128 más su número. */
+        private const val SIGNALED = 128
+        private const val KILLED = SIGNALED + 9
+
+        /** `Assert that "Error de red" is visible... COMPLETED`: nombra un error, y no lo es. */
+        private val STEP_DONE = Regex("""\.\.\. ?(COMPLETED|RUNNING|SKIPPED|WARNED)$""")
         private val FAILURE_MARKERS = listOf("[Failed]", "❌", "Assertion is false", "Element not found", "Error", "Exception")
+
+        /** Por qué falló Maestro. Si lo cerraron desde fuera, su consola no lo dice. */
+        internal fun maestroFailure(exitCode: Int, console: String, lastStep: String?): String {
+            if (exitCode >= SIGNALED) {
+                val memory = if (exitCode == KILLED) ", quizá porque a esta máquina se le acabó la memoria" else ""
+                return "algo cerró a Maestro antes de que terminara el flow (código $exitCode$memory)" + (lastStep?.let { "; $it" } ?: "")
+            }
+            val lines = lastLines(console) ?: return "Maestro terminó con código $exitCode, sin decir por qué"
+            return if (lines.lines().any(::isFailure)) lines else "Maestro terminó con código $exitCode. Lo último que mostró:\n$lines"
+        }
+
+        private fun isFailure(line: String) = FAILURE_MARKERS.any { it in line } && !STEP_DONE.containsMatchIn(line)
 
         /** Lo que dice la consola de Maestro sobre el fallo: las líneas con error o, si no hay, las últimas. */
         internal fun lastLines(console: String, count: Int = 3): String? {
             val lines = console.lines()
                 .map { it.replace(ANSI, "").trim().trimStart('║', '│', ' ') }
                 .filter { it.isNotEmpty() && !it.startsWith("====") && !it.startsWith("/") && !Regex("^[A-Za-z]:\\\\").containsMatchIn(it) }
-            val failures = lines.filter { line -> FAILURE_MARKERS.any { it in line } }
+            val failures = lines.filter(::isFailure)
             return failures.ifEmpty { lines }.takeLast(count).takeIf { it.isNotEmpty() }?.joinToString("\n")
         }
 
