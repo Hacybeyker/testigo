@@ -4,6 +4,11 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 
 ## Sin publicar
 
+### Corregido
+
+- `install.sh` reintenta una descarga que se corta. Con el `curl` 8.14.1 de macOS no lo hacía: tomaba el archivo a medias por bueno y terminaba diciendo que el SHA-256 no coincidía, aunque lo que falló fue la conexión. Nunca llegó a instalarse un archivo incompleto.
+- `install.sh` ya no reemplaza un enlace `~/.local/bin/testigo` que no creó, tampoco si está roto (por ejemplo, si apunta a un disco sin montar): lo avisa, dice a dónde apunta y sugiere un comando que sí existe.
+
 ## 0.4.0 - 2026-11-09
 
 Para actualizar desde 0.3.0: la misma línea de `install.sh`. Los comandos, `metadata.json` (solo suma campos) y los códigos de salida son los de 0.3.0; la novedad es que un dispositivo que no responde ahora termina la corrida con código 2.
