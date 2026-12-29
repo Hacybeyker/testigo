@@ -298,6 +298,11 @@ class RedactorTest {
         assertTimeoutPreemptively(Duration.ofSeconds(20)) {
             assertTrue(all.text(html).endsWith("&quot;***&quot;}</i>\n"))
             assertFalse("abc" in all.text(json))
+            // Un valor de 1 MB, codificado o no, con y sin separadores.
+            listOf("aB3".repeat(350_000), "a,;b".repeat(250_000), "%41".repeat(350_000), "a=%41,".repeat(150_000), "[".repeat(1_000_000)).forEach { long ->
+                assertTrue(all.text("img=$long password=hunter2").endsWith(" password=***"), long.take(12))
+                assertTrue(all.leaks("img=$long password=hunter2").isNotEmpty())
+            }
             assertEquals(emptyList<Finding>(), all.leaks(all.text(html)))
         }
     }
