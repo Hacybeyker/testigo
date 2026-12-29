@@ -44,7 +44,7 @@ testigo revisa cada flow, sus subflows, sus scripts y cada `${...}`, y bloquea:
 
 - **Comandos de IA:** cualquier comando que termine en `WithAI`.
 - **Red en JavaScript:** `fetch`, `XMLHttpRequest`, `WebSocket`, y `http` hacia un host que no sea localhost.
-- **Lo que no puede verificar:** `eval`, `Function`, `Java`, `Packages`, accesos indirectos, un script que no entiende, y `runFlow`, `retry` o `runScript` con una ruta dinámica o hacia un archivo que no existe.
+- **Lo que no puede verificar:** `eval`, `Function`, `Java`, `Packages`, `load`, `import`, `constructor`, accesos indirectos (`globalThis[…]`), un script que no entiende, y `runFlow`, `retry` o `runScript` con una ruta dinámica o hacia un archivo que no existe.
 - **Credenciales escritas:**
   - un `inputText` con texto fijo justo después de tocar un campo cuyo selector sugiere secreto (password, pass, pwd, pin, otp, cvv, cvc, clave, contraseña, secret, token);
   - una clave de `env` con nombre de secreto y valor fijo;

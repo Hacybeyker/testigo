@@ -36,6 +36,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - `junit.xml` es XML válido aunque el motivo de un fallo traiga caracteres que XML no admite, y la rama y el commit son los de la app también cuando `testigo` corre desde un hook de git.
 - Sin `--redact`, los logs y los archivos de Maestro se copian byte a byte: los que no eran UTF-8 cambiaban.
 - La política local-only revisa también el subflow que llama `retry` con `file`: antes podía usar comandos de IA o la red sin que nadie lo viera. Maestro corre además con `MAESTRO_CLOUD_API_URL` en la máquina.
+- La política local-only ya no confunde una expresión regular ni un comentario de JavaScript: antes podían esconder un `http` externo, y un `replace(/\D/g, "")` normal terminaba con código 3. También revisa las claves de un mapa y otros caminos hacia `http`.
 
 ## 0.4.0 - 2026-11-09
 

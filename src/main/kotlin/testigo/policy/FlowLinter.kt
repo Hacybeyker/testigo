@@ -91,13 +91,16 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
 
     private inner class Run {
         val checked = linkedSetOf<Path>()
+
+        /** Un mismo archivo puede llamarse como subflow y como script: se revisa de las dos formas. */
+        private val read = mutableSetOf<Pair<Path, String>>()
         val violations = mutableListOf<PolicyViolation>()
         val shapes = mutableListOf<ShapeIssue>()
         val declaredAppIds = linkedSetOf<String>()
 
         /** [parentAppId]: el appId del flow que llama a este archivo con runFlow, para sugerirlo si a este le falta. */
         fun yamlFile(file: Path, parentAppId: String?) {
-            val text = read(file) ?: return
+            val text = read(file, "yaml") ?: return
             val documents = YamlDocuments.split(text)
             if (documents.isEmpty()) shapes += ShapeIssue(file, null, Shape.EMPTY, parentAppId)
             var appId = parentAppId
@@ -131,13 +134,14 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
             (config.entries.firstOrNull { it.first.text == "appId" }?.second as? TreeScalar)?.text?.takeIf { it.isNotBlank() }
 
         fun jsFile(file: Path) {
-            val code = read(file) ?: return
+            val code = read(file, "js") ?: return
             JsPolicy.check(code).forEach { addViolation(file, it.line, it.rule, it.message) }
         }
 
-        /** Lee el archivo la primera vez; null si ya se revisó o no se pudo leer. */
-        private fun read(file: Path): String? {
-            if (!checked.add(file)) return null
+        /** Lee el archivo la primera vez; null si ya se revisó como [type] o no se pudo leer. */
+        private fun read(file: Path, type: String): String? {
+            checked.add(file)
+            if (!read.add(file to type)) return null
             return try {
                 file.readText()
             } catch (e: IOException) {
@@ -172,6 +176,8 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
                     "runScript" -> reference(value, name) { jsFile(it) }
                     "env" -> if (value is TreeMap) env(value)
                 }
+                // Maestro también evalúa las claves: `arguments: { "${…}": 1 }`.
+                scalar(key)
                 walk(value)
             }
 
