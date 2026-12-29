@@ -1,13 +1,11 @@
 package testigo.scaffold
 
 import testigo.config.YamlScalar
-import java.nio.file.Files
+import testigo.maestro.FlowDiscovery
+import testigo.util.ensureDirectory
 import java.nio.file.Path
-import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
-import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
-import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -32,12 +30,13 @@ object Scaffold {
     const val CONFIG = "testigo.yaml"
     const val ENV_FILE = ".env.testigo"
     const val FLOWS = "flows/"
-    const val DEMO_FLOW = "flows/demo/abrir_app.yaml"
+    const val DEMO_FLOW = "demo/abrir_app.yaml"
     const val PLACEHOLDER_PACKAGE = "com.example.app"
     private const val COMMENT_COLUMN = 34
 
-    fun write(dir: Path, answers: SuiteAnswers): List<ScaffoldResult> = buildList {
-        dir.createDirectories()
+    /** [flows]: la carpeta de flows, que puede ser la de un `testigo.yaml` que ya existe. */
+    fun write(dir: Path, answers: SuiteAnswers, flows: Path = dir.resolve(FLOWS)): List<ScaffoldResult> = buildList {
+        dir.ensureDirectory()
         val config = dir.resolve(CONFIG)
         if (config.exists()) {
             add(ScaffoldResult(config, ScaffoldStatus.KEPT, "ya existía: no lo toqué"))
@@ -46,12 +45,11 @@ object Scaffold {
             add(ScaffoldResult(config, ScaffoldStatus.CREATED))
         }
 
-        val flows = dir.resolve(FLOWS)
-        if (hasFlows(dir)) {
+        if (FlowDiscovery.hasFlows(flows)) {
             add(ScaffoldResult(flows, ScaffoldStatus.KEPT, "ya tiene flows: no agregué el de demo"))
         } else {
-            val demo = dir.resolve(DEMO_FLOW)
-            demo.parent.createDirectories()
+            val demo = flows.resolve(DEMO_FLOW)
+            demo.parent.ensureDirectory()
             demo.writeText(demoFlow(answers.packageName))
             add(ScaffoldResult(demo, ScaffoldStatus.CREATED))
         }
@@ -65,7 +63,8 @@ object Scaffold {
         }
 
         val gitignore = dir.resolve(".gitignore")
-        val existing = if (gitignore.isRegularFile()) gitignore.readText() else null
+        // Byte por byte: puede tener texto que no es UTF-8, y lo que se agrega es ASCII.
+        val existing = if (gitignore.isRegularFile()) gitignore.readText(Charsets.ISO_8859_1) else null
         val updated = gitignore(existing)
         when {
             updated == null -> add(ScaffoldResult(gitignore, ScaffoldStatus.KEPT, "ya ignora $ENV_FILE y evidence/"))
@@ -74,16 +73,10 @@ object Scaffold {
                 add(ScaffoldResult(gitignore, ScaffoldStatus.CREATED))
             }
             else -> {
-                gitignore.writeText(updated)
+                gitignore.writeText(updated, Charsets.ISO_8859_1)
                 add(ScaffoldResult(gitignore, ScaffoldStatus.UPDATED, "agregué lo que faltaba"))
             }
         }
-    }
-
-    /** Si `flows/` ya tiene algún flow: entonces no hace falta el de demo. */
-    fun hasFlows(dir: Path): Boolean {
-        val flows = dir.resolve(FLOWS)
-        return flows.isDirectory() && Files.walk(flows).use { paths -> paths.anyMatch { it.isRegularFile() && it.name.endsWith(".yaml") } }
     }
 
     fun config(answers: SuiteAnswers): String = buildString {

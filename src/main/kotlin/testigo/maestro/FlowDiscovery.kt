@@ -87,6 +87,9 @@ object FlowDiscovery {
         return !ignoredFolder(relative)
     }
 
+    /** [root] es un flow, o una carpeta con alguno de los que ejecuta `testigo run`. */
+    fun hasFlows(root: Path): Boolean = if (root.isDirectory()) walk(root).isNotEmpty() else root.isRegularFile()
+
     /** Entra también a las carpetas enlazadas. Un flow que se alcanza por dos caminos cuenta una vez, por el que no es un enlace. */
     private fun walk(root: Path): List<Path> {
         val base = root.toAbsolutePath().normalize()

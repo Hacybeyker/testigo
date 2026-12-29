@@ -1,5 +1,6 @@
 package testigo.scaffold
 
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -7,7 +8,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.readBytes
 import kotlin.io.path.readText
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 class ScaffoldTest {
@@ -70,5 +73,27 @@ class ScaffoldTest {
         val again = Scaffold.write(tmp, answers)
         assertTrue(again.all { it.status == ScaffoldStatus.KEPT }, "una segunda vez no cambia nada")
         assertNull(Scaffold.gitignore("/evidence\n/.env.testigo\n"))
+    }
+
+    @Test
+    fun `el demo se crea solo si run no tiene nada que ejecutar`() {
+        fun demo(name: String, flow: String): Boolean {
+            val dir = tmp.resolve(name)
+            dir.resolve(flow).also { it.parent.createDirectories() }.writeText("appId: x\n---\n- launchApp\n")
+            return Scaffold.write(dir, answers).any { it.path.endsWith(Scaffold.DEMO_FLOW) }
+        }
+
+        assertEquals(listOf(false, false, true, true), listOf(demo("a", "flows/a.yaml"), demo("b", "flows/b.yml"), demo("c", "flows/subflows/c.yaml"), demo("d", "flows/config.yaml")))
+    }
+
+    @Test
+    fun `agrega al gitignore sin tocar lo que no es UTF-8`() {
+        val latin = "# compilaci".toByteArray() + 0xF3.toByte() + "n\nbuild/\n".toByteArray()
+        tmp.resolve(".gitignore").writeBytes(latin)
+
+        Scaffold.write(tmp, answers)
+
+        assertArrayEquals(latin, tmp.resolve(".gitignore").readBytes().copyOf(latin.size))
+        assertTrue(tmp.resolve(".gitignore").readText().endsWith(".env.testigo\nevidence/\n"))
     }
 }

@@ -97,6 +97,41 @@ class InitFlowTest {
     }
 
     @Test
+    fun `con testigo yaml usa su carpeta de flows y dice qué flags no aplicó`() {
+        createApk()
+        suite.createDirectories().resolve("testigo.yaml").writeText("flows: casos/\n")
+        suite.resolve("casos").createDirectories().resolve("login.yml").writeText("appId: a\n---\n- launchApp\n")
+
+        assertEquals(ExitCode.OK, flow(asker = null).run(app = apk, network = NetworkMode.CHUCKER))
+
+        assertEquals("flows: casos/\n", suite.resolve("testigo.yaml").readText())
+        assertTrue(!suite.resolve("flows").exists(), "casos/ ya tiene un flow")
+        val text = output.joinToString("\n")
+        assertTrue("casos/   (ya tiene flows" in text, text)
+        assertTrue(
+            "--app y --network no se aplicaron: testigo.yaml ya existía. Para guardarlo ahí: " +
+                "testigo run --app ../MiApp/app/build/outputs/apk/debug/app-debug.apk --network chucker --save" in text,
+            text,
+        )
+        assertTrue("Falta la app" in text, "sigue pendiente en testigo.yaml")
+        assertTrue("flow de demo" !in text, text)
+    }
+
+    @Test
+    fun `un testigo yaml con errores o una carpeta donde no se puede escribir se dicen sin stacktrace`() {
+        suite.createDirectories().resolve("testigo.yaml").writeText("netwrok: x\n")
+        assertEquals(ExitCode.OK, flow(asker = null).run(app = null, network = null))
+        assertTrue(output.any { "testigo.yaml tiene un error: testigo doctor dice cuál" in it }, output.toString())
+        assertTrue(suite.resolve(".env.testigo").exists(), "completa lo que falta")
+
+        output.clear()
+        val file = tmp.resolve("un-archivo").also { it.writeText("x") }
+        val code = InitFlow(dir = file, cwd = tmp, asker = null, inspect = { null }, maestroVersion = { null }, out = { output += it }).run(null, null)
+        assertEquals(ExitCode.ENVIRONMENT, code)
+        assertTrue("Error: no pude crear la suite en un-archivo: ya existe y no es una carpeta" in output, output.toString())
+    }
+
+    @Test
     fun `un --app que no existe es un error y cancelar no crea nada`() {
         assertEquals(ExitCode.ENVIRONMENT, flow(asker = null).run(app = tmp.resolve("no.apk"), network = null))
         createApk()

@@ -186,12 +186,14 @@ testigo init --app ../MiApp/app/build/outputs/apk/debug/app-debug.apk --network 
 
 | Archivo | Contenido |
 | --- | --- |
-| `testigo.yaml` | Todas las claves con su valor por defecto y un comentario por línea; `app.artifact`, `network.capture` y `maestro.version` (la instalada o la 2.11.0) según lo que encontró. |
-| `flows/demo/abrir_app.yaml` | `launchApp` y `waitForAnimationToEnd`, con el `appId` del build. Solo si `flows/` no tiene flows. |
+| `testigo.yaml` | Las claves que más se cambian, con su valor por defecto y un comentario por línea; `app.artifact`, `network.capture` y `maestro.version` (la instalada o la 2.11.0) según lo que encontró. |
+| `flows/demo/abrir_app.yaml` | `launchApp` y `waitForAnimationToEnd`, con el `appId` del build. Solo si no hay ningún flow que `testigo run` ejecute; con un `testigo.yaml` que ya existe, va en su carpeta de `flows`. |
 | `.env.testigo` | Un ejemplo comentado, sin variables. |
 | `.gitignore` | `.env.testigo` y `evidence/`, agregados al final si ya había uno. |
 
-**Qué builds ofrece.** Los APK y AAB de cada `build/outputs` de Gradle dentro de la carpeta y de sus carpetas hermanas (hasta 4 niveles), del más nuevo al más viejo, sin los de tests ni los sin firmar. El package sale de `aapt2` o `bundletool`, como en `testigo run`; si no se puede leer (por ejemplo, sin `aapt2` todavía), lo pregunta para el flow de demo. Que la app trae Chucker se sabe por sus clases internas en el dex: la variante `library-no-op` no cuenta.
+Con un `testigo.yaml` que ya existe, `--app` y `--network` no lo cambian: `testigo init` lo dice y muestra el `testigo run … --save` que los guarda.
+
+**Qué builds ofrece.** Los APK y AAB de cada `build/outputs` de Gradle dentro de la carpeta y de sus carpetas hermanas (hasta 4 niveles dentro de cada una, como `android/app/build/outputs` en React Native), del más nuevo al más viejo, sin los de tests ni los sin firmar. El package sale de `aapt2` o `bundletool`, como en `testigo run`; si no se puede leer (por ejemplo, sin `aapt2` todavía), lo pregunta para el flow de demo. Que la app trae Chucker se sabe por sus clases internas en el dex: la variante `library-no-op` no cuenta.
 
 ## `testigo doctor`
 
