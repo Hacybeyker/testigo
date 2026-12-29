@@ -165,7 +165,7 @@ object RedactPresets {
     private val PAYMENTS = Preset(
         headers = emptyList(),
         keys = listOf(
-            "cardNumber", "pan", "cvv", "cvc", "securityCode", "expirationDate", "expiryDate", "cvv2", "cvc2", "accountNumber", "iban",
+            "cardNumber", "pan", "cvv", "cvc", "securityCode", "expirationDate", "expiryDate", "cvv2", "cvc2", "cvn", "accountNumber", "iban",
             "tarjeta", "numeroTarjeta", "nroTarjeta", "codigoSeguridad", "numeroCuenta", "nroCuenta", "cci", "cbu", "clabe",
         ),
         lastFour = listOf("cardNumber", "pan", "tarjeta", "numeroTarjeta", "nroTarjeta"),

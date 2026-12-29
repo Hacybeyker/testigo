@@ -439,8 +439,8 @@ internal object TextKeys {
             if (separator == '{' && keyMark == null && p > end) return hit(blockEnd(p), null)
             val arrow = separator == '=' && text.getOrNull(p + 1) == '>'
             if (separator != ':' && (separator != '=' || (keyMark != null && !arrow))) return null
-            // `password := abc`, `token == null`, `password => abc`: los dos son el separador.
-            if (text.getOrNull(p + 1) == '=' || arrow) p++
+            // `password := abc`, `token == null`, `password => abc`, `password:: abc`: los dos son el separador.
+            if (arrow || text.getOrNull(p + 1) == '=' || text.startsWith("::", p)) p++
             p = blanks(p + 1)
             if (p >= text.length) return null
             line.moveTo(start)

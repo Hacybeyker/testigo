@@ -144,6 +144,8 @@ class TextFormatsTest {
             // El toString() de protobuf.
             """D Grpc: document { number: "45678912" } ok""" to """D Grpc: document *** ok""",
             "D OkHttp: Cookies: [SESSION=op4c0; path=/]" to "D OkHttp: Cookies: ***",
+            "D App: password:: Secreta1 ok" to "D App: password:: *** ok",
+            """{"cvn":"737"}""" to """{"cvn":"***"}""",
         )
     }
 
