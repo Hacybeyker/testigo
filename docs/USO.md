@@ -228,7 +228,7 @@ Qué revisa, y cuándo es un problema (✖) o un aviso (!):
 | | Instalada | — | la app todavía no está en el dispositivo (`testigo run` la instala) |
 | | run-as | falla, adbd no corre como root y la red usa Chucker | falla con `network.capture: none` |
 | | Chucker | no se puede copiar, o la tabla `transactions` no tiene el esquema de Chucker 4.x | todavía no hay base: la app no hizo ninguna llamada, o no se abrió desde que se instaló |
-| | .env.testigo (solo si hay algo que decir) | una línea no es `CLAVE=valor`: `testigo run` termina con código 2 | un valor sin comillas tiene un `#` que parece un comentario |
+| | .env.testigo (solo si hay algo que decir) | una línea no es `CLAVE=valor`: `testigo run` termina con código 2 | un valor sin comillas tiene un `#` que parece un comentario, o trae un `${…}`, que Maestro ejecuta |
 | | .gitignore | — | la suite está en git y `.env.testigo` no está ignorado, o ya está versionado |
 
 Lo que depende de algo que falló queda sin revisar (`–`): sin dispositivo no se revisa la app instalada, y sin `run-as` no se revisa Chucker.
@@ -359,7 +359,7 @@ evidence:
 | `evidence.ticket_pattern` | `[A-Z]+-\d+` | Cómo encontrar el ticket en el nombre del branch. |
 | `evidence.keep_raw` | `false` | Como `--keep-raw` en cada corrida. |
 
-**Variables de los flows.** Los flows usan `${USER}`, `${PASSWORD}`, etc. Los valores salen de `.env.testigo` (formato `KEY=VALOR`, junto a `testigo.yaml`, en `.gitignore`) y de `--env`, que gana. Nunca van escritos en el YAML: el lint lo bloquea. En `.env.testigo`, un comentario va en su propia línea o después de un valor entre comillas (`PASSWORD="abc" # la de qa`): sin comillas, el `#` y lo que sigue son parte del valor, y el plan lo avisa. Maestro ejecuta como JavaScript un `${…}` que venga dentro de un valor: si es solo texto, escribe `\${`. Con `--redact`, sus valores aparecen como `****` en la evidencia.
+**Variables de los flows.** Los flows usan `${USER}`, `${PASSWORD}`, etc. Los valores salen de `.env.testigo` (formato `KEY=VALOR`, junto a `testigo.yaml`, en `.gitignore`) y de `--env`, que gana. Nunca van escritos en el YAML: el lint lo bloquea. En `.env.testigo`, un comentario va en su propia línea o después de un valor entre comillas (`PASSWORD="abc" # la de qa`): sin comillas, el `#` y lo que sigue son parte del valor, y el plan lo avisa. Maestro ejecuta como JavaScript un `${…}` que venga dentro de un valor: si es solo texto, escribe `\${`. El plan también lo avisa. Con `--redact`, sus valores aparecen como `****` en la evidencia.
 
 ## Evidencia de una corrida
 

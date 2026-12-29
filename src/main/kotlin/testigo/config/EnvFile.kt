@@ -1,6 +1,7 @@
 package testigo.config
 
 import testigo.TestigoException
+import testigo.policy.JsExpressions
 
 /**
  * Lee archivos de variables con formato KEY=VALOR (por ejemplo, .env.testigo).
@@ -51,6 +52,11 @@ object EnvFile {
                     "el comentario en otra línea."
             }
             .toList()
+
+    /** Variables con un `${…}` en su valor: al flow no llega ese texto, sino el resultado. */
+    fun evaluated(values: Map<String, String>): List<String> = values.filterValues { JsExpressions.extract(it).isNotEmpty() }.keys.map {
+        "el valor de `$it` trae una expresión \${…}, que Maestro ejecuta: al flow llega su resultado. Si es solo texto, escribe \\\${ en vez de \${."
+    }
 
     /** El valor entre comillas, sin ellas ni el comentario que siga. Si no se entiende así, queda como está escrito. */
     private fun unquote(value: String): String {

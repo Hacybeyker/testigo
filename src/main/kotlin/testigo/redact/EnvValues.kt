@@ -7,7 +7,7 @@ package testigo.redact
  */
 internal class EnvValues(env: Map<String, String>) {
     class Variable(val name: String, val value: String) {
-        val pattern: Regex by lazy { Regex(value.codePoints().toArray().joinToString("", transform = ::written)) }
+        val pattern: Regex by lazy { Regex(forms(value).joinToString("|") { it.codePoints().toArray().joinToString("", transform = ::written) }) }
         val numeric: Boolean get() = value.all { it.isDigit() }
     }
 
@@ -20,14 +20,18 @@ internal class EnvValues(env: Map<String, String>) {
 
     fun mask(text: String): String = variables.fold(text) { acc, variable -> variable.pattern.replace(acc, Redactor.ENV_MASK) }
 
-    private companion object {
-        const val MIN_LENGTH = 3
+    companion object {
+        private const val MIN_LENGTH = 3
+        private val ESCAPED_EXPRESSION = Regex("""\\(\$\{[^$]*\})""")
 
-        val HTML = mapOf("&" to "amp", "<" to "lt", ">" to "gt", "\"" to "quot", "'" to "apos")
-        val JSON = mapOf("\n" to "n", "\r" to "r", "\t" to "t", "\"" to "\"", "/" to "/")
+        /** Cómo llega [value] al flow: si tiene un `\${…}`, Maestro le quita la barra. */
+        fun forms(value: String): List<String> = listOf(value, ESCAPED_EXPRESSION.replace(value) { it.groupValues[1] }).distinct()
+
+        private val HTML = mapOf("&" to "amp", "<" to "lt", ">" to "gt", "\"" to "quot", "'" to "apos")
+        private val JSON = mapOf("\n" to "n", "\r" to "r", "\t" to "t", "\"" to "\"", "/" to "/")
 
         /** Por carácter Unicode y no por `Char`: un emoji son dos, y sueltos no significan nada en HTML ni en una URL. */
-        fun written(codePoint: Int): String {
+        private fun written(codePoint: Int): String {
             val c = String(Character.toChars(codePoint))
             // Una letra o un número sin tilde nunca se escapa.
             if (c[0] in 'a'..'z' || c[0] in 'A'..'Z' || c[0] in '0'..'9') return c
@@ -46,6 +50,6 @@ internal class EnvValues(env: Map<String, String>) {
         }
 
         /** Los dígitos hexadecimales, en mayúscula o minúscula. */
-        fun hex(digits: String): String = digits.map { if (it.isLetter()) "[${it.lowercase()}${it.uppercase()}]" else it.toString() }.joinToString("")
+        private fun hex(digits: String): String = digits.map { if (it.isLetter()) "[${it.lowercase()}${it.uppercase()}]" else it.toString() }.joinToString("")
     }
 }

@@ -203,8 +203,10 @@ class RunPlanner(
         options.env.keys.firstOrNull { !EnvFile.isValidKey(it) }?.let {
             throw TestigoException("Nombre de variable inválido en --env: $it")
         }
+        val values = fromFile + options.env
+        warnings += EnvFile.evaluated(values)
         return EnvVars(
-            values = fromFile + options.env,
+            values = values,
             file = file,
             fileSource = source,
             fileKeys = fromFile.keys.toList(),

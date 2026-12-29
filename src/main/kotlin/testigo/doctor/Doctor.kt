@@ -636,7 +636,7 @@ class Doctor(
             val variables = values.keys
             val unsafe = FlowLinter().lint(emptyList(), variables = values.map { (name, value) -> FlowVariable(name, value, file) }).violations.firstOrNull()
             if (unsafe != null) return Check(ENV_FILE, CheckStatus.FAIL, unsafe.message.substringBefore(". "), unsafe.message.substringAfter(". ") + ".") to variables
-            val warning = EnvFile.warnings(text, file.displayFrom(cwd)).firstOrNull()
+            val warning = (EnvFile.warnings(text, file.displayFrom(cwd)) + EnvFile.evaluated(values)).firstOrNull()
             warning?.let { Check(ENV_FILE, CheckStatus.WARN, it.substringBefore(". "), it.substringAfter(". ")) } to variables
         } catch (e: TestigoException) {
             Check(ENV_FILE, CheckStatus.FAIL, e.message.orEmpty(), "Corrígelo: testigo run falla igual.") to emptySet()

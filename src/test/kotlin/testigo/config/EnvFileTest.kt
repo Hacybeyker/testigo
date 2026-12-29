@@ -10,6 +10,14 @@ import org.junit.jupiter.api.assertThrows
 class EnvFileTest {
 
     @Test
+    fun `avisa que Maestro ejecuta un valor con una expresion, sin mostrarlo`() {
+        val warnings = EnvFile.evaluated(mapOf("CLAVE" to "ab\${cd}ef", "OTRA" to "a\\\${b}", "PRECIO" to "\$5"))
+
+        assertEquals(1, warnings.size)
+        assertTrue("`CLAVE`" in warnings.single() && "escribe \\\${ en vez de \${" in warnings.single() && "cd" !in warnings.single(), warnings.single())
+    }
+
+    @Test
     fun `lee KEY=VALOR con comentarios, export y comillas`() {
         val env = EnvFile.parse(
             """
