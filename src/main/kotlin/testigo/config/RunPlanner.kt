@@ -11,7 +11,6 @@ import testigo.util.resolvePath
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
-import kotlin.io.path.readText
 
 /**
  * Combina flags, perfil y testigo.yaml en un [RunPlan].
@@ -111,7 +110,7 @@ class RunPlanner(
             networkFormat = networkFormat,
             logs = logs,
             device = Resolved(options.device, if (options.device != null) Source.FLAG else Source.DEFAULT),
-            env = resolveEnv(options, project),
+            env = resolveEnv(options, project, warnings),
             out = resolveOut(options.out, config.evidence.dir, project),
             ci = options.ci,
             keepRaw = keepRaw,
@@ -185,7 +184,7 @@ class RunPlanner(
     }
 
     /** `--env-file` explícito debe existir; si no, se usa `.env.testigo` junto a testigo.yaml cuando existe. */
-    private fun resolveEnv(options: RunOptions, project: LoadedProject): EnvVars {
+    private fun resolveEnv(options: RunOptions, project: LoadedProject, warnings: MutableList<String>): EnvVars {
         val file: Path?
         val source: Source?
         if (options.envFile != null) {
@@ -198,7 +197,9 @@ class RunPlanner(
             source = if (file != null) Source.DEFAULT else null
         }
 
-        val fromFile = file?.let { EnvFile.parse(it.readText(), it.displayFrom(cwd)) }.orEmpty()
+        val text = file?.let { it.readTextOrFail(it.displayFrom(cwd)) }
+        val fromFile = text?.let { EnvFile.parse(it, file.displayFrom(cwd)) }.orEmpty()
+        text?.let { warnings += EnvFile.warnings(it, file.displayFrom(cwd)) }
         options.env.keys.firstOrNull { !EnvFile.isValidKey(it) }?.let {
             throw TestigoException("Nombre de variable inválido en --env: $it")
         }

@@ -16,6 +16,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Un `testigo.yaml`, un `.env.testigo` o una carpeta sin permiso de lectura termina con un mensaje claro, no con «Error inesperado del runner» y un stacktrace.
 - `testigo run` termina con código 2 si una ruta de `--flows` no existe, aunque las demás existan. Antes solo avisaba, seguía con el resto y podía terminar con 0 sin ejecutar lo que se pidió. Si la ruta que falta es la de `testigo.yaml`, sigue siendo un aviso en `--dry-run`.
 - `--tags` y `--exclude-tags` se pueden repetir: antes solo contaba el último. Un `--tags` vacío avisa que no filtra. Y `--env CLAVE`, sin `=`, es un error: antes dejaba la variable vacía, por encima de la de `.env.testigo`.
+- En `.env.testigo`, un comentario después de un valor entre comillas (`PASSWORD="abc" # la de qa`) ya no es parte del valor. Sin comillas, el valor sigue quedando entero, porque el `#` puede ser de la contraseña, pero ahora hay un aviso con el número de línea.
 
 ## 0.4.0 - 2026-11-09
 

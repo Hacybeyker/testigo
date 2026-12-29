@@ -32,4 +32,36 @@ class EnvFileTest {
         assertTrue(error.message!!.contains("línea 2"))
         assertFalse(error.message!!.contains("secreto"))
     }
+
+    @Test
+    fun `un comentario despues de un valor entre comillas no es parte del valor`() {
+        val env = EnvFile.parse(
+            """
+            PASSWORD="abc" # la de qa
+            TOKEN='x#y'   #otro
+            CON_COMILLA="a"b
+            """.trimIndent(),
+            ".env.testigo",
+        )
+
+        assertEquals("abc", env["PASSWORD"])
+        assertEquals("x#y", env["TOKEN"])
+        assertEquals("\"a\"b", env["CON_COMILLA"], "si no se entiende, queda como está")
+    }
+
+    @Test
+    fun `sin comillas el valor queda entero, con un aviso que no lo muestra`() {
+        val text = "USER=qa\nPASSWORD=abc # la de qa\nCOLOR=#fff\nURL=http://x/#ancla\n"
+
+        assertEquals("abc # la de qa", EnvFile.parse(text, ".env.testigo")["PASSWORD"], "un # puede ser de la contraseña")
+        val warnings = EnvFile.warnings(text, ".env.testigo")
+        assertEquals(1, warnings.size, warnings.toString())
+        assertTrue(warnings.single().contains("línea 2"), warnings.single())
+        assertFalse(warnings.single().contains("abc") || warnings.single().contains("la de qa"), warnings.single())
+    }
+
+    @Test
+    fun `un archivo guardado con BOM se lee igual`() {
+        assertEquals(mapOf("USER" to "qa"), EnvFile.parse("\uFEFFUSER=qa\n", ".env.testigo"))
+    }
 }
