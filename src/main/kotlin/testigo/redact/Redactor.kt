@@ -174,7 +174,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         return apply(visible, encodedValues(visible, rules.patterns).map { it.first })
     }
 
-    /** Lo que solo se ve decodificando su línea (`token\\u003dabc`), con lo que va en su lugar y su regla. */
+    /** Lo que solo se ve decodificando su línea (`token\u003dabc`), con lo que va en su lugar y su regla. */
     private fun encodedValues(text: String, patterns: Set<TextPattern>): List<Pair<Edit, String>> {
         val found = mutableListOf<Pair<Edit, String>>()
         var mark = text.indexOfAny(MARKS)
@@ -202,6 +202,17 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
     fun leaks(text: String): List<Finding> {
         val lines = LineIndex(text)
         return scan(text, ownNumbers = true).map { (position, rule) -> Finding(lines.of(position), rule) }.distinct().sortedBy { it.line }
+    }
+
+    /**
+     * Lo que parece un dato y ninguna regla reconoce con certeza ([PossibleLeaks]). [found]: lo de [leaks]; de esas líneas ya se
+     * avisó.
+     */
+    fun possibleLeaks(text: String, found: List<Finding> = leaks(text)): List<Finding> {
+        val lines = LineIndex(text)
+        val known = found.map { it.line }.toSet()
+        return PossibleLeaks.find(text, rules, ::leaks).map { (position, rule) -> Finding(lines.of(position), rule) }
+            .filter { it.line !in known }.distinct().sortedBy { it.line }
     }
 
     /** Dónde empieza cada hallazgo y su regla; el de un string de un JSON, donde empieza el string. */

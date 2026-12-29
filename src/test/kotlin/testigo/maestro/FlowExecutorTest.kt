@@ -419,6 +419,15 @@ class FlowExecutorTest {
     }
 
     @Test
+    fun `un dato posible de la evidencia llega al resultado sin cambiar el codigo de salida`() {
+        val result = FlowExecutor(MaestroCli(fakeMaestro()), rules = RedactRules.DEFAULT)
+            .run(listOf(flow("clave Secreta1.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")
+
+        assertEquals(listOf(Leak(Path.of("maestro/console.txt"), 1, "posible clave clave")), result.flows.single().possibleLeaks)
+        assertEquals(ExitCode.OK, result.exitCode)
+    }
+
+    @Test
     fun `con keep-raw los crudos de Maestro quedan en raw y el leak scan no los cuenta`() {
         val result = FlowExecutor(MaestroCli(fakeMaestro()), rules = RedactRules.DEFAULT, keepRaw = true)
             .run(listOf(flow("con_jwt.yaml", null)), "emulator-5554", emptyMap(), tmp.resolve("evidence"), "com.empresa.app")

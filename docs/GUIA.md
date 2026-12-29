@@ -594,7 +594,7 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/
 - **`network.txt`** trae cada llamada con método, status, tiempo, headers y bodies, con el JSON formateado. Las que fallaron terminan con un `curl` listo para pegar en la terminal. Con `--network-format har` sale un HAR en su lugar, para Chrome DevTools, Charles o Proxyman, y con `ambos`, los dos.
 - **`network-steps.txt`** lista los pasos del flow y, bajo cada uno, las llamadas que salieron mientras corría, sin bodies ni query strings. Sirve para contar las llamadas desde un toque concreto sin partir el flow; ponle `label` al paso para encontrarlo.
 - **Datos exactos por defecto:** la evidencia trae los tokens y bodies tal cual, para poder replicar un request en el backend.
-- **Para compartirla fuera del equipo,** corre con `--redact`: enmascara tokens, claves y datos personales, y después vuelve a revisar lo escrito: si encuentra algo, la corrida termina con código 4 y la evidencia queda marcada como no apta. Qué no puede reconocer está en [USO.md](USO.md#sanitización-y-leak-scan-opcional).
+- **Para compartirla fuera del equipo,** corre con `--redact`: enmascara tokens, claves y datos personales, y después vuelve a revisar lo escrito: si encuentra algo, la corrida termina con código 4 y la evidencia queda marcada como no apta. Lo que parece un dato pero no es seguro lo lista como «posible», para que lo mires antes. Qué no puede reconocer está en [USO.md](USO.md#sanitización-y-leak-scan-opcional).
 - **El video y las capturas no se pueden enmascarar:** usa siempre usuarios ficticios de QA.
 
 ## 11. Uso diario y CI

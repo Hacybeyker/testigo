@@ -19,13 +19,18 @@ import kotlin.io.path.readText
 enum class EvidenceStatus { OK, NO_APTA, SIN_SANITIZAR }
 
 /** Algo que quedó sin enmascarar. [file] es relativo a la carpeta del flow. Nunca incluye el valor. */
-data class Leak(val file: Path, val line: Int, val rule: String)
+data class Leak(val file: Path, val line: Int, val rule: String) {
+    /** `maestro/console.txt:3`. */
+    val place: String get() = file.toString().replace('\\', '/') + ":$line"
+}
 
 data class LeakScan(
     val scanned: Int,
     val leaks: List<Leak>,
     /** Archivos binarios (video, capturas): no se pueden sanitizar ni revisar. */
     val unscanned: List<Path>,
+    /** Lo que parece un dato y no es seguro: hay que mirarlo, pero no deja la evidencia no apta. */
+    val possible: List<Leak> = emptyList(),
 )
 
 /** Leak scan: vuelve a pasar todas las reglas sobre la evidencia ya escrita de un flow. */
@@ -37,10 +42,16 @@ object LeakScanner {
             .filterNot { dir.relativize(it).getName(0).toString() == RawEvidence.DIR }
             .sorted()
         val (text, binary) = files.partition(EvidenceFiles::isText)
-        val leaks = text.flatMap { file ->
-            redactor.leaks(EvidenceFiles.read(file)).map { Leak(dir.relativize(file), it.line, it.rule) }
+        val leaks = mutableListOf<Leak>()
+        val possible = mutableListOf<Leak>()
+        text.forEach { file ->
+            val content = EvidenceFiles.read(file)
+            fun leak(finding: Finding) = Leak(dir.relativize(file), finding.line, finding.rule)
+            val found = redactor.leaks(content)
+            leaks += found.map(::leak)
+            possible += redactor.possibleLeaks(content, found).map(::leak)
         }
-        return LeakScan(text.size, leaks, binary.map { dir.relativize(it) })
+        return LeakScan(text.size, leaks, binary.map { dir.relativize(it) }, possible)
     }
 }
 

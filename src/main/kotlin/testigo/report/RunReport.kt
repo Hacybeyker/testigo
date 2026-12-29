@@ -10,6 +10,7 @@ import testigo.maestro.FlowStatus
 import testigo.maestro.RunResult
 import testigo.network.NetworkSummary
 import testigo.redact.EvidenceStatus
+import testigo.redact.Leak
 import testigo.redact.Redactor
 import testigo.util.Json
 import testigo.util.displayFrom
@@ -41,6 +42,7 @@ object RunReport {
     private const val MAX_ALERTS_PER_FLOW = 20
     private const val MAX_RUNS_PER_NOTE = 5
     private const val MAX_ALERTS_IN_CELL = 2
+    private const val MAX_POSSIBLE = 5
 
     /** `login #2`: en GitHub, `#2` es un enlace a otro issue. */
     private val ROUND = Regex(""" #(\d+)$""")
@@ -146,14 +148,15 @@ object RunReport {
         appendLine()
         appendLine(
             when (result.evidenceStatus) {
-                EvidenceStatus.OK -> "Evidencia sanitizada (`--redact`), sin hallazgos en el leak scan." + when (val count = result.unscanned) {
+                EvidenceStatus.OK -> "Evidencia sanitizada (`--redact`), sin hallazgos ${if (possible(result).isEmpty()) "" else "seguros "}en el leak scan." + when (val count = result.unscanned) {
                     0 -> ""
                     1 -> " Trae 1 imagen o video, que no se puede enmascarar: míralo antes de compartirla."
                     else -> " Trae $count imágenes o videos, que no se pueden enmascarar: míralos antes de compartirla."
-                }
+                } + possibleNote(result)
                 EvidenceStatus.NO_APTA ->
                     "**Evidencia NO APTA:** el leak scan encontró ${quantity(result.leaks.size, "dato", "datos")} sin enmascarar. No la compartas." +
-                        result.leakAdvice.let { advice -> advice.line?.let { " Para enmascarar ${advice.missing.joinToString()}: `$it` en `redact`, en `testigo.yaml`." } }.orEmpty()
+                        result.leakAdvice.let { advice -> advice.line?.let { " Para enmascarar ${advice.missing.joinToString()}: `$it` en `redact`, en `testigo.yaml`." } }.orEmpty() +
+                        possibleNote(result)
                 EvidenceStatus.SIN_SANITIZAR ->
                     "Evidencia sin sanitizar: trae tokens y datos tal cual. Para compartirla fuera del equipo, corre con `--redact`."
             },
@@ -277,13 +280,28 @@ object RunReport {
             "logs_note" to flow.logsNote,
             "video_note" to flow.videoNote,
             "videos" to flow.videos.map { runDir.relativize(it).toString() },
-            "leaks" to flow.leaks.map { linkedMapOf("file" to it.file.toString(), "line" to it.line, "rule" to it.rule) },
+            "leaks" to flow.leaks.map(::leak),
+            "possible_leaks" to flow.possibleLeaks.map(::leak),
         ).apply {
             if (result.repeat > 1) {
                 put("attempt", flow.attempt)
                 put("dir", runDir.relativize(flow.dir).toString().replace('\\', '/'))
             }
         }
+    }
+
+    private fun leak(leak: Leak): Map<String, Any?> = linkedMapOf("file" to leak.file.toString(), "line" to leak.line, "rule" to leak.rule)
+
+    /** Lo que parece un dato y no es seguro, con la carpeta de su flow: `login/logcat.txt:12`. */
+    private fun possible(result: RunResult): List<String> = result.flows.flatMap { flow ->
+        flow.possibleLeaks.map { result.dir.relativize(flow.dir).toString().replace('\\', '/') + "/" + it.place }
+    }
+
+    private fun possibleNote(result: RunResult): String {
+        val places = possible(result).ifEmpty { return "" }
+        val more = if (places.size > MAX_POSSIBLE) " y ${places.size - MAX_POSSIBLE} más" else ""
+        return " Trae ${quantity(places.size, "dato posible", "datos posibles")}, sin confirmar: ${if (places.size == 1) "míralo" else "míralos"} antes de compartirla " +
+            "(${places.take(MAX_POSSIBLE).joinToString { Markdown.code(it) }}$more)."
     }
 
     /** JUnit para CI: un testcase por flow; un flow que falló lleva su motivo. */

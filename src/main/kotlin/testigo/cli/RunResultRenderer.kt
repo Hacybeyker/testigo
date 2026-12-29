@@ -6,6 +6,7 @@ import testigo.maestro.FlowStatus
 import testigo.maestro.FlowStability
 import testigo.maestro.RunResult
 import testigo.redact.EvidenceStatus
+import testigo.redact.Leak
 import testigo.redact.LeakAdvice
 import testigo.util.displayFrom
 import java.nio.file.Path
@@ -33,6 +34,11 @@ object RunResultRenderer {
             0 -> Unit
             1 -> appendLine("! 1 imagen o video sin enmascarar: --redact no puede revisarlo. Míralo antes de compartir la evidencia.")
             else -> appendLine("! $count imágenes o videos sin enmascarar: --redact no puede revisarlos. Míralos antes de compartir la evidencia.")
+        }
+        when (val count = result.flows.sumOf { it.possibleLeaks.size }) {
+            0 -> Unit
+            1 -> appendLine("! 1 dato posible sin enmascarar: míralo antes de compartir la evidencia.")
+            else -> appendLine("! $count datos posibles sin enmascarar: míralos antes de compartir la evidencia.")
         }
         if (result.keepRaw) appendLine("! raw/ de cada flow tiene datos sin sanitizar (--keep-raw): no compartas esas carpetas.")
     }.trimEnd()
@@ -101,7 +107,7 @@ object RunResultRenderer {
     /** Lo de una corrida que vale mirar: si falló, el motivo, el reporte, el crash y el video; y siempre, los leaks. */
     private fun StringBuilder.attempt(run: FlowResult, cwd: Path) {
         val failed = run.status == FlowStatus.FAILED
-        if (!failed && run.leaks.isEmpty()) return
+        if (!failed && run.leaks.isEmpty() && run.possibleLeaks.isEmpty()) return
         appendLine("      #${run.attempt}  ${if (failed) run.status.label else "pasó"} · ${FlowExecutor.format(run.duration)}")
         if (failed) {
             run.reason?.lines()?.forEach { appendLine("          $it") }
@@ -115,15 +121,17 @@ object RunResultRenderer {
     }
 
     private fun StringBuilder.leaks(flow: FlowResult, indent: String) {
-        if (flow.leaks.isEmpty()) return
-        val count = flow.leaks.size
-        appendLine("$indent! leak scan: $count ${if (count == 1) "dato" else "datos"} sin enmascarar")
-        // Solo dónde y qué regla: nunca el valor.
-        flow.leaks.take(MAX_LEAKS).forEach { leak ->
-            val file = leak.file.toString().replace('\\', '/')
-            appendLine("$indent  $file:${leak.line}  ${leak.rule}")
-        }
-        if (count > MAX_LEAKS) appendLine("$indent  … y ${count - MAX_LEAKS} más")
+        val (leaks, possible) = flow.leaks.size to flow.possibleLeaks.size
+        leaks("$indent! leak scan: $leaks ${if (leaks == 1) "dato" else "datos"} sin enmascarar", flow.leaks, indent)
+        leaks("$indent? leak scan: $possible ${if (possible == 1) "dato posible" else "datos posibles"}, sin confirmar", flow.possibleLeaks, indent)
+    }
+
+    /** Solo dónde y qué regla: nunca el valor. */
+    private fun StringBuilder.leaks(title: String, leaks: List<Leak>, indent: String) {
+        if (leaks.isEmpty()) return
+        appendLine(title)
+        leaks.take(MAX_LEAKS).forEach { appendLine("$indent  ${it.place}  ${it.rule}") }
+        if (leaks.size > MAX_LEAKS) appendLine("$indent  … y ${leaks.size - MAX_LEAKS} más")
     }
 
     private fun StringBuilder.advice(advice: LeakAdvice) {

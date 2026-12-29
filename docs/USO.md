@@ -391,7 +391,7 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
     ├── network-summary.json  # una fila por endpoint y las alertas
     ├── network-steps.txt     # con red: las llamadas agrupadas por el paso del flow que corría
     ├── raw/                  # solo con --keep-raw
-    └── maestro/              # logs, comandos y screenshots de Maestro
+    └── maestro/              # logs, comandos y screenshots de Maestro; si un paso falla, los textos de la pantalla (screen-hierarchy/)
         └── console.txt       # salida de consola de Maestro
 ```
 
@@ -437,7 +437,7 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
 | `repeat`, `flaky` | Solo con `--repeat`: las rondas y los flows intermitentes |
 | `aborted`, `not_run` | Solo si la corrida se detuvo: el motivo y cuántas corridas no se ejecutaron |
 
-Cada entrada de `flows`: `name` (el de su carpeta), `file`, `status` (`passed` o `failed`), `duration_s`, `reason` (por qué falló), `timed_out`, `timeout_screenshot` (la captura, si se agotó el tiempo), `crash`, `anr` (por qué el sistema dijo que la app no respondía), `network` (`requests`, `failed`, `slow`, `pending`, `cancelled`, `cached` y `alerts`, cada una con `method`, `host`, `path`, `operation`, `status`, `duration_ms`, `error`, `slow`, `error_type`, `pending`, `cancelled` e `incomplete`), `videos`, `leaks` (`file`, `line` y `rule`, sin el valor) y las notas de lo que no se pudo guardar: `network_note`, `logs_note`, `video_note` y `device_note`. Con `--repeat`, también `attempt` y `dir`.
+Cada entrada de `flows`: `name` (el de su carpeta), `file`, `status` (`passed` o `failed`), `duration_s`, `reason` (por qué falló), `timed_out`, `timeout_screenshot` (la captura, si se agotó el tiempo), `crash`, `anr` (por qué el sistema dijo que la app no respondía), `network` (`requests`, `failed`, `slow`, `pending`, `cancelled`, `cached` y `alerts`, cada una con `method`, `host`, `path`, `operation`, `status`, `duration_ms`, `error`, `slow`, `error_type`, `pending`, `cancelled` e `incomplete`), `videos`, `leaks` (`file`, `line` y `rule`, sin el valor), `possible_leaks` (lo mismo, de lo que parece un dato y no es seguro) y las notas de lo que no se pudo guardar: `network_note`, `logs_note`, `video_note` y `device_note`. Con `--repeat`, también `attempt` y `dir`.
 
 **Evidencia que falta.** Si algo que pediste no se pudo guardar entero (la red de un build que no es debuggable, un video cortado, un logcat que no se pudo leer), la consola y `summary.md` lo dicen, con el motivo y en qué flows (con `--repeat`, la consola dice en cuántas corridas): una carpeta sin `network.txt` no quiere decir que la app no llamó a nada.
 
@@ -551,12 +551,18 @@ Las claves se buscan a cualquier profundidad y sin distinguir mayúsculas, separ
 
 Después, el **leak scan** vuelve a revisar cada archivo de texto del flow (salvo `raw/`): valores de variables, claves declaradas con su valor a la vista y los patrones activos. Jwt, bearer y clave privada se buscan siempre, aunque el preset `base` esté desactivado. Si encuentra algo, la consola dice archivo, línea y regla (nunca el valor), la evidencia queda **no apta** y la corrida termina con código 4, aunque los flows hayan pasado. También dice qué hacer: la línea de `redact` que falta (`presets: [base, pii]`), si con ella se enmascara, o que lo borres a mano, si `redact` ya lo cubre y no lo reconoció ahí.
 
+Una segunda pasada busca lo que parece un dato pero no es seguro: una clave seguida de un valor con un número, sin `:` ni `=` (`password Secreta1`, `pin es 4321`), un base64 que decodificado trae un dato, y una tarjeta con otros separadores (`4111_1111_…`). La consola y `summary.md` lo listan como **dato posible**, con archivo y línea, para que lo mires antes de compartir. No se enmascara, no cambia el código de salida y no deja la evidencia no apta.
+
 Lo que no puede reconocer, y por eso tampoco avisa:
 
 - El video y las capturas, también `timeout.png`. La consola y `summary.md` dicen cuántos hay, para que los mires antes de compartir. Usa solo usuarios ficticios de QA.
-- La segunda parte de un valor que logcat partió en dos líneas: la primera se enmascara hasta el final de su línea, pero la que sigue ya no dice de qué clave es.
-- Un valor sin comillas que parece una etiqueta (`password=<abc>`) o que va dentro de una (`password: <b>abc</b>`).
-- Un secreto codificado (base64, cifrado) sin una clave declarada delante, y una clave propia de tu app que no esté en `redact.json_keys`. Las tarjetas, los emails, los jwt y los bearer sí se buscan en cualquier parte.
+- Un dato en la ruta de una URL (`/customers/45678912`): no tiene una clave que diga qué es. Llega también a `summary.md`, si la llamada falló.
+- Un valor sin su clave: los de un `INSERT … VALUES` o los argumentos de una consulta de Room, o el nombre de una persona en la pantalla, si el campo no tiene un id o una etiqueta que diga qué es.
+- Lo que sigue al primer espacio de un valor sin comillas: de `password: mi clave larga` se enmascara solo `mi`, salvo que después venga otro `campo=`.
+- Una variable de menos de 6 caracteres pegada a otras letras o números (`abc123`), y una tarjeta pegada a una letra (`id4111…`).
+- Un secreto codificado (base64, cifrado) sin una clave declarada delante, y una clave propia de tu app que no esté en `redact.json_keys`. Las tarjetas, los emails, los jwt, los bearer y las credenciales de servicios conocidos sí se buscan en cualquier parte.
+
+`metadata.json` lleva el serial y el modelo del dispositivo también con `--redact`.
 
 ## Preflight: dispositivo y app
 

@@ -415,4 +415,26 @@ class RunReportTest {
         assertTrue("`****` · a1b2c3d" in summary, summary)
         assertFalse("PROJ-123 ·" in summary, summary)
     }
+
+    @Test
+    fun `los datos posibles van en metadata y en el resumen, sin cambiar el estado de la evidencia`() {
+        val possible = listOf(Leak(Path.of("logcat.txt"), 12, "posible clave password"), Leak(Path.of("network.txt"), 3, "base64 con email"))
+        val base = result(sanitized = true)
+        val result = base.copy(
+            flows = listOf(flow("login", FlowStatus.PASSED).copy(dir = base.dir.resolve("login"), possibleLeaks = possible, unscanned = listOf(Path.of("video.mp4")))),
+        )
+
+        val metadata = RunReport.metadata(result, context(), tmp)
+        val login = (metadata["flows"] as List<*>).single() as Map<*, *>
+        assertEquals(
+            listOf(mapOf("file" to "logcat.txt", "line" to 12, "rule" to "posible clave password"), mapOf("file" to "network.txt", "line" to 3, "rule" to "base64 con email")),
+            login["possible_leaks"],
+        )
+        assertEquals(emptyList<Any>(), login["leaks"])
+        assertEquals(ExitCode.OK.code, metadata["exit_code"])
+
+        val summary = RunReport.summary(result, context(), tmp)
+        assertTrue("Evidencia sanitizada (`--redact`), sin hallazgos seguros en el leak scan. Trae 1 imagen o video" in summary, summary)
+        assertTrue(" Trae 2 datos posibles, sin confirmar: míralos antes de compartirla (`login/logcat.txt:12`, `login/network.txt:3`)." in summary, summary)
+    }
 }

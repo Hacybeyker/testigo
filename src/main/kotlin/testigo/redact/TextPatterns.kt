@@ -49,7 +49,7 @@ internal object TextPatterns {
     }
 
     /** Lo que [regex] encuentra donde empieza una palabra o un número que cumple [candidate]. */
-    private inline fun starting(text: String, regex: Regex, candidate: (Int) -> Boolean): List<MatchResult> {
+    inline fun starting(text: String, regex: Regex, candidate: (Int) -> Boolean): List<MatchResult> {
         val found = mutableListOf<MatchResult>()
         var i = 0
         while (i < text.length) {

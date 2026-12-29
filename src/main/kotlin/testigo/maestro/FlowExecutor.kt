@@ -71,6 +71,8 @@ data class FlowResult(
     val network: NetworkOutcome? = null,
     /** Lo que el leak scan encontró sin enmascarar en la evidencia del flow. */
     val leaks: List<Leak> = emptyList(),
+    /** Lo que parece un dato y no es seguro: se avisa, sin dejar la evidencia no apta. */
+    val possibleLeaks: List<Leak> = emptyList(),
     /** Archivos binarios (video, capturas): no se pueden sanitizar. */
     val unscanned: List<Path> = emptyList(),
     /** Con `--repeat`: en qué ronda corrió, desde 1. */
@@ -435,6 +437,7 @@ class FlowExecutor(
             anrFile = logOutcome?.anrFile,
             network = networkOutcome?.copy(steps = stepsFile),
             leaks = scan?.leaks.orEmpty(),
+            possibleLeaks = scan?.possible.orEmpty(),
             unscanned = scan?.unscanned.orEmpty(),
             attempt = attempt,
             timedOut = outcome.timedOut,
