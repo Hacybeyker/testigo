@@ -42,26 +42,33 @@ object RunReport {
     private const val MAX_RUNS_PER_NOTE = 5
     private const val MAX_ALERTS_IN_CELL = 2
 
+    /** `login #2`: en GitHub, `#2` es un enlace a otro issue. */
+    private val ROUND = Regex(""" #(\d+)$""")
+
     fun write(result: RunResult, context: RunContext, cwd: Path, redactor: Redactor): RunReportFiles {
-        val summary = result.dir.resolve("summary.md").also { it.writeText(redactor.text(summary(result, context, cwd))) }
+        val summary = result.dir.resolve("summary.md").also { it.writeText(summary(result, context, cwd, redactor)) }
         val metadata = result.dir.resolve("metadata.json")
             .also { it.writeText(redactor.document(Json.write(metadata(result, context, cwd)))) }
         val junit = if (context.ci) result.dir.resolve("junit.xml").also { it.writeText(junit(result, redactor)) } else null
         return RunReportFiles(summary, metadata, junit)
     }
 
-    internal fun summary(result: RunResult, context: RunContext, cwd: Path): String = buildString {
+    /** Se enmascara cada valor y no el texto ya armado: una variable `COD=404` no es el status de una alerta. */
+    internal fun summary(result: RunResult, context: RunContext, cwd: Path, redactor: Redactor = Redactor.NONE): String = buildString {
+        fun text(value: String) = Markdown.text(redactor.text(value))
+        fun cell(value: String) = Markdown.cell(redactor.text(value))
+        fun label(flow: FlowResult) = if (result.repeat > 1) "${text(flow.title)} (ronda ${flow.attempt})" else text(flow.title)
         val git = context.git
         val app = context.app.let { a ->
             listOfNotNull(a.packageName, a.versionName, a.versionCode?.let { "($it)" }).joinToString(" ")
         }
-        val title = listOfNotNull("E2E", git?.ticket, git?.commit, app, context.app.artifact.format.label)
+        val title = listOfNotNull("E2E") + listOfNotNull(git?.ticket, git?.commit, app).map(::text) + context.app.artifact.format.label
         appendLine("## ${title.joinToString(" · ")}")
-        val device = context.device.let { d -> "${d.model} · Android ${d.androidRelease}" + (d.sdk?.let { " (API $it)" } ?: "") }
+        val device = context.device.let { d -> "${text(d.model.orEmpty())} · Android ${d.androidRelease}" + (d.sdk?.let { " (API $it)" } ?: "") }
         appendLine((listOf(device, "perfil ${context.profile}") + outcome(result) + FlowExecutor.format(result.duration)).joinToString(" · "))
         appendLine()
         result.aborted?.let { reason ->
-            appendLine("**Corrida interrumpida:** ${cell(reason)}" + if (result.notRun > 0) " No corrieron ${quantity(result.notRun, "corrida", "corridas")}." else "")
+            appendLine("**Corrida interrumpida:** ${text(reason)}" + if (result.notRun > 0) " No corrieron ${quantity(result.notRun, "corrida", "corridas")}." else "")
             appendLine()
         }
         if (result.repeat > 1) {
@@ -69,10 +76,10 @@ object RunReport {
             appendLine("| --- | --- | --- | --- | --- |")
             result.stability.forEach { flow ->
                 val runs = flow.runs.joinToString(" ") { if (it.status == FlowStatus.PASSED) "✅" else "❌" }
-                val alerts = alertsCell(flow.runs.flatMap { run -> alertItems(run).map { "#${run.attempt} $it" } })
+                val alerts = alertsCell(flow.runs.flatMap { run -> alertItems(run, redactor).map { "ronda ${run.attempt}: $it" } })
                 appendLine(
                     "| ${cell(flow.title)} | $runs | ${flow.passed}/${flow.runs.size} ${flow.label} | " +
-                        "${FlowExecutor.format(flow.meanDuration)} | ${cell(alerts)} |",
+                        "${FlowExecutor.format(flow.meanDuration)} | $alerts |",
                 )
             }
         } else {
@@ -81,7 +88,7 @@ object RunReport {
             result.flows.forEach { flow ->
                 val status = if (flow.status == FlowStatus.PASSED) "✅" else "❌"
                 val requests = flow.network?.summary?.requests?.toString() ?: "—"
-                appendLine("| ${cell(flow.title)} | $status | ${FlowExecutor.format(flow.duration)} | $requests | ${cell(alertsCell(alertItems(flow)))} |")
+                appendLine("| ${cell(flow.title)} | $status | ${FlowExecutor.format(flow.duration)} | $requests | ${alertsCell(alertItems(flow, redactor))} |")
             }
         }
 
@@ -89,28 +96,29 @@ object RunReport {
         if (failed.isNotEmpty()) {
             appendLine()
             appendLine("### Por qué falló")
-            failed.forEach { flow -> appendLine("- **${cell(result.label(flow))}**: ${cell(flow.reason!!.lines().first())}") }
+            failed.forEach { flow -> appendLine("- **${label(flow)}**: ${text(flow.reason!!.lines().first())}") }
         }
 
         val withDeviceNote = result.flows.filter { it.deviceNote != null }
         if (withDeviceNote.isNotEmpty()) {
             appendLine()
             appendLine("### Dispositivo")
-            withDeviceNote.forEach { flow -> appendLine("- **${cell(result.label(flow))}**: ${cell(flow.deviceNote!!)}") }
+            withDeviceNote.forEach { flow -> appendLine("- **${label(flow)}**: ${text(flow.deviceNote!!)}") }
         }
 
         if (result.missing.isNotEmpty()) {
             appendLine()
             appendLine("### Evidencia que falta")
             result.missing.forEach { missing ->
+                val names = missing.runs.map { text(it).replace(ROUND, " (ronda $1)") }
                 val others = missing.runs.size - MAX_RUNS_PER_NOTE
                 val runs = when {
                     missing.runs.size == result.flows.size && result.flows.size > 1 ->
                         if (result.notRun > 0) "en todos los que corrieron" else "en todos"
-                    others > 0 -> missing.runs.take(MAX_RUNS_PER_NOTE).joinToString() + " y $others más"
-                    else -> missing.runs.joinToString()
+                    others > 0 -> names.take(MAX_RUNS_PER_NOTE).joinToString() + " y $others más"
+                    else -> names.joinToString()
                 }
-                appendLine("- **${missing.what}** (${cell(runs)}): ${cell(missing.reason.lines().first())}")
+                appendLine("- **${missing.what}** ($runs): ${text(missing.reason.lines().first())}")
             }
         }
 
@@ -118,13 +126,13 @@ object RunReport {
             val alerts = flow.network?.summary?.alerts.orEmpty()
             if (alerts.isEmpty()) return@forEach
             appendLine()
-            appendLine("### Alertas de red · ${cell(result.label(flow))}")
+            appendLine("### Alertas de red · ${label(flow)}")
             appendLine("| Método | Endpoint | Status | Veces | Tiempo máx |")
             appendLine("| --- | --- | --- | --- | --- |")
             val groups = groups(alerts)
             groups.take(MAX_ALERTS_PER_FLOW).forEach { group ->
                 val time = group.maxMs?.let { "$it ms" + if (group.slow) " (lenta)" else "" } ?: "—"
-                appendLine("| ${group.method} | ${cell(group.endpoint)} | ${group.status} | ${group.count} | $time |")
+                appendLine("| ${cell(group.method)} | ${cell(group.endpoint)} | ${group.status} | ${group.count} | $time |")
             }
             if (groups.size > MAX_ALERTS_PER_FLOW) {
                 appendLine()
@@ -150,7 +158,7 @@ object RunReport {
                     "Evidencia sin sanitizar: trae tokens y datos tal cual. Para compartirla fuera del equipo, corre con `--redact`."
             },
         )
-        appendLine("Carpeta: `${result.dir.displayFrom(cwd)}`")
+        appendLine("Carpeta: ${Markdown.code(redactor.text(result.dir.displayFrom(cwd)))}")
     }
 
     /**
@@ -338,12 +346,12 @@ object RunReport {
     }
 
     /** `crash: IllegalStateException`, `ANR`, `GET /3/movie/0 → 404 ×3`. */
-    private fun alertItems(flow: FlowResult): List<String> = buildList {
-        flow.crash?.let { add("crash: " + CrashLog.label(it)) }
+    private fun alertItems(flow: FlowResult, redactor: Redactor): List<String> = buildList {
+        flow.crash?.let { add(Markdown.cell("crash: " + CrashLog.label(it))) }
         if (flow.anr != null) add("ANR")
         groups(flow.network?.summary?.alerts.orEmpty()).forEach { group ->
             val outcome = if (group.onlySlow) "${group.maxMs} ms" else group.status
-            add("${group.method} ${group.endpoint} → $outcome" + if (group.count > 1) " ×${group.count}" else "")
+            add(Markdown.cell("${group.method} ${redactor.text(group.endpoint)} → $outcome") + if (group.count > 1) " ×${group.count}" else "")
         }
     }
 
@@ -356,9 +364,6 @@ object RunReport {
 
     private fun endpoint(alert: NetworkSummary.Alert, withHost: Boolean): String =
         (if (withHost) alert.host else "") + alert.endpoint
-
-    /** Una celda de tabla Markdown: sin saltos de línea y con `|` escapado. */
-    private fun cell(text: String): String = text.replace("\r", "").replace('\n', ' ').replace("|", "\\|")
 
     private fun xml(text: String): String = text
         .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")

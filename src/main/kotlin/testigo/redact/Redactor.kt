@@ -243,7 +243,9 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
      */
     private fun inOwnLine(text: String, position: Int): Boolean {
         val line = text.lastIndexOf('\n', position - 1) + 1
-        return OWN_LINE.matchesAt(text, line) || OWN_PREFIX.matchAt(text, line)?.let { position <= it.range.last } == true
+        if (OWN_LINE.matchesAt(text, line) || OWN_PREFIX.matchAt(text, line)?.let { position <= it.range.last } == true) return true
+        val step = OWN_STEP.matchAt(text, line) ?: return false
+        return position !in (step.groups[1] ?: step.groups[2]!!).range
     }
 
     private fun patterns(text: String): List<Pair<Int, String>> =
@@ -263,6 +265,9 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         internal val OWN_LINE = Regex("""─{20,}\n|#\d+  \S+  |\d+ llamadas? · |Resumen de |Hora (?:del dispositivo|de esta máquina)\. |Sin leer: |Sin respuesta registrada: |Desde la caché de la app: |Error: errores de GraphQL, en el body|(?:Request|Response) (?:headers|body)(?: \([^)\n]*\))?(?:\n|$)|""" +
             """  \((?:ninguno registrado|vacío|imagen: no se incluye|$GAP(?:; $GAP)*)\)(?:\n|$)|""" +
             """Para repetirla con curl(?: \([^)\n]*\))?(?:\n|$)|curl(?: (?:-X [A-Z]+|-I|--compressed))* \\\n""")
+
+        /** Una línea de `network-steps.txt`. De la app son solo el título del paso y la ruta de la llamada, en su grupo. */
+        private val OWN_STEP = Regex(""" *(?:paso \d+ · (.*?) · \+\d+\.\d s\b|#\d+ \S+ (.*?) → ).*""")
 
         /** Lo que testigo escribe como valor en `network.har` y `network-summary.json`. */
         private val OWN_WORDS = setOf(

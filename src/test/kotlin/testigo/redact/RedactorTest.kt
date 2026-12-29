@@ -555,4 +555,13 @@ class RedactorTest {
         assertEquals("5\" Cookie: ***", all.hides("5\" Cookie: a=\"abc\"; b=xyz", "abc", "xyz"))
         assertEquals("log('Cookie: ***')", all.hides("log('Cookie: sid=abc')", "abc"))
     }
+
+    @Test
+    fun `el estado, la duracion y el numero de paso de network-steps no son el valor de una variable`() {
+        val redactor = Redactor(RedactRules.DEFAULT, mapOf("COD" to "404", "MS" to "114", "PASO" to "12", "RUTA" to "perfil"))
+        val own = "  paso 12 · tapOn \"Guardar\" · +12.0 s · 0.4 s · 1 llamada\n    #3 PUT /v1/pagos → 404 · 114 ms · +114 ms · error\n"
+
+        assertEquals(emptyList<Finding>(), redactor.leaks(own))
+        assertEquals(listOf(Finding(1, "variable COD"), Finding(2, "variable RUTA")), redactor.leaks("paso 12 · tapOn \"404\" · +12.0 s\n#3 PUT /v1/perfil → 404"))
+    }
 }

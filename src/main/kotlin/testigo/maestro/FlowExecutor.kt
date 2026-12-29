@@ -509,8 +509,10 @@ class FlowExecutor(
      */
     private fun stepNetwork(name: String, network: NetworkOutcome?, dir: Path, commands: String?, redactor: Redactor): Path? {
         if (network == null || network.calls.isEmpty() || commands == null) return null
-        val text = StepNetwork.render(name, StepTimeline.parse(commands), network.calls, network.clock) ?: return null
-        return dir.resolve("network-steps.txt").also { it.writeText(redactor.text(text)) }
+        // Se enmascara lo que entra y no el texto ya armado: una variable `COD=404` no es el status de una llamada.
+        val steps = StepTimeline.parse(redactor.document(commands))
+        val text = StepNetwork.render(redactor.text(name), steps, network.calls, network.clock) ?: return null
+        return dir.resolve("network-steps.txt").also { it.writeText(text) }
     }
 
     private fun walk(dir: Path): List<Path> =

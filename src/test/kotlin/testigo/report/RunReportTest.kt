@@ -151,7 +151,7 @@ class RunReportTest {
         assertTrue("· 2 flows × 2 · 3 de 4 pasaron · 1 intermitente ·" in summary, summary)
         assertTrue("| registro | ✅ ✅ | 2/2 estable | 52.0 s | — |" in summary, summary)
         assertTrue("| login | ❌ ✅ | 1/2 intermitente | 52.0 s | — |" in summary, summary)
-        assertTrue("- **login #1**: [Failed] login (5s) (Element not found: Hola)" in summary, summary)
+        assertTrue("- **login (ronda 1)**: [Failed] login (5s) (Element not found: Hola)" in summary, summary)
 
         val metadata = RunReport.metadata(result, context(), tmp)
         assertEquals(2, metadata["repeat"])
@@ -378,5 +378,41 @@ class RunReportTest {
 
         assertFalse(files.summary.readText().contains("eyJ"))
         assertFalse(files.metadata.readText().contains("eyJ"))
+    }
+
+    @Test
+    fun `lo que viene de la app no crea enlaces, menciones ni formato en GitHub`() {
+        val alert = serverError.copy(method = "GET", path = "/v1/users/@me/<id>/a|b")
+        val summary = RunReport.summary(
+            result().copy(
+                repeat = 2,
+                flows = listOf(
+                    flow("login", FlowStatus.FAILED, network(alert), reason = "Element not found: <details> de @octocat `x` #7").copy(attempt = 2),
+                    flow("*pago*", FlowStatus.PASSED, network(serverError)),
+                ),
+            ),
+            context(),
+            tmp,
+        )
+
+        assertTrue("- **login (ronda 2)**: ``Element not found: <details> de @octocat `x` #7``\n" in summary, summary)
+        assertTrue("| ronda 2: `GET /v1/users/@me/<id>/a\\|b → 500` |" in summary, summary)
+        assertTrue("| GET | `/v1/users/@me/<id>/a\\|b` | 500 |" in summary, summary)
+        assertTrue("### Alertas de red · login (ronda 2)\n" in summary, summary)
+        assertTrue("| `*pago*` |" in summary, summary)
+        // Lo que no molesta queda como estaba.
+        assertTrue("ronda 1: PUT /profile → 500" in summary, summary)
+        assertFalse(Regex("""#\d""").containsMatchIn(summary.replace("#7``", "")), summary)
+    }
+
+    @Test
+    fun `una variable igual a un estado o a una duracion no los borra del resumen`() {
+        val redactor = Redactor(RedactRules.DEFAULT, mapOf("COD" to "500", "MS" to "640", "TICKET" to "PROJ-123", "RUTA" to "profile"))
+
+        val summary = RunReport.write(result(sanitized = true), context(), tmp, redactor).summary.readText()
+
+        assertTrue("| PUT | /**** | 500 | 1 | 640 ms |" in summary || "| PUT | `/****` | 500 | 1 | 640 ms |" in summary, summary)
+        assertTrue("`****` · a1b2c3d" in summary, summary)
+        assertFalse("PROJ-123 ·" in summary, summary)
     }
 }
