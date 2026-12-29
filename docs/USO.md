@@ -13,13 +13,13 @@ Referencia completa del CLI: cada comando y opción con su valor por defecto, el
 | [`testigo list`](#testigo-list) | Lista los flows de la suite con su nombre y sus tags. |
 | `testigo --version` | Versión del runner. |
 
-Cada comando tiene su ayuda con todas las opciones y sus valores por defecto: `testigo setup --help`, `testigo init --help`, `testigo run --help`, `testigo doctor --help`, `testigo list --help`.
+Cada comando tiene su ayuda con todas las opciones y sus valores por defecto (`--help`, o `-h`): `testigo setup --help`, `testigo init --help`, `testigo run --help`, `testigo doctor --help`, `testigo list --help`.
 
 ## Cómo se usa
 
 `testigo run` tiene dos modos sobre las mismas opciones:
 
-- **Interactivo**, para el día a día: sin `--profile`, `--flows`, `--tags` ni `--app`, y en una terminal, pregunta lo que falta con listas de selección.
+- **Interactivo**, para el día a día: sin `--profile`, `--flows`, `--tags`, `--exclude-tags` ni `--app`, y en una terminal, pregunta lo que falta con listas de selección.
 - **Con flags**, para CI, scripts o repetir una corrida exacta: con cualquiera de esos flags, con `--ci` o sin terminal (un pipe), no pregunta nada.
 
 Los dos terminan igual: muestran el plan con el **comando equivalente**, el que repite esa misma corrida sin preguntas, y ejecutan.
@@ -88,7 +88,7 @@ Lo que tiene una sola opción no se pregunta. Si la terminal no permite listas d
 | --- | --- | --- | --- |
 | `--repeat` | 1 a 20 | 1 | Corre la lista de flows esas veces, en rondas (todos, y otra vez), y dice de cada flow si es estable, intermitente o falla siempre. Sirve para saber si un flow nuevo es confiable antes de sumarlo a la suite (ver [Repeticiones](#repeticiones)). |
 | `--flow-timeout` | 30 a 3600 (segundos) | `defaults.flow_timeout_s`; si no, 600 | Tiempo máximo de cada flow. Pasado ese tiempo, `testigo` corta Maestro y el flow falla, con la evidencia que alcanzó a dejar. Sin esto, un Maestro colgado detiene la corrida para siempre. Tras un corte, el flow siguiente reinstala el driver de Maestro. |
-| `--dry-run` | — | apagado | Muestra el plan y revisa la política local-only, sin tocar el dispositivo ni ejecutar nada. |
+| `--dry-run` | — | apagado | Muestra el plan y revisa la política local-only, sin tocar el dispositivo ni ejecutar nada. Si ningún flow coincide, lo avisa y termina con código 0; una corrida real termina con 2. |
 | `--ci` | — | apagado | No pregunta nada (ni modo interactivo ni confirmaciones) y genera `junit.xml`. |
 | `--save` | — | apagado | Guarda en `testigo.yaml` lo que pasaste con `--app`, `--profile`, `--flows` (uno solo), `--video-bitrate`, `--network-format`, `--redact` / `--no-redact` u `--out`, con las mismas reglas que el modo interactivo. Guarda antes de tocar el dispositivo, y solo si hay flows que ejecutar y pasan la revisión. Con `--dry-run` no guarda nada. |
 
@@ -113,7 +113,7 @@ Un perfil es un atajo para `--record`, `--network` y `--logs`. Sirve en scripts 
 | 2 | Error de entorno o configuración: sin dispositivo, artefacto inválido, falta una herramienta, un `testigo.yaml` con errores, un flow que Maestro no acepta o un flag mal escrito. También, a mitad de la corrida, un dispositivo que deja de estar listo o tiene un bloqueo con PIN: la corrida se detiene, dice cuántas corridas no se ejecutaron y lo deja en `summary.md` y `metadata.json` (`aborted`). |
 | 3 | La política local-only bloqueó la corrida. Maestro no se ejecutó. |
 | 4 | Con `--redact`, el leak scan encontró datos sin enmascarar: la evidencia no es apta para compartir. |
-| 130 | Se canceló una pregunta del modo interactivo. |
+| 130 | Se canceló una pregunta del modo interactivo, o la corrida se cortó con Ctrl+C. |
 
 Las alertas de red (status ≥ 400, sin respuesta, lentas) aparecen en la consola y en `summary.md`, pero no cambian el código.
 
@@ -138,6 +138,8 @@ testigo setup --print-env  # muestra las variables, sin cambiar nada: eval "$(te
 | Terminal | las variables ya están | Escribe el entorno y una línea que lo carga en el perfil (ver abajo). | `~/.testigo/env.sh` y el perfil |
 | En el PATH | el `testigo` de la terminal es este | Avisa si otro va antes, como un zip descomprimido a mano. La configuración de la terminal pone este primero. | — |
 | Claude Code (opcional) | la skill `testigo-flows` al día | Solo si existe `~/.claude` (o `CLAUDE_CONFIG_DIR`): copia la skill de esta instalación de testigo. Instalarla es opcional y no viene marcada; `--yes` no la instala. Si ya hay una copia distinta, la actualiza y deja la anterior en `~/.testigo/backups/`. Un enlace no lo toca. Ver [Flows con IA](FLOWS-CON-IA.md). | `~/.claude/skills/testigo-flows` |
+
+Termina con código 0 si `testigo` tiene lo que necesita y con 2 si algo falta o no se pudo instalar, no solo con `--check`; lo que lleva `!` no cuenta. Con *No, salir sin cambiar nada* termina con 0, y si cancelas una pregunta, con 130. Sin una terminal y sin `--yes` solo revisa, como `--check`.
 
 **Java antes de la JVM.** `bin/testigo` busca un Java 17 o más antes de arrancar, en este orden: `JAVA_HOME`, el `java` del PATH, `~/.testigo/jdk/current`, `/usr/libexec/java_home -v 17+` en macOS, el `jbr` de Android Studio (en `/Applications` o `~/Applications`, también las versiones Preview; en Linux, `/opt/android-studio`, `~/android-studio`, `/usr/local/android-studio` o el snap) y `/usr/lib/jvm/*`. Si `JAVA_HOME` apunta a uno más viejo, avisa y usa el que encontró. Sin ninguno, cualquier comando termina con código 2 y pide `testigo setup`; `testigo setup`, en una terminal, ofrece descargar Temurin 21.0.12.1 (SHA-256 fijado en el script, unos 200 MB) y solo con un sí.
 
@@ -181,7 +183,7 @@ testigo init --app ../MiApp/app/build/outputs/apk/debug/app-debug.apk --network 
 | Opción | Valores | Por defecto | Qué hace |
 | --- | --- | --- | --- |
 | `--dir` | carpeta | la actual | Dónde crear la suite. Se crea si no existe. |
-| `--app` | ruta a `.apk` o `.aab` | lo pregunta; sin terminal, queda pendiente | El build que va en `app.artifact`, relativo a `testigo.yaml`. |
+| `--app` | ruta a `.apk` o `.aab` | lo pregunta; sin terminal, queda pendiente | El build que va en `app.artifact`, relativo a `testigo.yaml`. Si está más de 3 carpetas hacia arriba, queda la ruta completa: cámbiala si compartes la suite. |
 | `--network` | `chucker`, `none` | se detecta en el build | `network.capture`. Sin build, lo pregunta; sin terminal, `none`. |
 
 | Archivo | Contenido |
@@ -192,6 +194,8 @@ testigo init --app ../MiApp/app/build/outputs/apk/debug/app-debug.apk --network 
 | `.gitignore` | `.env.testigo` y `evidence/`, agregados al final si ya había uno. |
 
 Con un `testigo.yaml` que ya existe, `--app` y `--network` no lo cambian: `testigo init` lo dice y muestra el `testigo run … --save` que los guarda.
+
+Termina con código 0 si la suite quedó creada, también con la app pendiente; con 2 si `--app` no existe o no se puede escribir en la carpeta, y con 130 si cancelas una pregunta.
 
 **Qué builds ofrece.** Los APK y AAB de cada `build/outputs` de Gradle dentro de la carpeta y de sus carpetas hermanas (hasta 4 niveles dentro de cada una, como `android/app/build/outputs` en React Native), del más nuevo al más viejo, sin los de tests ni los sin firmar. El package sale de `aapt2` o `bundletool`, como en `testigo run`; si no se puede leer (por ejemplo, sin `aapt2` todavía), lo pregunta para el flow de demo. Que la app trae Chucker se sabe por sus clases internas en el dex: la variante `library-no-op` no cuenta.
 
@@ -233,14 +237,14 @@ Lo que depende de algo que falló queda sin revisar (`–`): sin dispositivo no 
 testigo doctor · revisa la máquina, el dispositivo y la app sin instalar ni cambiar nada
 
 Herramientas
-  ✔ testigo     0.3.0 · instalado con install.sh · ~/.testigo/cli/0.3.0
+  ✔ testigo     0.4.0 · instalado con install.sh · ~/.testigo/cli/0.4.0
   ✔ Java        21.0.8 · JAVA_HOME · /Applications/Android Studio.app/Contents/jbr/Contents/Home
   ✔ Maestro     2.11.0 · ~/.maestro/bin/maestro
   ! Fijada      testigo.yaml fija 2.10.0, pero tienes 2.11.0
                 → Instala esa versión con testigo setup desde esta carpeta o, si el equipo ya cambió de versión, actualiza maestro.version.
   ✔ adb         36.0.0 · ~/Library/Android/sdk/platform-tools/adb
   ✔ aapt2       build-tools 36.1.0 · ~/Library/Android/sdk/build-tools/36.1.0/aapt2
-  ✔ bundletool  1.18.3 · ~/.testigo/cli/0.3.0/tools/bundletool-all-1.18.3.jar
+  ✔ bundletool  1.18.3 · ~/.testigo/cli/0.4.0/tools/bundletool-all-1.18.3.jar
 
 Dispositivo
   ✔ Conectado   8a7b6c5d · 2201117TG · Android 13 (API 33)
@@ -262,7 +266,7 @@ Termina con **0** si no hay problemas (los avisos no cuentan) y con **2** si hay
 
 ## `testigo list`
 
-Lista los flows de la suite: el archivo, el nombre (el `name` del header o, si no hay, el nombre del archivo; es el que lleva la carpeta del flow en la evidencia) y los tags, más cuántos flows tiene cada tag. Con `--tags` y `--exclude-tags` muestra exactamente los que ejecutaría `testigo run` con esos filtros. No toca el dispositivo.
+Lista los flows de la suite: el archivo, el nombre (el `name` del header o, si no hay, el nombre del archivo; con él se arma la carpeta del flow en la evidencia, sin espacios ni tildes y con un número si se repite) y los tags, más cuántos flows tiene cada tag. Con `--tags` y `--exclude-tags` muestra exactamente los que ejecutaría `testigo run` con esos filtros. No toca el dispositivo.
 
 | Opción | Valores | Por defecto | Qué hace |
 | --- | --- | --- | --- |
@@ -288,7 +292,7 @@ Con filtros, la primera línea dice cuántos quedan: `Flows · flows/ (flows en 
 Todo lo que cambia entre apps vive aquí; el runner no conoce ningún negocio. Una clave desconocida (un typo) es un error, no se ignora.
 
 ```yaml
-version: 1                       # obligatorio
+version: 1                       # versión del formato; si falta, 1
 
 app:
   artifact: ../app/build/outputs/apk/qa/app-qa.apk   # .apk o .aab, relativo a este archivo
@@ -337,10 +341,11 @@ evidence:
 | `version` | `1` | Versión del formato de `testigo.yaml`. |
 | `app.artifact` | — | APK o AAB a probar. Sin esto, hay que pasar `--app` o el modo interactivo pide la ruta. |
 | `app.package` | `auto` | Package esperado; si no coincide con el del artefacto, es un error. |
-| `app.signing` | debug key | Keystore para firmar los APKs que `bundletool` genera desde un AAB. |
+| `app.signing` | debug key | Keystore para firmar los APKs que `bundletool` genera desde un AAB. Con esta clave van las tres: `app.signing.keystore` (la ruta), `app.signing.alias` y `app.signing.password_env` (el nombre de la variable con la clave, en `.env.testigo` o en el entorno). |
 | `flows` | `flows/` | Carpeta (o archivo) de flows. |
 | `maestro.version` | — | Versión de Maestro del equipo. |
 | `defaults.profile` | `dev` | Perfil por defecto. |
+| `defaults.flow_timeout_s` | 600 | Tiempo máximo de cada flow, de 30 a 3600 segundos. |
 | `video.bitrate_mbps` | 4 | Calidad del video, de 4 a 8 Mbps. |
 | `network.capture` | según el perfil | `none` apaga la red aunque el perfil la pida. |
 | `network.format` | `txt` | Formato de la red: `txt`, `har` o `ambos`. |
@@ -390,6 +395,24 @@ evidence/20261016-143012_PROJ-123_a1b2c3d/   # fecha, ticket del branch y commit
 **Red (Chucker).** Al empezar cada flow se guarda la hora del dispositivo. Al terminar, el runner espera a que la base de Chucker deje de crecer, la copia con `adb exec-out run-as <pkg> cat` y toma solo las llamadas desde el inicio del flow, aunque el flow no use `clearState`. `run-as` necesita un build debuggable. Si no lo es, la base se puede leer igual cuando adbd ya corre como root: en un emulador con imagen Google APIs, ejecuta `adb root` antes de la corrida. El runner nunca lo ejecuta por su cuenta, porque reinicia adbd y cortaría la conexión.
 
 **Red por paso.** Para saber qué llamadas disparó cada paso (por ejemplo, cuántas veces salió un `POST` desde un toque) sin partir el flow, `network-steps.txt` cruza los dos relojes. Maestro deja en `commands.json` la hora (de esta máquina) y la duración de cada paso; Chucker, la hora (del dispositivo) de cada request. Al empezar el flow, `testigo` mide el desfase entre los dos relojes con la hora de la máquina antes y después de preguntarle la suya al dispositivo, y lo resta. Cada llamada queda bajo el paso más profundo que corría cuando salió (el del subflow, no su `runFlow`); una que sale entre dos pasos, o pegada al borde por el error de los relojes, va al más cercano, y las que no caben en ninguno quedan en *Fuera de los pasos*. El archivo dice el desfase y su incertidumbre, no lleva headers, bodies ni query strings, y un `label` en el paso (`- tapOn: { text: "Confirmar", label: confirmar_pago }`) aparece entre corchetes para encontrarlo. Necesita Chucker y Maestro 2.x; sin alguno de los dos, el flow queda sin este archivo.
+
+**`metadata.json`.** La salida para scripts. Los campos que hay siempre, salvo donde dice otra cosa; en una versión nueva se pueden sumar otros, no cambian estos:
+
+| Campo | Qué trae |
+| --- | --- |
+| `run_id`, `started_at`, `duration_s` | El nombre de la carpeta, el inicio (ISO 8601) y la duración de la corrida |
+| `git` | `repo`, `branch`, `commit`, `dirty` y `ticket`; `null` fuera de un repo |
+| `app` | `package`, `version_name`, `version_code`, `format`, `sha256`, `debuggable` y `artifact` (la ruta) |
+| `device` | `serial`, `model`, `android` y `sdk` |
+| `tools` | Las versiones de `runner`, `maestro` y `java` |
+| `options` | Lo que quedó después de juntar flags, perfil y `testigo.yaml`: `profile`, `record`, `video_bitrate_mbps`, `network`, `network_format`, `logs`, `redact`, `keep_raw`, `repeat`, `flow_timeout_s`, `ci`, `tags`, `exclude_tags`, `env_keys` (solo los nombres) y `command` (el comando equivalente) |
+| `flows` | Una entrada por flow, abajo |
+| `passed`, `failed`, `exit_code` | Cuántos pasaron, cuántos fallaron y el código de salida |
+| `evidence_status` | `SIN_SANITIZAR`, `OK` (con `--redact`, sin hallazgos) o `NO_APTA` (quedaron datos sin enmascarar) |
+| `repeat`, `flaky` | Solo con `--repeat`: las rondas y los flows intermitentes |
+| `aborted`, `not_run` | Solo si la corrida se detuvo: el motivo y cuántas corridas no se ejecutaron |
+
+Cada entrada de `flows`: `name`, `file`, `status` (`passed` o `failed`), `duration_s`, `reason` (por qué falló), `timed_out`, `crash`, `network` (`requests`, `failed`, `slow` y `alerts`, cada una con `method`, `host`, `path`, `status`, `duration_ms`, `error`, `slow` y `error_type`), `videos`, `leaks` (`file`, `line` y `rule`, sin el valor) y las notas de lo que no se pudo guardar: `network_note`, `logs_note`, `video_note` y `device_note`. Con `--repeat`, también `attempt` y `dir`.
 
 **Resumen.** Las alertas son las llamadas a `network.hosts` con status ≥ 400, sin respuesta o más lentas que `alerts.slow_ms`, más los crashes. Las iguales se agrupan con su cantidad. `summary.md` no lleva bodies ni query strings. El branch y el commit salen del repo de git del artefacto (el de la app) o, si no está en uno, del de la suite; solo se lee git local (`rev-parse` y `status`).
 
@@ -460,7 +483,7 @@ Un emulador que se reinicia solo, una pantalla que se apaga o un Maestro que se 
 
 `testigo` no cambia ajustes del dispositivo (no activa «mantener pantalla encendida» ni toca el tiempo de apagado). Si un flow espera mucho sin tocar la pantalla, el equipo puede apagarla: en un emulador, `adb shell svc power stayon true` y, si el emulador reporta que no está cargando, `adb shell dumpsys battery set ac 1` (se deshace con `dumpsys battery reset`).
 
-El runner guarda su estado en `~/.testigo/` (`installs.properties`, `cache/` y `run/`, con una anotación por cada captura de logcat en curso: su `adb logcat` y el tamaño original de los buffers). Se puede borrar sin problema: la siguiente corrida reinstala.
+El runner guarda su estado en `~/.testigo/`: `installs.properties` (qué build instaló en cada dispositivo), `cache/` (los APKs que salen de un AAB) y `run/` (una anotación por cada captura de logcat y cada Maestro en curso). Esos tres se pueden borrar sin problema cuando no hay una corrida: la siguiente reinstala. El resto de la carpeta no: ahí están también el propio CLI (`cli/`), el Java que descargó `testigo setup` (`jdk/`) y `env.sh`, que carga tu terminal.
 
 `bundletool` no es una dependencia Maven: `./gradlew build` descarga una vez el jar oficial de GitHub, verifica su SHA-256 y lo deja en `.gradle/downloads/`. La distribución lo lleva en `tools/`, fuera del classpath, porque el jar trae su propia versión de Kotlin.
 
@@ -508,6 +531,19 @@ Cada proceso de Maestro se lanza con `MAESTRO_CLI_NO_ANALYTICS=1`, `MAESTRO_DISA
 | Dispositivo o emulador | Donde corren los flows | Un teléfono con *Depuración USB* o un emulador con imagen Google APIs. |
 | La app | Lo que se prueba | Un APK o AAB de cualquier build type, de preferencia debuggable; para la red, con Chucker. Ver [Requisitos de la app](../README.md#requisitos-de-la-app). |
 
+**Variables de entorno.** Ninguna es obligatoria. Las que lee `testigo`:
+
+| Variable | Para qué |
+| --- | --- |
+| `JAVA_HOME` | El Java con el que corre, si es 17 o más |
+| `ANDROID_HOME`, `ANDROID_SDK_ROOT` | El Android SDK, en ese orden. Si no hay ninguna, la carpeta por defecto de Android Studio |
+| `ANDROID_SDK_HOME` | La carpeta que contiene `.android/`, con la debug key, si no es la de tu usuario |
+| `MAESTRO_DIR` | La carpeta de Maestro, si no es `~/.maestro` |
+| `TESTIGO_HOME` | La carpeta de `testigo`, si no es `~/.testigo`. La que usaste al instalar se recuerda |
+| `TESTIGO_BUNDLETOOL` | Otro jar de `bundletool`, en lugar del incluido |
+| `JAVA_OPTS`, `TESTIGO_OPTS` | Opciones de la JVM para `testigo` |
+| `NO_COLOR` | Sin colores |
+
 **Con `install.sh`.** En macOS y Linux, una línea instala la última versión publicada:
 
 ```bash
@@ -551,11 +587,11 @@ sh scripts/test-install.sh build/distributions   # prueba install.sh con ese bui
 
 Antes de compilar, `./scripts/check-env.sh` revisa que la máquina tenga Java, Maestro y el Android SDK.
 
-**CI.** En cada push a `master` y en cada pull request, [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) compila y corre los tests, revisa los scripts con ShellCheck (también que ninguna `$VAR` quede pegada a una letra no ASCII, que el bash 3.2 de macOS lee mal) y corre `scripts/test-install.sh` con el build en Linux x64 y arm64 y en macOS Apple Silicon e Intel. Cada action está fijada por el SHA de su commit; Dependabot propone las actualizaciones una vez por semana.
+**CI.** En cada push a `master` y en cada pull request, [`.github/workflows/ci.yml`](https://github.com/Hacybeyker/testigo/blob/master/.github/workflows/ci.yml) compila y corre los tests, revisa los scripts con ShellCheck (también que ninguna `$VAR` quede pegada a una letra no ASCII, que el bash 3.2 de macOS lee mal) y corre `scripts/test-install.sh` con el build en Linux x64 y arm64 y en macOS Apple Silicon e Intel. Cada action está fijada por el SHA de su commit; Dependabot propone las actualizaciones una vez por semana.
 
-**Versión.** Está en un solo lugar: `version` de `build.gradle.kts`. La tarea `generateBuildInfo` la escribe en `build/generated/` como una constante que leen `testigo --version`, `metadata.json` y el HAR, y los archivos de la distribución toman su nombre. Entre un release y el siguiente lleva `-dev` (por ejemplo `0.3.0-dev`); para lanzar una versión se le quita el sufijo y su sección `Sin publicar` del `CHANGELOG.md` pasa a llevar el número y la fecha.
+**Versión.** Está en un solo lugar: `version` de `build.gradle.kts`. La tarea `generateBuildInfo` la escribe en `build/generated/` como una constante que leen `testigo --version`, `metadata.json` y el HAR, y los archivos de la distribución toman su nombre. Entre un release y el siguiente lleva `-dev` (por ejemplo `0.4.1-dev`); para lanzar una versión se le quita el sufijo y su sección `Sin publicar` del `CHANGELOG.md` pasa a llevar el número y la fecha.
 
-**Publicar.** Con esos dos cambios en un commit de `master`, se sube su tag: `git tag -a v<versión> -m "testigo <versión>" && git push origin v<versión>`. [`.github/workflows/release.yml`](../.github/workflows/release.yml) revisa que el tag coincida con `version`, que su commit esté en `master` y que el `CHANGELOG.md` tenga la sección `## <versión> - <fecha>`; compila sin caché, genera la attestation de los archivos y de `install.sh`, y prueba `install.sh` en Linux x64 y arm64 y macOS Apple Silicon e Intel. Recién entonces publica el release con el `.zip`, el `.tar.gz`, sus `.sha256`, `SHA256SUMS`, `install.sh` y, como notas, esa sección del CHANGELOG. Si algo falla, no publica nada. Un tag con sufijo (`v0.3.0-rc.1`) sale como pre-release y no cambia la versión que instala `curl … | bash` por defecto. Al final, el workflow instala la versión publicada con `curl … | bash` en Linux y macOS y verifica su attestation, como lo haría alguien del equipo: `gh attestation verify testigo-<versión>.tar.gz -R Hacybeyker/testigo`.
+**Publicar.** Con esos dos cambios en un commit de `master`, se sube su tag: `git tag -a v<versión> -m "testigo <versión>" && git push origin v<versión>`. [`.github/workflows/release.yml`](https://github.com/Hacybeyker/testigo/blob/master/.github/workflows/release.yml) revisa que el tag coincida con `version`, que su commit esté en `master` y que el `CHANGELOG.md` tenga la sección `## <versión> - <fecha>`; compila sin caché, genera la attestation de los archivos y de `install.sh`, y prueba `install.sh` en Linux x64 y arm64 y macOS Apple Silicon e Intel. Recién entonces publica el release con el `.zip`, el `.tar.gz`, sus `.sha256`, `SHA256SUMS`, `install.sh` y, como notas, esa sección del CHANGELOG. Si algo falla, no publica nada. Un tag con sufijo (`v0.5.0-rc.1`) sale como pre-release y no cambia la versión que instala `curl … | bash` por defecto. Al final, el workflow instala la versión publicada con `curl … | bash` en Linux y macOS y verifica su attestation, como lo haría alguien del equipo: `gh attestation verify testigo-<versión>.tar.gz -R Hacybeyker/testigo`.
 
 En IntelliJ IDEA: **File > Open** sobre esta carpeta, un **Gradle JVM** 17 o superior en **Settings > Build Tools > Gradle**, y la configuración incluida **testigo run --dry-run (demo)**. Hasta el primer `./gradlew build`, el IDE marca `GENERATED_VERSION` como desconocida: la genera ese build.
 
@@ -563,7 +599,7 @@ En IntelliJ IDEA: **File > Open** sobre esta carpeta, un **Gradle JVM** 17 o sup
 
 ```
 src/main/kotlin/testigo/
-├── Main.kt
+├── Main.kt     la entrada; al lado, ExitCode.kt (códigos de salida) y BuildInfo.kt (la versión)
 ├── cli/        comandos (Clikt), modo interactivo (Mordant), render del plan y comando equivalente
 ├── config/     testigo.yaml, perfiles, precedencia, plan de la corrida y edición que conserva comentarios
 ├── maestro/    flows: descubrimiento, headers, un maestro test por flow y los pasos de `commands.json`
@@ -591,6 +627,7 @@ LICENSE y NOTICE       la licencia del proyecto (Apache 2.0); van en cada versi�
 THIRD_PARTY_NOTICES.md licencias de las dependencias; va en cada versión con licenses/
 scripts/check-env.sh   verifica que la máquina tenga todo lo necesario
 scripts/test-install.sh prueba install.sh con un build o un release (lo usa la CI)
+scripts/test-java-check.sh prueba cómo bin/testigo busca Java (lo usa la CI)
 install.sh             el instalador de una línea: curl … | bash
 .github/               la CI (build, ShellCheck e install.sh en Linux y macOS), los releases y Dependabot
 examples/demo-suite/   suite de ejemplo para probar el CLI

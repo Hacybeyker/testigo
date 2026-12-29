@@ -66,7 +66,7 @@ Siguiente: ~/.local/bin/testigo setup
   Revisa Java, Maestro, el Android SDK y el PATH, y te pregunta antes de cambiar algo.
 ```
 
-El instalador baja la última versión de [Releases](https://github.com/Hacybeyker/testigo/releases) por HTTPS y verifica su SHA-256: si no coincide, no instala nada. Deja cada versión en su carpeta, `~/.testigo/cli/<versión>`, con `~/.testigo/cli/current` apuntando a la activa y el comando `testigo` en `~/.local/bin`. No usa sudo, no edita el perfil de tu terminal y no envía nada: el PATH lo configura `testigo setup`, en el paso 3. Necesita `curl` y `tar` (o `unzip`); si falta alguno, dice cómo instalarlo. Si quieres leerlo antes de correrlo, es [`install.sh`](../install.sh). Cada release trae además `SHA256SUMS` y la attestation de sus archivos, firmada por el workflow que los compiló: con [GitHub CLI](https://cli.github.com), `gh attestation verify testigo-0.4.0.tar.gz -R Hacybeyker/testigo` confirma que el archivo salió de este repositorio.
+El instalador baja la última versión de [Releases](https://github.com/Hacybeyker/testigo/releases) por HTTPS y verifica su SHA-256: si no coincide, no instala nada. Deja cada versión en su carpeta, `~/.testigo/cli/<versión>`, con `~/.testigo/cli/current` apuntando a la activa y el comando `testigo` en `~/.local/bin`. No usa sudo, no edita el perfil de tu terminal y no envía nada: el PATH lo configura `testigo setup`, en el paso 3. Necesita `curl` y `tar` (o `unzip`); si falta alguno, dice cómo instalarlo. Si quieres leerlo antes de correrlo, es [`install.sh`](https://github.com/Hacybeyker/testigo/blob/master/install.sh). Cada release trae además `SHA256SUMS` y la attestation de sus archivos, firmada por el workflow que los compiló: con [GitHub CLI](https://cli.github.com), `gh attestation verify testigo-0.4.0.tar.gz -R Hacybeyker/testigo` confirma que el archivo salió de este repositorio.
 
 | Variable | Para qué |
 | --- | --- |
@@ -79,7 +79,7 @@ La variable va antes de `bash`: `curl -fsSL … | TESTIGO_VERSION=0.2.0 bash`.
 
 ### Desde un archivo (sin internet, o el que comparte tu equipo)
 
-Con el `.tar.gz` (o el `.zip`) y su `.sha256` de [Releases](https://github.com/Hacybeyker/testigo/releases), o los que generas al compilar, y una copia de [`install.sh`](../install.sh):
+Con el `.tar.gz` (o el `.zip`) y su `.sha256` de [Releases](https://github.com/Hacybeyker/testigo/releases), o los que generas al compilar, y una copia de [`install.sh`](https://github.com/Hacybeyker/testigo/blob/master/install.sh):
 
 ```bash
 TESTIGO_ARCHIVE=testigo-0.4.0.tar.gz sh install.sh     # verifica el SHA-256 e instala como la línea de arriba
@@ -231,7 +231,7 @@ En una terminal nueva:
 
 ```bash
 command -v testigo       # ~/.testigo/cli/current/bin/testigo
-testigo --version        # testigo version 0.3.0
+testigo --version        # testigo version 0.4.0
 testigo --help           # los comandos: setup, init, doctor, list y run
 testigo setup --check    # todo en ✔
 ```
@@ -350,7 +350,7 @@ Crea cuatro cosas, y nunca pisa un archivo que ya existe (puedes volver a ejecut
 
 | Archivo | Qué es |
 | --- | --- |
-| `testigo.yaml` | La configuración de la suite, con todos los valores por defecto y un comentario en cada línea. |
+| `testigo.yaml` | La configuración de la suite: las claves que más se cambian, con su valor por defecto y un comentario en cada línea. |
 | `flows/demo/abrir_app.yaml` | Un flow de demo que abre la app y espera a que cargue. Pasa con cualquier app: sirve para comprobar que todo funciona. Después cámbialo o bórralo. |
 | `.env.testigo` | Para los usuarios de prueba, todavía vacío ([abajo](#usuarios-de-prueba-envtestigo)). |
 | `.gitignore` | Con `.env.testigo` y `evidence/`, para que no terminen en un commit. |
@@ -471,13 +471,13 @@ testigo doctor
 
 ```
 Herramientas
-  ✔ testigo     0.3.0 · instalado con install.sh · ~/.testigo/cli/0.3.0
+  ✔ testigo     0.4.0 · instalado con install.sh · ~/.testigo/cli/0.4.0
   ✔ Java        21.0.8 · JAVA_HOME · …
   ✔ Maestro     2.11.0 · ~/.maestro/bin/maestro
   ✔ Fijada      2.11.0, la de testigo.yaml
   ✔ adb         36.0.0 · ~/Library/Android/sdk/platform-tools/adb
   ✔ aapt2       build-tools 36.1.0 · …
-  ✔ bundletool  1.18.3 · ~/.testigo/cli/0.3.0/tools/…
+  ✔ bundletool  1.18.3 · ~/.testigo/cli/0.4.0/tools/…
 
 Dispositivo
   ✔ Conectado   8a7b6c5d · Pixel 8 · Android 14 (API 34)
@@ -494,7 +494,7 @@ Listo para testigo run, con 1 aviso.
 ```
 
 - **✔** está bien, **!** es un aviso: `testigo doctor` termina igual con código 0, **✖** es un problema que hay que arreglar, y **–** quedó sin revisar porque falló algo de lo que depende.
-- Debajo de cada aviso o problema, la línea **→** dice qué hacer.
+- Debajo de un aviso o un problema, la línea **→** dice qué hacer; si no la hay, lo dice el mismo mensaje.
 - Termina con código 0 si no hay problemas y con 2 si hay alguno.
 
 ## 9. Ejecutar

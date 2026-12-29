@@ -59,7 +59,7 @@ En cinco pasos. El detalle de cada uno, con ejemplos, está en la **[guía paso 
 curl -fsSL https://raw.githubusercontent.com/Hacybeyker/testigo/HEAD/install.sh | bash
 ```
 
-Baja la última versión de [Releases](https://github.com/Hacybeyker/testigo/releases), verifica su SHA-256 y la deja en `~/.testigo/cli/<versión>`, con el comando en `~/.local/bin/testigo`. No usa sudo ni toca el perfil de tu terminal: eso lo hace `testigo setup`, en el paso 2. Puedes leer [`install.sh`](install.sh) antes de correrlo. Cada release trae `SHA256SUMS` y la attestation de sus archivos: `gh attestation verify testigo-<versión>.tar.gz -R Hacybeyker/testigo` confirma que salieron de este repositorio y de su workflow de releases.
+Baja la última versión de [Releases](https://github.com/Hacybeyker/testigo/releases), verifica su SHA-256 y la deja en `~/.testigo/cli/<versión>`, con el comando en `~/.local/bin/testigo`. No usa sudo ni toca el perfil de tu terminal: eso lo hace `testigo setup`, en el paso 2. Puedes leer [`install.sh`](https://github.com/Hacybeyker/testigo/blob/master/install.sh) antes de correrlo. Cada release trae `SHA256SUMS` y la attestation de sus archivos: `gh attestation verify testigo-<versión>.tar.gz -R Hacybeyker/testigo` confirma que salieron de este repositorio y de su workflow de releases.
 
 **Actualizar** es la misma línea: la terminal que configuró `testigo setup` pasa sola a la versión nueva, y la anterior queda para volver. Para una versión en particular, o para desinstalar:
 
@@ -275,6 +275,6 @@ sh scripts/test-install.sh build/distributions   # prueba install.sh con ese bui
 TESTIGO_ARCHIVE=build/distributions/testigo-0.4.1-dev.tar.gz sh install.sh   # lo instala como uno publicado
 ```
 
-En cada push y pull request, la [CI](.github/workflows/ci.yml) compila, corre los tests, revisa los scripts con ShellCheck y prueba `install.sh` en Linux (x64 y arm64) y macOS (Apple Silicon e Intel).
+En cada push y pull request, la [CI](https://github.com/Hacybeyker/testigo/blob/master/.github/workflows/ci.yml) compila, corre los tests, revisa los scripts con ShellCheck y prueba `install.sh` en Linux (x64 y arm64) y macOS (Apple Silicon e Intel).
 
-La versión de `testigo` está solo en `version` de `build.gradle.kts`: `testigo --version` y el nombre de los archivos salen de ahí. Entre un release y el siguiente lleva `-dev` (por ejemplo `0.3.0-dev`), y se quita al publicar. Cómo está organizado el código y las versiones de cada dependencia: [guía de uso › Desarrollo](docs/USO.md#desarrollo).
+La versión de `testigo` está solo en `version` de `build.gradle.kts`: `testigo --version` y el nombre de los archivos salen de ahí. Entre un release y el siguiente lleva `-dev` (por ejemplo `0.4.1-dev`), y se quita al publicar. Cómo está organizado el código y las versiones de cada dependencia: [guía de uso › Desarrollo](docs/USO.md#desarrollo).
