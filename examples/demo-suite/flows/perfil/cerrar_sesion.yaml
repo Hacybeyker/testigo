@@ -9,5 +9,6 @@ tags: [perfil, regresion]
     id: "tab_perfil"
 - scrollUntilVisible:
     element: "Cerrar sesión"
+    centerElement: true
 - tapOn: "Cerrar sesión"
 - assertVisible: "Ingresar"

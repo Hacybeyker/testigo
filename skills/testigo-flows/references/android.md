@@ -83,7 +83,7 @@ grep -rln --exclude-dir=build --exclude-dir=.gradle 'class .*OrdersFragment\|fun
 ## 6. Idiomas
 
 - Lista `res/values*/strings.xml` de los módulos del caso. El idioma del dispositivo decide qué texto ve Maestro.
-- Si el dispositivo de pruebas tiene un idioma fijo, anótalo en `app.locale` del mapa.
+- Si el dispositivo de pruebas tiene un idioma fijo, anótalo en `app.locales` del mapa.
 - Si no, y el elemento no tiene id, usa alternancia con los textos de cada idioma: `"Favoritos|Favorites"`.
 - Los placeholders (`%1$s`, `%d`) son datos: cámbialos por `.*` en el patrón.
 
