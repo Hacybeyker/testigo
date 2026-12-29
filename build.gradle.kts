@@ -150,7 +150,11 @@ distributions {
             from("LICENSE")
             from("NOTICE")
             from("THIRD_PARTY_NOTICES.md")
-            from("docs") { into("docs") }
+            // docs/modules/ son notas locales de los agentes (ver AGENTS.md): no están en git ni viajan en la distribución.
+            from("docs") {
+                into("docs")
+                exclude("modules/**")
+            }
             from("skills") {
                 into("skills")
                 filesMatching("**/scripts/*") { permissions { unix("rwxr-xr-x") } }
