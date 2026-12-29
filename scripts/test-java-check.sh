@@ -67,14 +67,15 @@ fragment 0
 
 # Lo que en bin/testigo pone la plantilla de Gradle, y después, lo que el fragmento decidió.
 cat >"$work/run.sh" <<EOF
-darwin=false
+darwin=\${FAKE_DARWIN:-false}
 . "$work/java-check.sh"
+echo "LC_ALL=\${LC_ALL:-} OPTS=\$TESTIGO_OPTS"
 echo "JAVA=\${JAVA_HOME:-} FOUND=\${TESTIGO_JAVA_FOUND:-} HOME=\${TESTIGO_HOME:-}"
 EOF
 system=/usr/bin:/bin:/usr/sbin:/sbin
 # Un PATH sin Java: el del sistema, menos su java si lo tiene.
 mkdir "$work/tools"
-for tool in awk cat chmod cp curl cut dirname env find grep gzip ln ls mkdir mktemp mv rm sed sh sha256sum shasum sysctl tar touch tr uname; do
+for tool in awk cat chmod cp curl cut df dirname env find grep gzip head id ln ls mkdir mktemp mv rm sed sh sha256sum shasum sysctl tar touch tr uname; do
     tool_path=$(PATH=$system command -v "$tool" 2>/dev/null) && ln -s "$tool_path" "$work/tools/$tool"
 done
 
@@ -153,6 +154,26 @@ for place in "$home/.testigo" "$work/suelta"; do
 done
 rm -rf "$home/.testigo"
 ok "recuerda la TESTIGO_HOME con la que se instaló"
+
+# Sin un locale UTF-8 (cron, contenedores, un LANG que no está instalado), la JVM de Linux no lee rutas ni argumentos con
+# acentos. Solo se cambia si el juego de caracteres es ASCII: el de quien usa ISO-8859-1 no se toca.
+charmap() { printf '#!/bin/sh\necho "%s"\n' "$1" >"$work/tools/locale"; chmod +x "$work/tools/locale"; }
+charmap ANSI_X3.4-1968
+check "JAVA_HOME=$work/jdk21"
+expect "sin locale" 0 "LC_ALL=C.UTF-8 "
+check "JAVA_HOME=$work/jdk21 LANG=es_PE.UTF-8 LC_ALL=C"
+expect "un locale que no está instalado" 0 "LC_ALL=C.UTF-8 "
+check "JAVA_HOME=$work/jdk21 FAKE_DARWIN=true"
+expect "macOS" 0 "LC_ALL= "
+for map in UTF-8 ISO-8859-1; do
+    charmap "$map"
+    check "JAVA_HOME=$work/jdk21"
+    expect "locale $map" 0 "LC_ALL= "
+done
+rm "$work/tools/locale"
+check "JAVA_HOME=$work/jdk21"
+expect "sin el comando locale" 0 "LC_ALL= "
+ok "en Linux sin locale UTF-8 usa C.UTF-8, para las rutas con acentos"
 
 # Con una terminal, que da script(1). Las opciones cambian entre macOS y Linux.
 if ! command -v script >/dev/null 2>&1; then

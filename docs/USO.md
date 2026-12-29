@@ -266,7 +266,7 @@ Listo para testigo run, con 1 aviso.
 
 Termina con **0** si no hay problemas (los avisos no cuentan) y con **2** si hay alguno, así que sirve como paso previo en un script o en CI.
 
-**Java antes de arrancar.** Con un Java menor a 17, la JVM ni siquiera puede cargar el runner. Por eso `bin/testigo` busca uno 17 o más antes de arrancar (ver [`testigo setup`](#testigo-setup)): si el de `JAVA_HOME` es más viejo, avisa y usa otro; si no hay ninguno, termina con código 2 y pide `testigo setup`. Doctor muestra `lo encontró testigo` cuando el Java no vino de la terminal. `bin/testigo.bat` solo revisa `JAVA_HOME` y termina con código 2 si es menor a 17. `bin/testigo` también fija la salida en UTF-8: sin un locale configurado (contenedores, SSH, CI), Java escribiría `?` en lugar de acentos y símbolos.
+**Java antes de arrancar.** Con un Java menor a 17, la JVM ni siquiera puede cargar el runner. Por eso `bin/testigo` busca uno 17 o más antes de arrancar (ver [`testigo setup`](#testigo-setup)): si el de `JAVA_HOME` es más viejo, avisa y usa otro; si no hay ninguno, termina con código 2 y pide `testigo setup`. Doctor muestra `lo encontró testigo` cuando el Java no vino de la terminal. `bin/testigo.bat` solo revisa `JAVA_HOME` y termina con código 2 si es menor a 17. `bin/testigo` también fija la salida en UTF-8: sin un locale configurado (contenedores, SSH, CI), Java escribiría `?` en lugar de acentos y símbolos. En Linux, si no hay un locale UTF-8, corre con `LC_ALL=C.UTF-8`: sin eso, Java no encuentra una carpeta o un flow con acentos.
 
 ## `testigo list`
 

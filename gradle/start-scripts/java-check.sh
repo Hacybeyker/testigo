@@ -245,6 +245,13 @@ if "$testigo_need" ; then
     fi
 fi
 
+# En Linux, la JVM lee rutas y argumentos con el locale, y -Dfile.encoding no lo cambia. Sin uno (cron, contenedores, un LANG
+# que no está instalado) es ASCII: con un acento en la ruta no encuentra la suite, o ni arranca. LC_ALL llega también a Maestro.
+if ! "$darwin" && command -v locale >/dev/null 2>&1 && [ "$( locale charmap 2>/dev/null )" = ANSI_X3.4-1968 ] ; then
+    LC_ALL=C.UTF-8
+    export LC_ALL
+fi
+
 # testigo: la salida va siempre en UTF-8. Sin locale (contenedores, SSH, CI), Java escribiría "?" en vez de acentos y ✔.
 TESTIGO_OPTS="-Dfile.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8 -Dsun.stderr.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 $TESTIGO_OPTS"
 
