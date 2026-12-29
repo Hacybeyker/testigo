@@ -54,6 +54,8 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - `testigo doctor` revisa `.env.testigo` y la variable de `app.signing.password_env`: decía «Todo listo» y `testigo run` terminaba con código 2. Si `.env.testigo` ya está versionado en git, dice cómo sacarlo en vez de culpar al `.gitignore`.
 - `testigo init` usa la carpeta de `flows` del `testigo.yaml` que ya existe, reconoce los `.yml` y dice que no aplicó `--app` o `--network`. Encuentra también los builds de React Native (`android/app/build/outputs`), y conserva byte por byte un `.gitignore` que no es UTF-8.
 - Si `bundletool` falla, el mensaje dice la causa (clave incorrecta, alias que no existe…) y no la última línea de un stack trace.
+- Con el mismo AAB, `testigo run` vuelve a instalar si cambió la llave de `app.signing` o el idioma del dispositivo: antes decía «sin cambios» y seguía con la firma o los textos anteriores. Un AAB con `android:testOnly` se instala igual que el APK.
+- Una app quitada solo del usuario principal (sigue en un perfil de trabajo, o se guardaron sus datos) se vuelve a instalar, en vez de decir «sin cambios» y esperar 3 minutos.
 - Con el emulador recién abierto, `testigo run` espera a que Android arranque antes de instalar.
 - Un bloqueo de deslizar lento ya no se reporta como un PIN ni corta la corrida.
 - Se entiende el serial de la depuración inalámbrica con espacios, y con un teléfono sin permisos en Linux el mensaje dice cómo arreglarlo.
