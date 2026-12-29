@@ -162,7 +162,8 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
         // Las tarjetas antes que las claves: una clave podría llevarse solo el primer grupo, y lo que queda ya no es una tarjeta.
         val masked = TextPatterns.redact(env.mask(value), rules.patterns.intersect(CARDS))
         // Por separado: en `%7B…%7D=` los dos miran el mismo trozo, y de dos cambios encimados solo queda uno.
-        val withoutEnv = withoutParameters(apply(masked, encodedJson(masked)))
+        val withoutParameters = withoutParameters(apply(masked, encodedJson(masked)))
+        val withoutEnv = apply(withoutParameters, LogBlocks.find(withoutParameters, rules).map { Edit(it.start, it.end, it.replacement) })
         val hits = TextKeys.find(withoutEnv, rules).filterNot { it.masked }
         return TextPatterns.redact(apply(withoutEnv, hits.map { Edit(it.start, it.end, it.replacement) }), rules.patterns - CARDS)
     }
@@ -201,7 +202,8 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
                 .map { it to "variable ${variable.name}" }.toList()
         } + encodedParameters(text).filter { (_, pair) -> parameter(pair) != pair }.map { (start, pair) -> start to "parámetro ${pair.substringBefore('=')}" } +
             encodedJson(text).map { it.start to "JSON codificado" } +
-            TextKeys.find(text, rules).filterNot { it.masked }.map { it.start to "clave ${it.key}" } + patterns(text)
+            TextKeys.find(text, rules).filterNot { it.masked }.map { it.start to "clave ${it.key}" } +
+            LogBlocks.find(text, rules).filter { it.first }.map { it.start to "clave ${it.key}" } + patterns(text)
 
     /**
      * `#3  GET  200  114 ms` o `Response headers` de `network.txt`: eso lo escribió testigo, no es el valor de una variable

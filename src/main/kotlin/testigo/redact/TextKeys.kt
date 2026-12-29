@@ -11,7 +11,7 @@ import java.util.regex.Pattern
  * - los campos de un formulario multipart, los elementos de un XML y un JSON dentro de un HTML (`&quot;`).
  *
  * En la duda enmascara de más: lo que esto no reconoce tampoco lo encuentra el leak scan. Un valor sin cerrar en su línea
- * (logcat corta las líneas largas) se enmascara hasta el final de la línea; la que sigue ya no dice de qué clave es.
+ * (logcat corta las líneas largas) se enmascara hasta el final de la línea; lo que sigue en la otra, con [LogBlocks].
  */
 internal object TextKeys {
     /** Una clave puede llevar tildes o ñ. PHP las escribe `\u00f1`. */
@@ -70,7 +70,8 @@ internal object TextKeys {
     /** Hasta dónde se busca, hacia atrás, el separador de un campo multipart: sus headers son pocas líneas. */
     private const val PART_HEADERS = 6
 
-    fun find(text: String, rules: RedactRules): List<KeyHit> {
+    /** [cut]: [text] puede ser un body que Chucker cortó, y un objeto o una etiqueta que no cierra llega hasta el final. */
+    fun find(text: String, rules: RedactRules, cut: Boolean = true): List<KeyHit> {
         if (rules.keys.isEmpty()) return emptyList()
         val hits = mutableListOf<KeyHit>()
         val words = WORD.matcher(text)
@@ -80,11 +81,11 @@ internal object TextKeys {
             from = words.end()
             if (text.getOrNull(from) !in AFTER_KEY) continue
             val normalized = rules.keyOf(text.substring(words.start(), from)) ?: continue
-            val hit = Finder(text, words.start(), words.end(), normalized, rules, line).find() ?: continue
+            val hit = Finder(text, words.start(), words.end(), normalized, rules, line, cut).find() ?: continue
             hits += hit
             from = hit.end
         }
-        return (hits + multipart(text, rules) + xml(text, rules)).sortedBy { it.start }
+        return (hits + multipart(text, rules) + xml(text, rules, cut)).sortedBy { it.start }
     }
 
     /** El valor de un campo multipart empieza después de la línea en blanco que cierra sus headers, y termina en el separador. */
@@ -164,10 +165,10 @@ internal object TextKeys {
         return closings
     }
 
-    private fun xml(text: String, rules: RedactRules): List<KeyHit> {
+    private fun xml(text: String, rules: RedactRules, cut: Boolean): List<KeyHit> {
         if ('<' !in text) return emptyList()
         // Un body que Chucker cortó: el elemento sin cerrar llega hasta el final. Un HTML puede nombrar un `<token>` en su texto.
-        val document = text.trimStart().startsWith("<") && !HTML.containsMatchIn(text)
+        val document = cut && text.trimStart().startsWith("<") && !HTML.containsMatchIn(text)
         val closings by lazy(LazyThreadSafetyMode.NONE) { closings(text) }
         fun content(open: Int, start: Int, tag: String): IntRange? =
             closings[open]?.let { start until it } ?: when {
@@ -288,6 +289,7 @@ internal object TextKeys {
         private val normalized: String,
         private val rules: RedactRules,
         private val line: LineState,
+        private val cut: Boolean,
     ) {
         /** Unas comillas con las barras que las escapan (`"`, `\"`, `\\\"`, `'`), o como las escribe un HTML (`&quot;`). */
         private data class Mark(val slashes: Int, val quote: String) {
@@ -487,7 +489,7 @@ internal object TextKeys {
                 }
                 i++
             }
-            if (text.firstOrNull { !it.isWhitespace() } in OPENING) return text.length
+            if (cut && text.firstOrNull { !it.isWhitespace() } in OPENING) return text.length
             return text.indexOfAny(charArrayOf('\n', '\r'), from).let { if (it < 0) text.length else it }
         }
 
