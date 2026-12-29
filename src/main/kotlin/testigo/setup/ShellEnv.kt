@@ -1,6 +1,7 @@
 package testigo.setup
 
 import testigo.util.tilde
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
@@ -104,10 +105,12 @@ object ShellEnv {
     /** [existing] con [block] en lugar del bloque anterior o, si no había, al final. */
     fun upsert(existing: String?, block: String): String {
         val text = existing.orEmpty()
-        val start = text.indexOf(BEGIN)
-        val end = text.indexOf(END, startIndex = maxOf(start, 0))
-        if (start >= 0 && end > start) {
-            return text.substring(0, start) + block + text.substring(end + END.length)
+        // La marca inicial más cercana a cada final: si a un bloque le falta el final, lo que le sigue es del usuario.
+        var end = text.indexOf(END)
+        while (end >= 0) {
+            val start = text.lastIndexOf(BEGIN, end)
+            if (start >= 0) return text.substring(0, start) + block + text.substring(end + END.length)
+            end = text.indexOf(END, end + 1)
         }
         val separator = when {
             text.isEmpty() -> ""
@@ -118,7 +121,28 @@ object ShellEnv {
         return text + separator + block + "\n"
     }
 
-    fun hasBlock(text: String?): Boolean = text != null && BEGIN in text && END in text
+    /** El perfil [text] ya tiene [block], tal cual: con las marcas pero otro contenido (comentado, otra carpeta) no carga nada. */
+    fun hasBlock(text: String?, block: String): Boolean = text != null && upsert(text, block) == text
+
+    /**
+     * El perfil byte por byte: puede tener texto que no es UTF-8 (un acento en Latin-1, un `bindkey`), y al reescribirlo tiene
+     * que quedar igual. Cada carácter es un byte, así que lo que se compare o se agregue pasa antes por [raw].
+     */
+    fun readProfile(profile: Path): String = Files.readString(profile, Charsets.ISO_8859_1)
+
+    fun writeProfile(profile: Path, text: String) {
+        val _ = Files.writeString(profile, text, Charsets.ISO_8859_1)
+    }
+
+    fun raw(text: String): String = String(text.toByteArray(), Charsets.ISO_8859_1)
+
+    /** Las terminales de esta familia leen `~/.profile`; tcsh, nu o PowerShell, no. */
+    fun readsProfile(kind: ShellKind, env: Map<String, String>): Boolean =
+        kind != ShellKind.SH || env["SHELL"].orEmpty().substringAfterLast('/').let { it.isEmpty() || it.endsWith("sh") && it !in setOf("csh", "tcsh", "pwsh", "xonsh") }
+
+    /** El comando que carga [profile] en la terminal abierta: `source` no existe en un sh. */
+    fun loadCommand(shell: ShellProfile, shellHome: Path): String =
+        (if (shell.kind == ShellKind.SH) ". " else "source ") + display(shell.profile ?: shell.envFile, shellHome)
 
     /** Lo que maneja un archivo de entorno ya generado: los nombres de variables y las marcas de carpetas. */
     fun managed(text: String?): Set<String> {
