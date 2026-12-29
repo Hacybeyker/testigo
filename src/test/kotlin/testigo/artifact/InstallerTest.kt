@@ -30,6 +30,7 @@ class InstallerTest {
     private fun installer(
         signing: AabSigning? = null,
         confirm: (String) -> Boolean = { false },
+        cache: ApkCache = ApkCache(tmp.resolve("home/cache/apks")),
     ) = Installer(
         adb = Adb(tools.adb, tools),
         bundletool = Bundletool(tools, jar = { tmp.resolve("bundletool-all.jar") }, java = tools.java),
@@ -38,6 +39,7 @@ class InstallerTest {
         state = InstallState(tmp.resolve("home/installs.properties")),
         signing = signing,
         confirm = confirm,
+        cache = cache,
         // La debug key de la máquina; la crea la primera vez, como Android Studio.
         debugKeystore = {
             tmp.resolve("home/.android/debug.keystore").also {
@@ -177,6 +179,20 @@ class InstallerTest {
         assertEquals(1, tools.count("bundletool", "build-apks"), "el set de APKs sale de la caché")
         assertEquals(2, tools.count("bundletool", "install-apks"))
         assertEquals(1, tmp.resolve("home/cache/apks").listDirectoryEntries("*.apks").size)
+    }
+
+    @Test
+    fun `al generar los de otro build borra los que sobran de la cache`() {
+        val cache = ApkCache(tmp.resolve("home/cache/apks"), limit = 1)
+        val installer = installer(cache = cache)
+        installer.ensureInstalled(device, app(ArtifactFormat.AAB))
+        val old = cache.files().single()
+        old.setLastModifiedTime(FileTime.fromMillis(System.currentTimeMillis() - 2 * 3_600_000))
+
+        installer.ensureInstalled(device, app(ArtifactFormat.AAB, "b".repeat(64)))
+
+        assertEquals(1, cache.files().size)
+        assertFalse(old.exists())
     }
 
     @Test

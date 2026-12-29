@@ -513,6 +513,16 @@ class DoctorTest {
     }
 
     @Test
+    fun `dice cuanto ocupan los APKs generados desde AAB, si hay`() {
+        assertTrue(doctor().sections.flatMap { it.checks }.none { it.name == "Caché" })
+
+        file("home/.testigo/cache/apks/a.apks")
+        val cache = doctor().check("Caché")
+        assertEquals(CheckStatus.OK, cache.status)
+        assertEquals("1 conversión de AAB a APKs · 0 MB de 2048 MB como máximo · ~/.testigo/cache/apks", cache.detail)
+    }
+
+    @Test
     fun `con otro usuario en pantalla revisa la app y la base de ese usuario`() {
         val tools = FakeTools().apply { user = 10 }
 

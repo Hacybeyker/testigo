@@ -93,6 +93,7 @@ class Installer(
     private val progress: (String) -> Unit = {},
     /** Sin [signing], la debug key con la que bundletool firma (ver [DebugKeystore]). */
     private val debugKeystore: () -> Path? = { DebugKeystore.locate() },
+    private val cache: ApkCache = ApkCache(cacheDir.resolve("apks")),
 ) {
     fun ensureInstalled(device: DeviceInfo, app: ArtifactInfo): InstallOutcome {
         val serial = device.serial
@@ -180,13 +181,13 @@ class Installer(
     /** El set de APKs de [splits]. Se genera una sola vez y queda en caché. */
     private fun apkSet(splits: Splits, app: ArtifactInfo): Path {
         val key = splits.key
-        val apks = cacheDir.resolve("apks").createDirectories().resolve("$key.apks")
-        if (isWhole(apks)) return apks
+        val apks = cache.dir.createDirectories().resolve("$key.apks")
+        if (isWhole(apks)) return apks.also(cache::used)
 
         progress("generando los APKs desde ${app.artifact.path.fileName} (solo la primera vez para este dispositivo)…")
-        deleteAbandoned(apks.parent, "*$PARTIAL")
+        deleteAbandoned(apks.parent, "*${ApkCache.PARTIAL}")
         // Uno por corrida: dos a la vez, en dos dispositivos iguales, piden el mismo set.
-        val tmp = apks.resolveSibling("$key.${ProcessHandle.current().pid()}$PARTIAL")
+        val tmp = apks.resolveSibling("$key.${ProcessHandle.current().pid()}${ApkCache.PARTIAL}")
         Cleanup.register(tmp) { tmp.deleteIfExists() }
         val passwordFile = signing?.writePasswordFile()
         // El archivo con la clave no debe quedar en /tmp si la corrida se corta.
@@ -222,11 +223,11 @@ class Installer(
             tmp.deleteIfExists()
             Cleanup.unregister(tmp)
         }
+        cache.trim()
         return apks
     }
 
     companion object {
-        private const val PARTIAL = ".tmp.apks"
         private const val SIGNATURE_MISMATCH = "INSTALL_FAILED_UPDATE_INCOMPATIBLE"
 
         internal val NO_SIGNING_KEY =

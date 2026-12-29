@@ -10,6 +10,7 @@ import testigo.android.DeviceHealth
 import testigo.android.DeviceInfo
 import testigo.android.DeviceSelector
 import testigo.android.InstalledPackage
+import testigo.artifact.ApkCache
 import testigo.artifact.Artifact
 import testigo.artifact.ArtifactFormat
 import testigo.artifact.ArtifactInfo
@@ -371,6 +372,7 @@ class Doctor(
         checks += buildCheck
         val (envCheck, variables) = envFile(project)
         signing(project, app, variables)?.let { checks += it }
+        apkCache()?.let { checks += it }
         pages(app)?.let { checks += it }
         val packageName = app?.packageName ?: config.app.packageName.takeIf { it != "auto" }
         val installed = installed(packageName, app).also { checks += it.first }.second
@@ -487,6 +489,18 @@ class Doctor(
             "Crea la debug key con testigo setup (o a mano: ${DebugKeystore.CREATE_COMMAND}), o define app.signing en $configName.",
         )
         return Check("Firma", CheckStatus.OK, "debug key · ${tilde(debugKey)}")
+    }
+
+    /** Lo que ocupan los APKs generados desde AAB, si hay. Solo informa: testigo los borra solo. */
+    private fun apkCache(): Check? {
+        val cache = ApkCache(TestigoHome.dir(env, home).resolve("cache/apks"))
+        val files = cache.files().size.takeIf { it > 0 } ?: return null
+        fun megabytes(bytes: Long) = "${bytes / 1024 / 1024} MB"
+        return Check(
+            "Caché",
+            CheckStatus.OK,
+            "${quantity(files, "conversión", "conversiones")} de AAB a APKs · ${megabytes(cache.size())} de ${megabytes(cache.limit)} como máximo · ${tilde(cache.dir)}",
+        )
     }
 
     /**
