@@ -2,7 +2,14 @@
 
 Los cambios importantes de `testigo`, de la versión más nueva a la más vieja. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Semantic Versioning](https://semver.org/lang/es/).
 
-## Sin publicar
+## 0.6.0 - 2026-12-29
+
+Para actualizar desde 0.5.0: la misma línea de `install.sh` y, para el autocompletado, `testigo setup` una vez. Los comandos, los flags, las claves de `testigo.yaml` y los códigos de salida que ya existían no cambian, y `metadata.json` solo suma campos. Si usas `testigo` en un script, mira estos casos:
+
+- Un flow falla (código 1) si la app deja de responder, aunque Maestro haya pasado.
+- `testigo run` termina con código 2 si Maestro no va a aceptar un flow, si otra corrida usa ese dispositivo o si falta espacio, y con 3 si un flow tiene `url`.
+- La carpeta de un flow con tildes cambia de nombre (`Iniciar_sesion/`), y con ella su `name` en `metadata.json`.
+- `testigo setup` instala Maestro 2.14.0 si tu suite no fija otra versión, y con `--yes` descarga Java sin preguntar.
 
 ### Agregado
 

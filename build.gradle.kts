@@ -13,7 +13,7 @@ plugins {
 }
 
 group = "testigo"
-version = "0.6.0-dev"
+version = "0.6.0"
 
 // Java 17 es el mínimo que ya exigen Maestro y bundletool: no sumamos ningún runtime.
 java {
