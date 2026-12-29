@@ -614,6 +614,14 @@ En un script o en CI, `--ci` no pregunta nada y además genera `junit.xml`:
 testigo doctor && testigo run --ci --profile smoke
 ```
 
+En un `cron`, por `ssh` (`ssh equipo 'testigo …'`) o en un servidor de CI, el sistema no lee el perfil de tu terminal y sale `testigo: command not found`. Usa la ruta completa, que sigue a cada actualización: `testigo` encuentra solo Java, Maestro y el SDK en sus carpetas de siempre.
+
+```bash
+cd ~/proyectos/MiApp-e2e && ~/.testigo/cli/current/bin/testigo run --ci --profile smoke
+```
+
+Si los tienes en otras carpetas, carga antes el entorno que dejó `testigo setup`: `. ~/.testigo/env.sh && testigo run --ci --profile smoke`. Para preparar una máquina sin nadie delante, `testigo setup --yes` instala Java y Maestro sin preguntar. El Android SDK no: su licencia la acepta una persona, así que la primera vez corre `testigo setup` en una terminal de esa máquina.
+
 | Código | Significado |
 | --- | --- |
 | 0 | Todos los flows pasaron. |

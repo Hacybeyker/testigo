@@ -732,7 +732,8 @@ scripts/check-env.sh   verifica que la máquina tenga todo lo necesario
 scripts/test-install.sh prueba install.sh con un build o un release (lo usa la CI)
 scripts/test-java-check.sh prueba cómo bin/testigo busca Java (lo usa la CI)
 install.sh             el instalador de una línea: curl … | bash
-.github/               la CI (build, ShellCheck e install.sh en Linux y macOS), los releases y Dependabot
+scripts/check-pins.sh  compara lo que testigo descarga con lo último publicado (lo usa pins.yml, cada lunes)
+.github/               la CI (build, ShellCheck e install.sh en Linux y macOS), los releases, las versiones fijadas y Dependabot
 examples/demo-suite/   suite de ejemplo para probar el CLI
 ```
 
