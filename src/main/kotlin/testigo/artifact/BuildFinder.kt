@@ -10,6 +10,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.EnumSet
 import java.util.Locale
+import kotlin.io.path.exists
 import kotlin.io.path.fileSize
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.isRegularFile
@@ -20,6 +21,8 @@ import kotlin.io.path.name
  * hermanas (la suite suele estar junto al repo de la app, o dentro de él). Sin los de tests ni los sin firmar.
  */
 object BuildFinder {
+    private val GRADLE_FILES = listOf("build.gradle", "build.gradle.kts")
+    private val GRADLE_ROOT = listOf("settings.gradle", "settings.gradle.kts")
     private val SKIP = setOf("node_modules", "Pods", "DerivedData", "venv", "Library")
 
     /** Hasta `MiApp/android/app/build/outputs` (React Native, Flutter): en el último nivel, el recorrido ya no abre carpetas. */
@@ -51,6 +54,8 @@ object BuildFinder {
         return "$format · $age · $size"
     }
 
+    private fun beside(dir: Path, names: List<String>): Boolean = names.any { dir.resolveSibling(it).exists() }
+
     private fun outputsUnder(root: Path): List<Path> {
         val found = mutableListOf<Path>()
         var visited = 0
@@ -63,6 +68,8 @@ object BuildFinder {
                     if (++visited > MAX_DIRS) return FileVisitResult.TERMINATE
                     val name = dir.name
                     if (dir != root && (name.startsWith(".") || name in SKIP)) return FileVisitResult.SKIP_SUBTREE
+                    // El código de un módulo de Gradle: muchas carpetas y ningún build. En la raíz de un repo, `src/` puede tener módulos.
+                    if (name == "src" && dir != root && beside(dir, GRADLE_FILES) && !beside(dir, GRADLE_ROOT)) return FileVisitResult.SKIP_SUBTREE
                     if (dir.parent?.name == "build") {
                         if (name == "outputs") found.add(dir)
                         return FileVisitResult.SKIP_SUBTREE

@@ -42,6 +42,20 @@ class BuildFinderTest {
     }
 
     @Test
+    fun `no recorre el codigo de los modulos, pero si un repo dentro de src`() {
+        val inSrc = build("proyectos/src/MiApp/app/build/outputs/apk/debug/a.apk", hoursAgo = 1)
+        tmp.resolve("proyectos/Lib/build.gradle.kts").also { it.parent.createDirectories() }.writeText("")
+        build("proyectos/Lib/src/build/outputs/b.apk", hoursAgo = 1)
+
+        assertEquals(listOf(inSrc), BuildFinder.near(tmp.resolve("proyectos/suite").createDirectories(), home = tmp))
+
+        // Un repo con sus módulos dentro de src/: su raíz también tiene un build.gradle.
+        val module = build("otros/App/src/app/build/outputs/apk/debug/c.apk", hoursAgo = 1)
+        for (name in listOf("build.gradle", "settings.gradle")) tmp.resolve("otros/App/$name").writeText("")
+        assertEquals(listOf(module), BuildFinder.near(tmp.resolve("otros/App/e2e").createDirectories(), home = tmp))
+    }
+
+    @Test
     fun `detecta Chucker por sus clases internas, no por la variante no-op`() {
         fun apk(name: String, dex: String): Path {
             val path = tmp.resolve(name)
