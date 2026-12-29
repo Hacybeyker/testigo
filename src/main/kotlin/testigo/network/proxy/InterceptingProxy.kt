@@ -32,6 +32,7 @@ internal enum class Unread(val reason: String, val remedy: String? = null) {
     CLIENT_CERTIFICATE("el servidor pide un certificado de cliente"),
     NOT_HTTP("no es HTTP"),
     BUILD("el build no acepta certificados instalados por el usuario", "docs/USO.md, «Red sin Chucker»"),
+    TLS("testigo no pudo abrir una conexión segura con el servidor"),
 }
 
 /**
@@ -59,10 +60,12 @@ internal class InterceptingProxy(
     private val ids = AtomicLong()
     private val calls = ConcurrentLinkedQueue<Exchange>()
     private val passed = ConcurrentHashMap<Pair<String, Unread>, AtomicLong>()
+    private val room = AtomicLong(MAX_BODIES)
 
     @Volatile private var closed = false
 
     val port: Int get() = server.localPort
+    val address: InetAddress get() = server.inetAddress
     val exchanges: List<Exchange> get() = calls.sortedWith(compareBy({ it.startedAt }, { it.id }))
 
     /** Por dominio y motivo, cuántas conexiones de los dominios pedidos pasaron sin leerse. */
@@ -87,7 +90,9 @@ internal class InterceptingProxy(
         closed = true
         runCatching { server.close() }
         threads.shutdownNow()
-        sockets.forEach { runCatching { it.close() } }
+        // Solo los de abajo: cerrar uno TLS espera al hilo que le está escribiendo a una app que no lee, y podría no volver nunca.
+        // Sin el suyo, ese hilo falla, y es él quien cierra el TLS.
+        sockets.filter { it !is SSLSocket }.forEach { runCatching { it.close() } }
         threads.awaitTermination(2, TimeUnit.SECONDS)
     }
 
@@ -123,7 +128,7 @@ internal class InterceptingProxy(
     private fun tunnel(client: Socket, input: BufferedInputStream, host: String, port: Int) {
         val output = client.getOutputStream()
         val route = try {
-            upstream.connect(host, port, tls = true)
+            connect(host, port, tls = true)
         } catch (e: IOException) {
             if (reads(host)) failed("CONNECT", if (port == 443) "https://$host/" else "https://$host:$port/", host, e)
             output.write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
@@ -144,6 +149,16 @@ internal class InterceptingProxy(
                 }
             }
         }
+    }
+
+    /** Hacia el servidor. Un request a este mismo proxy volvería a entrar por aquí, sin fin. */
+    private fun connect(host: String, port: Int, tls: Boolean): Route {
+        val route = upstream.connect(host, port, tls)
+        if (route.socket.port == this.port && route.socket.inetAddress?.isLoopbackAddress == true) {
+            route.socket.close()
+            throw IOException("$host:$port es el proxy de testigo")
+        }
+        return route
     }
 
     /** Lo primero que manda la app, sin sacarlo de [input]; null si espera a que hable el servidor. */
@@ -174,24 +189,27 @@ internal class InterceptingProxy(
             val reason = when {
                 e is ClientCertificateRequested -> Unread.CLIENT_CERTIFICATE
                 e is SSLException && generateSequence<Throwable>(e) { it.cause }.any { it is CertificateException } -> Unread.SERVER
-                else -> null
+                else -> Unread.TLS
             }
-            if (reason != null) {
-                memory.opaque[host] = reason
-                note(host, reason)
-            }
-            return upstream.connect(host, port, tls = true).socket.let { again -> again.tracked { pipe(client, input, again, hello.bytes) } }
+            // Un corte de la red también llega aquí como TLS: la próxima conexión puede salir bien.
+            if (reason != Unread.TLS) memory.opaque[host] = reason
+            if (!closed) note(host, reason)
+            return connect(host, port, tls = true).socket.let { again -> again.tracked { pipe(client, input, again, hello.bytes) } }
         }
         remote.tracked {
             val seen = ByteArrayInputStream(hello.bytes + input.readNBytes(input.available()))
             val local = authority.contextFor(hello.host ?: host).socketFactory.createSocket(client, seen, true) as SSLSocket
             local.tracked {
                 val opened = System.nanoTime()
+                // Sin esto, que se haya ido no dice por qué: la app pudo cerrarse o cancelar la llamada.
+                var looked = false
                 val head = try {
                     local.sslParameters = local.sslParameters.apply { applicationProtocols = arrayOf("http/1.1") }
                     local.startHandshake()
+                    looked = true
                     BufferedInputStream(local.inputStream).let { it to HttpHead.read(it) }
-                } catch (_: IOException) {
+                } catch (e: IOException) {
+                    looked = looked || e is SSLException && "fatal alert" in e.message.orEmpty()
                     null
                 }
                 val request = head?.second
@@ -199,7 +217,7 @@ internal class InterceptingProxy(
                     // No aceptó el certificado, o lo miró y se fue sin pedir nada, como hace OkHttp con certificate pinning.
                     // Una que se cierra después de un rato es otra cosa: un WebView abre conexiones que no llega a usar.
                     val quick = System.nanoTime() - opened < TimeUnit.MILLISECONDS.toNanos(rejectionMs)
-                    if (!closed && quick && memory.rejected(host)) {
+                    if (!closed && quick && memory.rejected(host, looked)) {
                         memory.opaque[host] = Unread.REJECTED
                         note(host, Unread.REJECTED)
                     }
@@ -251,9 +269,9 @@ internal class InterceptingProxy(
     private inner class Relay(private val app: Socket, private val input: InputStream, private val tls: Boolean, private val fixed: Pair<String, Int>? = null) {
         private val output = app.getOutputStream()
         private var server: Socket? = null
+        private var route: Route? = null
         private var fromServer: InputStream? = null
         private var address: Pair<String, Int>? = null
-        private var absolute = false
 
         fun run(first: HttpHead, route: Route? = null) {
             if (route != null && fixed != null) use(route, fixed)
@@ -261,16 +279,36 @@ internal class InterceptingProxy(
                 var head: HttpHead? = first
                 while (head != null && one(head)) head = HttpHead.read(input)
             } finally {
-                server?.let { runCatching { it.close() }; sockets.remove(it) }
+                leave()
             }
         }
 
         private fun use(route: Route, to: Pair<String, Int>) {
-            server?.let { runCatching { it.close() }; sockets.remove(it) }
-            server = route.socket.also(sockets::add)
+            this.route = route
+            server = route.socket
             fromServer = BufferedInputStream(route.socket.getInputStream())
             address = to
-            absolute = route.absolute
+        }
+
+        private fun leave() {
+            route?.let { runCatching { it.socket.close() }; sockets.remove(it.raw) }
+            route = null
+            server = null
+            address = null
+        }
+
+        /** Otra conexión al servidor, que se puede cerrar desde fuera también mientras espera a que conteste. */
+        private fun dial(to: Pair<String, Int>) {
+            leave()
+            val plain = connect(to.first, to.second, tls)
+            sockets.add(plain.raw)
+            if (closed) plain.raw.close()
+            try {
+                use(if (tls) Route(upstream.tls(plain.socket, to.first, to.second), raw = plain.raw) else plain, to)
+            } catch (e: IOException) {
+                sockets.remove(plain.raw)
+                throw e
+            }
         }
 
         /** Un request y su respuesta. true si la conexión sirve para otro. */
@@ -278,30 +316,44 @@ internal class InterceptingProxy(
             val (method, target, version) = head.start.split(' ', limit = 3).takeIf { it.size == 3 } ?: return false
             val scheme = if (tls) "https" else "http"
             val port = if (tls) 443 else 80
-            val authority = if ("://" in target) target.substringAfter("://").substringBefore('/').substringBefore('?').substringAfterLast('@') else null
-            val to = fixed ?: split(authority ?: head.value("Host") ?: return false, port)
-            val path = if (authority == null) target else target.substringAfter("://").removePrefix(target.substringAfter("://").substringBefore('/').substringBefore('?')).let { if (it.startsWith("/")) it else "/$it" }
+            // Dentro de un túnel ya se sabe a dónde va, y lo que hay es una ruta: otra URL en su query no es el destino.
+            val absolute = if (fixed == null) ABSOLUTE.find(target)?.groupValues else null
+            val to = fixed ?: split(absolute?.get(1)?.substringAfterLast('@') ?: head.value("Host") ?: return false, port)
+            val path = if (absolute == null) target else absolute[2].let { if (it.startsWith("/")) it else "/$it" }
             val host = if (':' in to.first) "[${to.first}]" else to.first
             val url = "$scheme://$host${if (to.second == port) "" else ":${to.second}"}$path"
-            val exchange = Exchange(ids.incrementAndGet(), clock(), method, url, to.first, head.headers.filterNot { it.name.lowercase() in PROXY_ONLY })
+            val exchange = Exchange(ids.incrementAndGet(), clock(), method, url, to.first, head.headers.filterNot { it.name.lowercase() in PROXY_ONLY }, room)
             if (reads(to.first)) calls.add(exchange)
 
             try {
-                if (address != to || !alive()) use(upstream.connect(to.first, to.second, tls).let { if (tls) Route(upstream.tls(it.socket, to.first, to.second), false) else it }, to)
+                if (address != to || !alive()) dial(to)
                 val socket = server ?: return false
                 val from = fromServer ?: return false
                 val wait = head.has("Expect", "100-continue")
-                val sent = head.with("$method ${if (absolute) url else path} $version", PROXY_ONLY + if (wait) setOf("expect") else emptySet())
+                val network = route?.takeIf { it.absolute }
+                val sent = head.with("$method ${if (network != null) url else path} $version", PROXY_ONLY + if (wait) setOf("expect") else emptySet(), listOfNotNull(network?.authorization))
                 (if (reads(to.first)) sent.withReadableEncodings() else sent).writeTo(socket.getOutputStream())
                 if (wait) client { output.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray()); output.flush() }
                 val source = ClientInput(input)
-                when {
-                    head.chunked -> BodyRelay.chunked(source, socket.getOutputStream(), exchange.requestBody)
-                    head.length != null -> BodyRelay.exactly(head.length ?: 0, source, socket.getOutputStream(), exchange.requestBody)
+                val target = ServerOutput(socket.getOutputStream())
+                // El servidor puede contestar sin leer todo el body, como con un 413, y cerrar.
+                val refused = try {
+                    when {
+                        head.chunked -> BodyRelay.chunked(source, target, exchange.requestBody)
+                        head.length != null -> BodyRelay.exactly(head.length ?: 0, source, target, exchange.requestBody)
+                    }
+                    null
+                } catch (e: ServerGone) {
+                    e.reason
                 }
                 exchange.abandoned = ::gone
-                val answer = answer(from) ?: throw IOException("el servidor cerró la conexión sin responder")
+                val answer = try {
+                    answer(from)
+                } catch (e: IOException) {
+                    throw refused ?: e
+                } ?: throw refused ?: IOException("el servidor cerró la conexión sin responder")
                 exchange.abandoned = null
+                if (answer.value("Content-Type").orEmpty().let { it.startsWith("image/") && "svg" !in it }) exchange.responseBody.onlyStart()
                 exchange.response = answer
                 client { answer.writeTo(output) }
                 val status = answer.start.split(' ').getOrNull(1)?.toIntOrNull() ?: 0
@@ -318,7 +370,8 @@ internal class InterceptingProxy(
                     else -> false.also { BodyRelay.untilClosed(from, sink, exchange.responseBody) }
                 }
                 exchange.endedAt = clock()
-                return open && listOf(head, answer).none { it.has("Connection", "close") } && !answer.start.startsWith("HTTP/1.0")
+                if (refused != null) drain(source)
+                return refused == null && open && listOf(head, answer).none { it.has("Connection", "close") } && !answer.start.startsWith("HTTP/1.0")
             } catch (e: ClientGone) {
                 end(exchange, NetworkTransaction.APP_LEFT)
                 throw e
@@ -351,6 +404,18 @@ internal class InterceptingProxy(
             true
         }
 
+        /** Lo que la app siga mandando de un body que el servidor no quiso: si se cierra con eso sin leer, puede perder la respuesta. */
+        private fun drain(source: InputStream) {
+            val buffer = ByteArray(16 * 1024)
+            app.soTimeout = DRAIN_MS
+            val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(DRAIN_LIMIT_S)
+            try {
+                while (System.nanoTime() < end) source.read(buffer)
+            } catch (_: ClientGone) {
+                // Ya no manda nada más.
+            }
+        }
+
         /** La respuesta final: las `1xx` de antes también le llegan a la app. */
         private fun answer(from: InputStream): HttpHead? {
             while (true) {
@@ -361,18 +426,11 @@ internal class InterceptingProxy(
             }
         }
 
-        /** Un WebSocket: se anota que se abrió, no sus mensajes. */
+        /** Un WebSocket: se anota que se abrió, no sus mensajes. Cómo termine tampoco importa: la llamada ya tuvo su respuesta. */
         private fun upgrade(from: InputStream, socket: Socket) {
-            val up = threads.submit { copy(input, socket) }
-            val buffer = ByteArray(16 * 1024)
-            while (true) {
-                val count = from.read(buffer)
-                if (count < 0) break
-                output.write(buffer, 0, count)
-                output.flush()
-            }
-            socket.close()
-            up.cancel(true)
+            threads.execute { copy(input, socket) }
+            copy(from, app)
+            runCatching { socket.close() }
         }
 
         /** El servidor pudo cerrar la conexión mientras no se usaba. */
@@ -399,6 +457,20 @@ internal class InterceptingProxy(
         }
     }
 
+    /** Falló el lado del servidor, no el de la app. */
+    private class ServerGone(val reason: IOException) : IOException(reason)
+
+    private class ServerOutput(private val output: OutputStream) : OutputStream() {
+        override fun write(byte: Int) = guarded { output.write(byte) }
+        override fun write(bytes: ByteArray, from: Int, count: Int) = guarded { output.write(bytes, from, count) }
+        override fun flush() = guarded { output.flush() }
+        private fun guarded(block: () -> Unit) = try {
+            block()
+        } catch (e: IOException) {
+            throw ServerGone(e)
+        }
+    }
+
     private class ClientOutput(private val output: OutputStream) : OutputStream() {
         override fun write(byte: Int) = guarded { output.write(byte) }
         override fun write(bytes: ByteArray, from: Int, count: Int) = guarded { output.write(bytes, from, count) }
@@ -412,16 +484,26 @@ internal class InterceptingProxy(
 
     private class ClientInput(private val input: InputStream) : InputStream() {
         override fun read(): Int = guarded { input.read() }
-        override fun read(bytes: ByteArray, from: Int, count: Int): Int = guarded { input.read(bytes, from, count) }.also { if (it < 0) throw ClientGone(SocketException("cerrada")) }
+        override fun read(bytes: ByteArray, from: Int, count: Int): Int = guarded { input.read(bytes, from, count) }
+
+        /** Que se termine aquí también es la app: el body todavía no estaba entero. */
         private fun guarded(block: () -> Int): Int = try {
             block()
         } catch (e: IOException) {
             throw ClientGone(e)
-        }
+        }.also { if (it < 0) throw ClientGone(SocketException("cerrada")) }
     }
 
     private companion object {
         const val FIRST_BYTE_MS = 3_000
+        const val DRAIN_MS = 500
+
+        /** Lo que se guarda de los bodies de un flow, entre todos. */
+        const val MAX_BODIES = 128L * 1024 * 1024
+        const val DRAIN_LIMIT_S = 10L
+
+        /** `http://api.x.com/ruta?a=1`, como se le pide a un proxy: el servidor y lo demás. */
+        val ABSOLUTE = Regex("^https?://([^/?#]*)(.*)$", RegexOption.IGNORE_CASE)
         val PROXY_ONLY = setOf("proxy-connection", "proxy-authorization")
 
         fun split(authority: String, defaultPort: Int): Pair<String, Int> {

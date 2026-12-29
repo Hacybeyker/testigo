@@ -8,19 +8,20 @@ import java.util.zip.ZipFile
  * `network_security_config`. Desde Android 7 ninguna los acepta si no lo dice. Solo lee el archivo local.
  */
 object UserCertificates {
-    /** null si el archivo no se pudo leer como zip. */
-    fun accepted(artifact: Path): Boolean? = runCatching {
+    /** null si el archivo no se pudo leer como zip. Android no mira `debug-overrides` en un build que no es [debuggable]. */
+    fun accepted(artifact: Path, debuggable: Boolean): Boolean? = runCatching {
         ZipFile(artifact.toFile()).use { zip ->
             zip.entries().asSequence()
                 // Con recursos acortados el nombre no dice nada (`res/8t.xml`), así que se reconoce por el contenido.
                 .filter { it.name.endsWith(".xml") && ("res/" in it.name) && it.size in 1..MAX_SIZE }
-                .any { entry -> zip.getInputStream(entry).use { trusts(it.readBytes()) } }
+                .any { entry -> zip.getInputStream(entry).use { trusts(it.readBytes(), debuggable) } }
         }
     }.getOrNull()
 
     /** El XML está compilado, pero sus textos no: en UTF-8 (AAB y casi todo APK) o en UTF-16. */
-    internal fun trusts(xml: ByteArray): Boolean = listOf(Charsets.UTF_8, Charsets.UTF_16LE).any { charset ->
-        listOf("network-security-config", "certificates").all { ChuckerDetector.contains(xml, it.toByteArray(charset)) } && hasUser(xml, charset)
+    internal fun trusts(xml: ByteArray, debuggable: Boolean = true): Boolean = listOf(Charsets.UTF_8, Charsets.UTF_16LE).any { charset ->
+        fun has(text: String) = ChuckerDetector.contains(xml, text.toByteArray(charset))
+        has("network-security-config") && has("certificates") && hasUser(xml, charset) && (debuggable || !has("debug-overrides"))
     }
 
     /** `user` como texto entero: con su largo delante, no dentro de otra palabra. */

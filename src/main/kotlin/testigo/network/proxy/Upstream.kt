@@ -23,8 +23,11 @@ import javax.net.ssl.X509ExtendedKeyManager
 /** El servidor pide un certificado de cliente, que solo tiene la app: la llamada no puede pasar por aquí. */
 internal class ClientCertificateRequested : IOException("el servidor pide un certificado de cliente")
 
-/** Una conexión hacia el servidor. [absolute]: va por un proxy de la red y el request tiene que llevar la URL completa. */
-internal class Route(val socket: Socket, val absolute: Boolean)
+/**
+ * Una conexión hacia el servidor. [absolute]: va por un proxy de la red, y cada request tiene que llevar la URL completa y
+ * [authorization], el header con el que ese proxy lo deja pasar. [raw]: el socket de abajo, si [socket] es TLS.
+ */
+internal class Route(val socket: Socket, val absolute: Boolean = false, val authorization: String? = null, val raw: Socket = socket)
 
 /**
  * La salida hacia los servidores de la app. Los certificados se validan siempre, con las autoridades de Java: si uno no
@@ -40,24 +43,25 @@ internal class Upstream(
     private val resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
 ) {
     fun connect(host: String, port: Int, tls: Boolean): Route {
+        if (port !in 1..65_535) throw IOException("$port no es un puerto")
         // `0177.0.0.1` es 127.0.0.1 para unos programas y 177.0.0.1 para otros: ninguna app lo necesita.
         if (NUMERIC.matches(host.trimEnd('.')) && !IPV4.matches(host)) throw UnknownHostException("$host no es una dirección IP completa")
         val network = proxyFor(host, tls)
         val local = redirect(host, port) ?: if (isLoopback(host) || (network != null && loopsBack(network, host))) deviceLoopback(port) else null
         val proxy = if (local == null) network else null
         val socket = open(local ?: proxy?.address ?: resolved(host, port), host)
-        if (proxy == null) return Route(socket, absolute = false)
-        if (!tls) return Route(socket, absolute = true)
+        if (proxy == null) return Route(socket)
+        val authorization = proxy.credentials?.let { "Proxy-Authorization: Basic $it" }
+        if (!tls) return Route(socket, absolute = true, authorization)
         try {
-            val authorization = proxy.credentials?.let { "Proxy-Authorization: Basic $it\r\n" }.orEmpty()
-            socket.getOutputStream().write("CONNECT $host:$port HTTP/1.1\r\nHost: $host:$port\r\n$authorization\r\n".toByteArray())
+            socket.getOutputStream().write("CONNECT $host:$port HTTP/1.1\r\nHost: $host:$port\r\n${authorization?.plus("\r\n").orEmpty()}\r\n".toByteArray())
             val answer = HttpHead.read(socket.getInputStream()) ?: throw IOException("el proxy de tu red cerró la conexión")
             if (answer.start.split(' ').getOrNull(1) != "200") throw IOException("el proxy de tu red respondió: ${answer.start}")
         } catch (e: IOException) {
             socket.close()
             throw e
         }
-        return Route(socket, absolute = false)
+        return Route(socket)
     }
 
     /**

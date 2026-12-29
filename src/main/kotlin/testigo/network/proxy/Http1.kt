@@ -6,6 +6,7 @@ import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicLong
 
 /** Lo que falló fue el lado de la app: cerró la conexión o canceló la llamada. */
 internal class ClientGone(cause: IOException) : IOException(cause)
@@ -21,8 +22,8 @@ internal class HttpHead(val start: String, private val lines: List<String>) {
     val chunked: Boolean get() = has("Transfer-Encoding", "chunked")
     val length: Long? get() = value("Content-Length")?.trim()?.toLongOrNull()?.takeIf { it >= 0 }
 
-    fun with(start: String = this.start, without: Set<String> = emptySet()): HttpHead =
-        HttpHead(start, lines.filterNot { it.substringBefore(':').trim().lowercase() in without })
+    fun with(start: String = this.start, without: Set<String> = emptySet(), extra: List<String> = emptyList()): HttpHead =
+        HttpHead(start, lines.filterNot { it.substringBefore(':').trim().lowercase() in without } + extra)
 
     /**
      * Sin los formatos de compresión que Java no sabe leer (`br`, `zstd`), si la app acepta también uno que sí: el servidor
@@ -80,8 +81,11 @@ internal class HttpHead(val start: String, private val lines: List<String>) {
     }
 }
 
-/** Un body mientras pasa: [bytes] guarda solo el principio y [size] cuenta todo. */
-internal class BodyCopy(private val limit: Int) {
+/**
+ * Un body mientras pasa: [bytes] guarda solo el principio y [size] cuenta todo. [room]: lo que todavía cabe entre todos los
+ * del flow, que se guardan en memoria hasta el final.
+ */
+internal class BodyCopy(private var limit: Int, private val room: AtomicLong = AtomicLong(Long.MAX_VALUE)) {
     private val kept = ByteArrayOutputStream()
 
     @Volatile
@@ -89,13 +93,23 @@ internal class BodyCopy(private val limit: Int) {
         private set
 
     val bytes: ByteArray @Synchronized get() = kept.toByteArray()
-    val truncated: Boolean get() = size > limit
+    val truncated: Boolean @Synchronized get() = size > kept.size()
+
+    /** Una imagen no se escribe en ningún archivo: alcanza con lo justo para saber que no es texto. */
+    @Synchronized
+    fun onlyStart() {
+        limit = START
+    }
 
     @Synchronized
     fun add(buffer: ByteArray, count: Int) {
-        val room = limit - kept.size()
-        if (room > 0) kept.write(buffer, 0, minOf(room, count))
+        val fits = minOf(limit - kept.size(), count).takeIf { it > 0 && room.addAndGet(-it.toLong()) >= 0 }
+        if (fits != null) kept.write(buffer, 0, fits)
         size += count
+    }
+
+    private companion object {
+        const val START = 4 * 1024
     }
 }
 

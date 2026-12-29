@@ -499,20 +499,21 @@ En el segundo caso, el build de debug lleva este archivo, que no agrega dependen
 
 **Qué no se puede leer.** Queda como `Sin leer` en `network.txt`, con su motivo, y en `unread` de `network-summary.json`:
 
-- Una app con certificate pinning, o a la que le falta uno de los pasos de arriba. La primera llamada a cada dominio falla, `testigo` deja de intentarlo con ese dominio en toda la corrida y las siguientes pasan sin leerse. Un cliente que no reintenta puede mostrar ese primer error en pantalla: con pinning, usa un build sin él.
+- Una app con certificate pinning, o a la que le falta uno de los pasos de arriba. La primera llamada a cada dominio falla (o las dos primeras, si la app corta sin decir por qué), `testigo` deja de intentarlo con ese dominio en toda la corrida y las siguientes pasan sin leerse. Un cliente que no reintenta puede mostrar ese primer error en pantalla: con pinning, usa un build sin él.
 - Un build que no acepta certificados del usuario, sin root: no se intenta, para no romper ninguna llamada.
 - Una conexión que solo habla HTTP/2, como gRPC, o que pide un certificado de cliente.
 - Un servidor con un certificado que esta máquina no reconoce, como el de una CA interna. `testigo` siempre valida el del servidor.
+- Un servidor con el que `testigo` no puede abrir una conexión segura, por ejemplo porque solo acepta TLS 1.1. La app se entiende con él directamente.
 
 Y no pasa por el proxy, así que `testigo` no se entera: lo que ignora el proxy del sistema (Flutter por defecto, algunos SDK con sockets propios) y HTTP/3. Los mensajes de un WebSocket tampoco se guardan, solo su apertura.
 
-La app habla HTTP/1.1 con el proxy aunque el servidor ofrezca HTTP/2: los tiempos pueden variar un poco. Si la app acepta respuestas en `br` o `zstd` además de `gzip`, al servidor le llega solo `gzip`, que es lo que `testigo` sabe leer. Un servidor que no existe o no contesta le llega a la app como un error del proxy (`502` al conectar), no como `UnknownHostException`. Y si la app deja de esperar una respuesta, sale como `cancelada por la app` tanto si la canceló como si se le acabó el tiempo: desde afuera se ven igual. Cada body se guarda hasta 250 000 bytes, y si era más largo lo dice.
+La app habla HTTP/1.1 con el proxy aunque el servidor ofrezca HTTP/2: los tiempos pueden variar un poco. Si la app acepta respuestas en `br` o `zstd` además de `gzip`, al servidor le llega solo `gzip`, que es lo que `testigo` sabe leer. Un servidor que no existe o no contesta le llega a la app como un error del proxy (`502` al conectar, o la conexión cerrada si es `http://`), no como `UnknownHostException`. Y si la app deja de esperar una respuesta, sale como `cancelada por la app` tanto si la canceló como si se le acabó el tiempo: desde afuera se ven igual. Cada body se guarda hasta 250 000 bytes, y entre todos los de un flow, hasta 128 MB: si falta algo, lo dice.
 
 **Qué cambia en el dispositivo y en la máquina.**
 
-- El ajuste global `http_proxy` durante cada flow. Al terminar vuelve al valor que tenía. Lo devuelve el propio dispositivo cuando se cierra la conexión con `testigo`, así que también vuelve si la corrida se corta, con `kill -9` o si se desconecta el cable. Si el dispositivo se apaga a mitad de un flow, corre `adb shell settings put global http_proxy :0`.
+- El ajuste global `http_proxy` durante cada flow. Al terminar vuelve al valor que tenía. Lo devuelve el propio dispositivo cuando se cierra la conexión con `testigo`, así que también vuelve si la corrida se corta, con `kill -9` o si se desconecta el cable. Si el dispositivo se apaga a mitad de un flow, corre `adb shell settings put global http_proxy :0`. Si ya usa un proxy que puso un administrador (MDM) u otra app, `testigo` no lo toca y no captura la red.
 - Con adbd como root, el certificado se suma a los del sistema solo durante el flow, en memoria.
-- El certificado y su clave se crean en cada máquina, en `~/.testigo/proxy/`, con permisos solo para tu usuario. La clave nunca sale de ahí: no la compartas, porque con ella se puede leer el tráfico de un dispositivo que confíe en ese certificado. Para empezar de cero, borra la carpeta y vuelve a instalar el nuevo.
+- El certificado y su clave se crean en cada máquina, en `~/.testigo/proxy/`. La clave solo la puede leer tu usuario y nunca sale de ahí: no la compartas, porque con ella se puede leer el tráfico de un dispositivo que confíe en ese certificado. Para empezar de cero, borra la carpeta y vuelve a instalar el nuevo.
 - El proxy solo escucha en `127.0.0.1` y el dispositivo llega por `adb`: no abre nada hacia tu red.
 - Durante el flow, el tráfico del dispositivo sale por tu máquina, con su red y su VPN: la app llega a los backends a los que llegas tú. El `127.0.0.1` de la app sigue siendo el del dispositivo, y a lo que tu máquina escucha solo para sí misma no llega, salvo con `10.0.2.2` en un emulador, como siempre.
 

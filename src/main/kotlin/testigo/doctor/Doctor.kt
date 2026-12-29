@@ -640,7 +640,7 @@ class Doctor(
         }
         if (root) return Check("Proxy", CheckStatus.OK, "adbd corre como root: lee HTTPS de cualquier build")
         val rootHint = if (emulator) " O, en un emulador sin Play Store, ejecuta adb -s ${shellQuote(serial)} root." else ""
-        if (app != null && UserCertificates.accepted(app.artifact.path) == false) {
+        if (app != null && UserCertificates.accepted(app.artifact.path, app.debuggable) == false) {
             return Check(
                 "Proxy",
                 CheckStatus.WARN,

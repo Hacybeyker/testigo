@@ -59,14 +59,16 @@ class ProxyCapture(
             return
         }
         val loopback = DeviceLoopback(adb, serial, runner)
+        val device = DeviceProxy(adb, serial, runner)
+        // El puerto del dispositivo que trae a este proxy daría la vuelta sin fin.
+        val local = { port: Int -> if (port == device.port) throw IOException("127.0.0.1:$port es el proxy de testigo") else loopback.address(port) }
         val proxy = InterceptingProxy(
             authority = session.authority,
-            upstream = Upstream(environment, ::machine, deviceLoopback = loopback::address),
+            upstream = Upstream(environment, ::machine, deviceLoopback = local),
             reads = { host -> if (hosts.isEmpty()) !isGoogle(host) else filter.accepts(host) },
             sealed = Unread.BUILD.takeIf { session.sealed },
             memory = session.memory,
         )
-        val device = DeviceProxy(adb, serial, runner)
         try {
             proxy.start()
             device.start(proxy.port, session.authority.takeIf { session.root })
@@ -92,6 +94,7 @@ class ProxyCapture(
             sleep(SETTLE_STEP_MS)
             waited += SETTLE_STEP_MS
         }
+        val lost = LOST.takeIf { device.lost }
         val left = device.stop()
         proxy.close()
         loopback.close()
@@ -104,7 +107,7 @@ class ProxyCapture(
             val raw = dir.resolve(RawEvidence.DIR).createDirectories()
             raw.resolve("network.har").writeText(Json.write(Har.build(calls, BuildInfo.VERSION)))
         }
-        val notes = listOfNotNull(left, unreadNote(proxy.unread.keys, redactor), NOTHING.takeIf { calls.isEmpty() && unread.isEmpty() })
+        val notes = listOfNotNull(lost, left, unreadNote(proxy.unread.keys, redactor), NOTHING.takeIf { lost == null && calls.isEmpty() && unread.isEmpty() })
         return files.write(dir, calls, redactor, NetworkSource.PROXY, ClockOffset.NONE, notes.joinToString("; ").ifEmpty { null }, unread)
     }
 
@@ -125,6 +128,7 @@ class ProxyCapture(
         private const val SETTLE_STEP_MS = 100L
         private const val MAX_HOSTS = 3
         private val MACHINE = setOf("10.0.2.2", "10.0.3.2")
+        private const val LOST = "adb perdió la conexión con el dispositivo durante el flow: desde ahí, las llamadas no pasaron por el proxy y no están"
         private const val NOTHING = "ninguna llamada pasó por el proxy: o la app no llamó a nada, o no usa el proxy del sistema, como Flutter por defecto"
 
         /** Lo que el propio Android y Play Services llaman todo el tiempo. Para leer uno, escríbelo en `network.hosts`. */

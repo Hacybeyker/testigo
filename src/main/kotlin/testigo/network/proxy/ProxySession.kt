@@ -18,10 +18,14 @@ internal class ProxyMemory {
     private val rejections = ConcurrentHashMap<String, Int>()
 
     /**
-     * Anota un rechazo de [host]. true si ya no hay que intentarlo: al primero, si nunca se leyó. Si se leyó antes, al tercero:
-     * uno suelto es la app cancelando una llamada; varios, otro cliente de la misma app que no acepta el certificado.
+     * Anota un rechazo de [host]. true si ya no hay que intentarlo: al primero, si la app llegó a mirar el certificado
+     * ([looked]). Si cortó sin decir nada, al segundo: uno suelto es la app que se cierra o cancela la llamada. Y si el dominio
+     * ya se leyó, al tercero: ahí es otro cliente de la misma app que no acepta el certificado.
      */
-    fun rejected(host: String): Boolean = rejections.merge(host, 1, Int::plus)!! >= if (host in read) 3 else 1
+    fun rejected(host: String, looked: Boolean): Boolean {
+        val limit = if (host in read) 3 else if (looked) 1 else 2
+        return rejections.merge(host, 1, Int::plus)!! >= limit
+    }
 }
 
 /** Lo que decide cómo se puede leer su HTTPS y cuánto se mira. */
@@ -73,7 +77,7 @@ class ProxySession private constructor(
             val device = runCatching { ProxyDevice.of(adb, serial) }.getOrDefault(ProxyDevice(root = false, emulator = serial.startsWith("emulator-")))
             val (root, emulator) = device
             // Antes de Android 7, todas las apps aceptan los certificados del usuario.
-            val accepts = (sdk != null && sdk < 24) || UserCertificates.accepted(app.artifact.path) != false
+            val accepts = (sdk != null && sdk < 24) || UserCertificates.accepted(app.artifact.path, app.debuggable) != false
             val installed = dir.resolve(INSTALLED)
             val installation = "$serial ${authority.androidName}"
             val warnings = buildList {

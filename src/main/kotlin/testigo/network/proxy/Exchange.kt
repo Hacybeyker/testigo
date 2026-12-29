@@ -13,6 +13,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
 import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
@@ -25,9 +26,10 @@ internal class Exchange(
     val url: String,
     val host: String,
     val requestHeaders: List<Header> = emptyList(),
+    room: AtomicLong = AtomicLong(Long.MAX_VALUE),
 ) {
-    val requestBody = BodyCopy(MAX_BODY)
-    val responseBody = BodyCopy(MAX_BODY)
+    val requestBody = BodyCopy(MAX_BODY, room)
+    val responseBody = BodyCopy(MAX_BODY, room)
 
     @Volatile var response: HttpHead? = null
     @Volatile var endedAt: Long? = null
@@ -90,7 +92,7 @@ internal class Exchange(
         companion object {
             fun of(body: BodyCopy, headers: List<Header>): Text {
                 val raw = body.bytes
-                if (raw.isEmpty()) return Text(null, binary = false)
+                if (raw.isEmpty()) return Text(null, binary = false, body.size.takeIf { it > 0 }?.let { BodyGap.cut("testigo", 0, it) })
                 val encoding = headers.firstOrNull { it.name.equals("Content-Encoding", ignoreCase = true) }?.value?.trim()?.lowercase()
                 val plain = when (encoding) {
                     null, "", "identity" -> raw
@@ -105,7 +107,8 @@ internal class Exchange(
                     ?: ReadableBody.multipart(String(plain, Charsets.ISO_8859_1), type) { decode(it.toByteArray(Charsets.ISO_8859_1), charset, cut = false) }
                     ?: return Text(null, binary = true)
                 val total = body.size.takeIf { plain === raw }
-                return if (cut) Text(text.take(MAX_BODY), binary = false, BodyGap.cut("testigo", MAX_BODY.toLong(), total)) else Text(text, binary = false)
+                val stored = if (plain === raw) raw.size else minOf(plain.size, MAX_BODY)
+                return if (cut) Text(text.take(MAX_BODY), binary = false, BodyGap.cut("testigo", stored.toLong(), total)) else Text(text, binary = false)
             }
 
             /** Lo que se pueda sacar: un body cortado termina a la mitad de su compresión. */

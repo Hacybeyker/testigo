@@ -14,6 +14,7 @@ import testigo.artifact.ArtifactFormat
 import testigo.artifact.ArtifactInfo
 import testigo.artifact.UserCertificates
 import testigo.config.NetworkFormat
+import testigo.process.Cleanup
 import testigo.process.CommandResult
 import testigo.process.CommandRunner
 import testigo.redact.RedactRules
@@ -57,15 +58,23 @@ class ProxyCaptureTest {
         program(
             "settings",
             """
+            [ -f '${tmp.resolve("sin-permiso")}' ] && [ "$1" = put ] && { echo 'java.lang.SecurityException: Permission denial: writing to settings requires WRITE_SECURE_SETTINGS'; exit 0; }
             case "$1 $3" in
               "put http_proxy") if [ "$4" = :0 ]; then rm -f '$setting'; else printf '%s' "$4" > '$setting'; fi ;;
               "delete http_proxy") rm -f '$setting' ;;
               "get http_proxy") if [ -f '$setting' ]; then cat '$setting'; echo; else echo null; fi ;;
+              "get global_http_proxy_host") cat '${tmp.resolve("global")}' 2>/dev/null || echo null ;;
+              get*) echo null ;;
             esac
             """.trimIndent(),
         )
-        program("adb", "shift 3\nPATH='$bin':/usr/bin:/bin exec sh -c \"$*\"") // adb -s <serial> shell <script>
+        // Con root: lo que se monta y se desmonta queda anotado, y las carpetas del sistema son otras.
+        for (name in listOf("mount", "umount", "chcon", "nsenter")) program(name, "echo $name \"$@\" >> '$mounts'")
+        program("pidof", "echo 77")
+        program("adb", "shift 3\nPATH='$bin':/usr/bin:/bin exec sh -c \"$(printf '%s' \"$*\" | sed 's#/system/etc#$tmp/system#g; s#/apex/#$tmp/apex/#g; s#/data/local/tmp#$tmp#g; s#/system/bin/##g')\"") // adb -s <serial> shell <script>
     }
+
+    private val mounts get() = tmp.resolve("montajes")
 
     private val runner = CommandRunner { command: List<String>, _: Duration ->
         val args = command.drop(3)
@@ -79,10 +88,10 @@ class ProxyCaptureTest {
         }
     }
 
-    private fun app(vararg entries: Pair<String, ByteArray>): ArtifactInfo {
+    private fun app(vararg entries: Pair<String, ByteArray>, debuggable: Boolean = true): ArtifactInfo {
         val apk = tmp.resolve("app.apk")
         ZipOutputStream(apk.outputStream()).use { zip -> entries.forEach { (name, bytes) -> zip.putNextEntry(ZipEntry(name)); zip.write(bytes); zip.closeEntry() } }
-        return ArtifactInfo(Artifact(apk, ArtifactFormat.APK), "com.example.app", 1, "1", debuggable = true, sha256 = "a")
+        return ArtifactInfo(Artifact(apk, ArtifactFormat.APK), "com.example.app", 1, "1", debuggable = debuggable, sha256 = "a")
     }
 
     private val trusting = "network-security-config certificates \u0004user".toByteArray()
@@ -226,8 +235,142 @@ class ProxyCaptureTest {
         assertTrue(UserCertificates.trusts(trusting))
         assertTrue(UserCertificates.trusts(utf16("network-security-config", "certificates", "user")))
         assertTrue(!UserCertificates.trusts("network-security-config certificates \u0009user-name".toByteArray()))
-        assertEquals(false, UserCertificates.accepted(app("res/a.xml" to "layout".toByteArray(), "assets/b.xml" to trusting).artifact.path))
-        assertNull(UserCertificates.accepted(tmp.resolve("http_proxy").also { it.writeText("no es un zip") }))
+        assertEquals(false, UserCertificates.accepted(app("res/a.xml" to "layout".toByteArray(), "assets/b.xml" to trusting).artifact.path, debuggable = true))
+        assertNull(UserCertificates.accepted(tmp.resolve("http_proxy").also { it.writeText("no es un zip") }, debuggable = true))
+    }
+
+    @Test
+    fun `Android no mira debug-overrides en un build que no es debuggable`() {
+        val overrides = "network-security-config debug-overrides certificates \u0004user".toByteArray()
+        assertTrue(!session(app = app("res/a.xml" to overrides)).sealed)
+        assertTrue(session(app = app("res/a.xml" to overrides, debuggable = false)).sealed)
+        assertTrue(!session(app = app("res/a.xml" to trusting, debuggable = false)).sealed, "un release que los acepta siempre")
+    }
+
+    private val authorities get() = tmp.resolve("system/security/cacerts")
+
+    @Test
+    fun `con root suma su autoridad a las del sistema solo durante el flow, y a cada proceso que abre apps`() {
+        uid = "0"
+        authorities.createDirectories().resolve("abc.0").writeText("de fabrica")
+        tmp.resolve("apex/com.android.conscrypt/cacerts").createDirectories().resolve("abc.0").writeText("de fabrica")
+        val session = session(app = app())
+        val capture = capture(session)
+        capture.start()
+
+        val added = authorities.resolve("${session.authority.androidName}.0").readText()
+        assertEquals(session.authority.pem, added)
+        assertEquals("de fabrica", authorities.resolve("abc.0").readText(), "las demás siguen")
+        assertTrue(!mounts.readText().contains("umount"), mounts.readText())
+        capture.finish(tmp.resolve("f").createDirectories(), Redactor.NONE)
+
+        val done = mounts.readText().lines().filter { "mount" in it }
+        assertEquals(
+            listOf(
+                "mount -t tmpfs tmpfs $authorities",
+                "nsenter --mount=/proc/77/ns/mnt -- mount --bind $authorities $tmp/apex/com.android.conscrypt/cacerts",
+                "nsenter --mount=/proc/77/ns/mnt -- umount $tmp/apex/com.android.conscrypt/cacerts",
+                "umount $authorities",
+            ),
+            done,
+        )
+    }
+
+    @Test
+    fun `sin permiso para cambiar el proxy lo dice enseguida, y no deja nada montado`() {
+        tmp.resolve("sin-permiso").writeText("")
+        uid = "0"
+        authorities.createDirectories().resolve("abc.0").writeText("de fabrica")
+        val started = System.nanoTime()
+        val capture = capture(session())
+        capture.start()
+
+        assertTrue(System.nanoTime() - started < 8_000_000_000, "sin esperar a que se acabe el tiempo")
+        val note = capture.finish(tmp, Redactor.NONE).note!!
+        assertTrue("el dispositivo no dejó cambiar su proxy: java.lang.SecurityException" in note && "Xiaomi" in note, note)
+        assertTrue("umount $authorities" in mounts.readText().lines())
+        assertTrue(listOf("reverse", "--remove") in commands.map { it.take(2) })
+    }
+
+    @Test
+    fun `no toca el proxy de un administrador, ni empieza si no sabe cual habia`() {
+        tmp.resolve("global").writeText("proxy.example.com\n")
+        val managed = capture(session())
+        managed.start()
+        assertTrue(!setting.exists())
+        assertTrue("ya usa otro proxy (proxy.example.com)" in managed.finish(tmp, Redactor.NONE).note!!)
+
+        tmp.resolve("global").writeText("\n") // lo que queda después de un `:0`
+        setting.writeText("192.168.1.5:8888")
+        val deaf = CommandRunner { command, timeout -> if (command.last() == DeviceProxy.CURRENT) CommandResult(1, "", "error: device offline") else runner.run(command, timeout) }
+        val error = assertThrows(TestigoException::class.java) { DeviceProxy(adb, "emulator-5554", deaf).start(4321, null) }
+        assertTrue("no se pudo leer el proxy que tiene el dispositivo" in error.message!!, error.message)
+        assertEquals("192.168.1.5:8888", setting.readText())
+    }
+
+    /** Un Android que no le avisa al script que su entrada se cerró: el proxy se queda puesto. */
+    private fun forgetful(runner: CommandRunner) = DeviceProxy(adb, "emulator-5554", runner) {
+        setting.writeText("127.0.0.1:4321")
+        ProcessBuilder("sh", "-c", "echo ${DeviceProxy.READY}; cat >/dev/null").start()
+    }
+
+    @Test
+    fun `si el dispositivo no devuelve el proxy solo, lo devuelve testigo, y si no puede dice como`() {
+        setting.writeText("192.168.1.5:8888")
+        forgetful(runner).also { it.start(4321, null) }.let { assertNull(it.stop()) }
+        assertEquals("192.168.1.5:8888", setting.readText())
+
+        var offline = false
+        val cut = forgetful { command, timeout -> if (offline) CommandResult(1, "", "error: device offline") else runner.run(command, timeout) }
+        cut.start(4321, null)
+        offline = true
+        val note = cut.stop()!!
+        assertTrue("no se pudo comprobar" in note && note.endsWith("settings put global http_proxy 192.168.1.5:8888"), note)
+    }
+
+    @Test
+    fun `si la corrida se corta quedan como estaban el proxy y el puerto`() {
+        Cleanup.runAll()
+        capture(session()).start()
+        assertTrue(setting.exists())
+        Cleanup.runAll()
+
+        assertTrue(!setting.exists())
+        assertEquals(1, commands.count { it.take(2) == listOf("reverse", "--remove") })
+    }
+
+    @Test
+    fun `si adb se corta durante el flow, lo dice`() {
+        var watcher: Process? = null
+        val device = DeviceProxy(adb, "emulator-5554", runner) { command -> ProcessBuilder(command).start().also { watcher = it } }
+        device.start(4321, null)
+        assertTrue(!device.lost)
+        watcher!!.destroy()
+        watcher!!.waitFor()
+        assertTrue(device.lost)
+        Cleanup.closing = true
+        try {
+            assertTrue(!device.lost, "con Ctrl+C, la señal también cierra adb")
+        } finally {
+            Cleanup.closing = false
+        }
+        device.stop()
+    }
+
+    @Test
+    fun `solo se leen los dominios de network hosts, y el puerto del dispositivo que trae al proxy no da vueltas`() {
+        val port = server("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        val capture = capture(session(hosts = listOf("127.0.0.1")), hosts = listOf("127.0.0.1"))
+        capture.start()
+        request("http://10.0.2.2:$port/ajeno")
+        request("http://127.0.0.1:$port/propio")
+        val own = setting.readText().substringAfter(':')
+        request("http://127.0.0.1:$own/vuelta")
+        capture.finish(tmp.resolve("f").createDirectories(), Redactor.NONE)
+
+        val text = tmp.resolve("f/network.txt").readText()
+        assertTrue("/propio" in text && "/ajeno" !in text, text)
+        assertTrue("127.0.0.1:$own es el proxy de testigo" in text, text)
     }
 
     @Test

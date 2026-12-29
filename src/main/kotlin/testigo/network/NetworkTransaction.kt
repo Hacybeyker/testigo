@@ -70,6 +70,8 @@ data class NetworkTransaction(
      * resumen) sale de aquí. Los bodies binarios no se escriben, así que se descartan.
      */
     fun redacted(redactor: Redactor): NetworkTransaction = copy(
+        // Uno de verdad no puede ser un dato. Lo que mande un cliente mal hecho, sí.
+        method = method?.let { if (METHOD.matches(it)) it else redactor.text(it) },
         url = url?.let(redactor::url),
         host = host?.let(redactor::text),
         path = path?.let(redactor::url),
@@ -88,6 +90,8 @@ data class NetworkTransaction(
     companion object {
         /** El error que anota el proxy cuando el que se va es la app. */
         internal const val APP_LEFT = "java.io.IOException: la app cerró la conexión antes de terminar"
+
+        private val METHOD = Regex("GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CONNECT|TRACE")
 
         /** `Call.cancel()` de OkHttp, según dónde sorprenda a la llamada. Un servidor que corta da otros mensajes. */
         private val CANCELLED = Regex("^java\\.(?:io\\.IOException: Canceled|net\\.SocketException: Socket (?:is )?closed)|^" + Regex.escape(APP_LEFT))

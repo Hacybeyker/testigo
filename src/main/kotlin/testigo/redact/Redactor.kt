@@ -286,6 +286,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
             "imagen: no se incluye en el HAR", "disk", "sin hora propia: lleva la de la llamada anterior", "errores de GraphQL",
             "la app no aceptó el certificado de testigo", "la app habla solo HTTP/2, como gRPC",
             "el servidor tiene un certificado que esta máquina no reconoce", "el servidor pide un certificado de cliente",
+            "testigo no pudo abrir una conexión segura con el servidor",
             "no es HTTP", "el build no acepta certificados instalados por el usuario",
         )
 

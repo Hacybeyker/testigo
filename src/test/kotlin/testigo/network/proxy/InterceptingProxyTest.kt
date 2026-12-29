@@ -96,14 +96,49 @@ class InterceptingProxyTest {
         environment: Map<String, String> = emptyMap(),
         sealed: Unread? = null,
         rejectionMs: Long = 3_000,
+        memory: ProxyMemory = ProxyMemory(),
     ): InterceptingProxy {
         val upstream = Upstream(environment, { host, _ -> if (host.endsWith(".test")) InetSocketAddress(InetAddress.getLoopbackAddress(), backend) else null }, trust)
-        return InterceptingProxy(testigo, upstream, reads, sealed, rejectionMs = rejectionMs).also { it.start(); open.add(it) }
+        return InterceptingProxy(testigo, upstream, reads, sealed, rejectionMs = rejectionMs, memory = memory).also { it.start(); open.add(it) }
     }
 
     private fun client(proxy: InterceptingProxy, vararg trusted: CertificateAuthority = arrayOf(testigo)): HttpClient =
         HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).proxy(ProxySelector.of(InetSocketAddress("127.0.0.1", proxy.port)))
             .sslContext(SSLContext.getInstance("TLS").apply { init(null, trust(*trusted), null) }).build()
+
+    /** Un servidor sin HTTP propio: [handle] recibe cada conexión. */
+    private fun raw(tls: Boolean = false, certificate: String = "api.test", alpn: String? = null, handle: (Socket) -> Unit): Int {
+        val loopback = InetAddress.getLoopbackAddress()
+        val server = if (tls) public.contextFor(certificate).serverSocketFactory.createServerSocket(0, 50, loopback) else ServerSocket(0, 50, loopback)
+        open.add(server)
+        thread(isDaemon = true) {
+            while (true) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                if (alpn != null && socket is SSLSocket) socket.sslParameters = socket.sslParameters.apply { applicationProtocols = arrayOf(alpn) }
+                thread(isDaemon = true) { runCatching { socket.use(handle) } }
+            }
+        }
+        return server.localPort
+    }
+
+    private fun Socket.reply(text: String) = getOutputStream().run { write(text.toByteArray()); flush() }
+
+    /** Un request escrito a mano, como lo mandaría una app por el proxy del dispositivo. */
+    private fun InterceptingProxy.connect(text: String): Socket = Socket().also { open.add(it); it.receiveBufferSize = 4096; it.connect(InetSocketAddress("127.0.0.1", port)); it.reply(text) }
+
+    /** La app dentro de un túnel, con el TLS ya abierto. */
+    private fun InterceptingProxy.tunnel(vararg protocols: String = arrayOf("http/1.1"), trusted: CertificateAuthority = testigo): Pair<Socket, SSLSocket> {
+        val socket = connect("CONNECT api.test:443 HTTP/1.1\r\nHost: api.test:443\r\n\r\n")
+        HttpHead.read(socket.getInputStream())
+        val secure = SSLContext.getInstance("TLS").apply { init(null, trust(trusted), null) }.socketFactory.createSocket(socket, "api.test", 443, true) as SSLSocket
+        secure.sslParameters = secure.sslParameters.apply { applicationProtocols = arrayOf(*protocols) }
+        secure.startHandshake()
+        return socket to secure
+    }
+
+    private fun eventually(condition: () -> Boolean) {
+        repeat(300) { if (condition()) return else Thread.sleep(10) }
+    }
 
     private fun HttpClient.get(url: String): HttpResponse<String> = send(HttpRequest.newBuilder(URI(url)).build(), HttpResponse.BodyHandlers.ofString())
 
@@ -241,11 +276,12 @@ class InterceptingProxyTest {
 
     @Test
     fun `si la app no acepta el certificado, falla solo la primera vez y despues pasa sin leerse`() {
-        val proxy = proxy(backend { it.answer(200, "ok") })
-        val app = client(proxy, public) // no confía en testigo
+        val memory = ProxyMemory()
+        val proxy = proxy(backend { it.answer(200, "ok") }, memory = memory)
 
-        assertThrows(IOException::class.java) { app.get("https://api.test/uno") }
-        assertEquals("ok", app.get("https://api.test/dos").body())
+        assertThrows(IOException::class.java) { proxy.tunnel(trusted = public) } // no confía en testigo
+        eventually { memory.opaque.isNotEmpty() }
+        assertEquals("ok", client(proxy, public).get("https://api.test/dos").body())
 
         assertTrue(proxy.exchanges.isEmpty())
         assertEquals(setOf("api.test" to Unread.REJECTED), proxy.unread.keys)
@@ -441,6 +477,211 @@ class InterceptingProxyTest {
             }
             assertEquals(101, sockets.calls(1).single().responseCode)
         }
+    }
+
+    @Test
+    fun `una URL dentro de la query no cambia a donde va la llamada`() {
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val urls = listOf("/oauth/authorize?redirect_uri=https://app.example.com/callback&state=9", "/img?src=http://cdn.example.com", "/a?b=1")
+        for (tls in listOf(true, false)) {
+            asked.clear()
+            val proxy = proxy(backend(tls) { asked += it.requestURI.toString(); it.answer(200, "ok") })
+            val base = "${if (tls) "https" else "http"}://api.test"
+            urls.forEach { assertEquals(200, client(proxy).get(base + it).statusCode()) }
+
+            assertEquals(urls, asked.toList(), "tls=$tls")
+            assertEquals(urls.map { base + it }, proxy.calls(3).map { it.url })
+        }
+    }
+
+    @Test
+    fun `cierra enseguida aunque la app haya dejado una respuesta a medio leer`() {
+        val port = raw(tls = true) { socket ->
+            HttpHead.read(socket.getInputStream())
+            socket.reply("HTTP/1.1 200 OK\r\nContent-Length: 999999999\r\n\r\n")
+            while (true) socket.getOutputStream().write(ByteArray(64 * 1024))
+        }
+        // El orden en que se cierran las conexiones cambia de un proxy a otro.
+        val proxies = List(8) { proxy(port).also { it.tunnel().second.reply("GET /video HTTP/1.1\r\nHost: api.test\r\n\r\n") } }
+        // Hasta que no cabe nada más en el camino, y cada hilo se queda escribiéndole a la app.
+        fun sizes() = proxies.map { it.exchanges.firstOrNull()?.responseBody?.size ?: 0 }
+        var before = listOf<Long>()
+        while (sizes().let { it != before || 0L in it }) { before = sizes(); Thread.sleep(1_500) }
+
+        val closers = proxies.map { proxy -> thread(isDaemon = true) { proxy.close() } }
+        Thread.sleep(1_500) // sin bloqueo son milisegundos; con él, más de dos segundos
+        assertEquals(0, closers.count { it.isAlive })
+    }
+
+    @Test
+    fun `un request al propio proxy no da vueltas`() {
+        lateinit var proxy: InterceptingProxy
+        proxy = InterceptingProxy(testigo, Upstream(emptyMap(), { _, port -> InetSocketAddress(InetAddress.getLoopbackAddress(), port) }), { true }).also { it.start(); open.add(it) }
+
+        assertNull(HttpHead.read(proxy.connect("GET http://10.0.2.2:${proxy.port}/ HTTP/1.1\r\nHost: x\r\n\r\n").getInputStream()))
+        assertEquals("HTTP/1.1 502 Bad Gateway", HttpHead.read(proxy.connect("CONNECT 10.0.2.2:${proxy.port} HTTP/1.1\r\n\r\n").getInputStream())!!.start)
+        assertEquals(listOf("java.io.IOException: 10.0.2.2:${proxy.port} es el proxy de testigo"), proxy.calls(2).map { it.error }.distinct())
+    }
+
+    @Test
+    fun `solo escucha en esta maquina`() = assertTrue(proxy(1).address.isLoopbackAddress)
+
+    @Test
+    fun `un servidor con el certificado de otro nombre lo ve la app, no testigo`() {
+        val proxy = proxy(raw(tls = true, certificate = "otro.test") { it.getInputStream().read() })
+
+        assertThrows(IOException::class.java) { proxy.tunnel(trusted = public).second.session.let { client(proxy, public).get("https://api.test/") } }
+        eventually { proxy.unread.isNotEmpty() }
+        assertEquals(setOf("api.test" to Unread.SERVER), proxy.unread.keys)
+        assertTrue(proxy.exchanges.isEmpty())
+    }
+
+    @Test
+    fun `si el TLS con el servidor falla por otra cosa, la app se entiende con el y queda dicho`() {
+        val proxy = proxy(raw(tls = true, alpn = "h2") { (it as SSLSocket).startHandshake(); it.getInputStream().read() })
+
+        assertEquals("h2", proxy.tunnel("h2", "http/1.1", trusted = public).second.applicationProtocol)
+        assertEquals(mapOf(("api.test" to Unread.TLS) to 1L), proxy.unread)
+    }
+
+    @Test
+    fun `lo que un servidor no deja leer se recuerda, y no se vuelve a intentar`() {
+        val memory = ProxyMemory()
+        val port = backend { it.answer(200, "ok") }
+        val upstream = Upstream(emptyMap(), { _, _ -> InetSocketAddress(InetAddress.getLoopbackAddress(), port) }, trust(testigo))
+        val proxy = InterceptingProxy(testigo, upstream, { true }, memory = memory).also { it.start(); open.add(it) }
+        client(proxy, public).get("https://api.test/")
+
+        assertEquals(mapOf("api.test" to Unread.SERVER), memory.opaque.toMap())
+    }
+
+    @Test
+    fun `una app que se cierra al empezar no deja el dominio sin leer, y una que mira el certificado y se va, si`() {
+        val proxy = proxy(backend { it.answer(200, "ok") })
+        val hello = java.util.HexFormat.of().parseHex("1603010005010000010303") // un ClientHello cortado
+        proxy.connect("CONNECT api.test:443 HTTP/1.1\r\n\r\n").use { HttpHead.read(it.getInputStream()); it.getOutputStream().write(hello); Thread.sleep(100) }
+        assertEquals("ok", client(proxy).get("https://api.test/").body())
+        assertTrue(proxy.unread.isEmpty(), proxy.unread.toString())
+
+        val memory = ProxyMemory()
+        assertEquals(listOf(false, true), List(2) { memory.rejected("a", looked = false) })
+        assertTrue(memory.rejected("b", looked = true))
+        memory.read += "c"
+        assertEquals(listOf(false, false, true), List(3) { memory.rejected("c", looked = true) })
+    }
+
+    @Test
+    fun `una respuesta antes de leer todo el body, como un 413, le llega a la app`() {
+        val port = raw { socket ->
+            HttpHead.read(socket.getInputStream())
+            socket.reply("HTTP/1.1 413 Payload Too Large\r\nContent-Length: 5\r\nConnection: close\r\n\r\nmucho")
+            socket.shutdownOutput()
+            Thread.sleep(100)
+        }
+        val proxy = proxy(port)
+        val app = proxy.connect("POST http://api.test/foto HTTP/1.1\r\nHost: api.test\r\nContent-Length: 20000000\r\n\r\n")
+        repeat(20_000_000 / 65_536) { app.getOutputStream().write(ByteArray(65_536)) }
+
+        assertEquals("HTTP/1.1 413 Payload Too Large", HttpHead.read(app.getInputStream())!!.start)
+        val call = proxy.calls(1).single()
+        assertEquals(listOf(413, "mucho", null), listOf(call.responseCode, call.responseBody, call.error))
+    }
+
+    @Test
+    fun `un WebSocket que se corta no es una respuesta incompleta`() {
+        val port = raw { socket ->
+            HttpHead.read(socket.getInputStream())
+            socket.reply("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+            while (true) { socket.getOutputStream().write(ByteArray(100)); Thread.sleep(5) }
+        }
+        val proxy = proxy(port)
+        val app = proxy.connect("GET http://api.test/chat HTTP/1.1\r\nHost: api.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+        HttpHead.read(app.getInputStream())
+        val opened = proxy.calls(1).single().durationMs
+        app.setSoLinger(true, 0)
+        app.close()
+        Thread.sleep(200)
+
+        val call = proxy.exchanges.single().toTransaction()
+        assertEquals(listOf(101, false, false, opened), listOf(call.responseCode, call.incomplete, call.failed, call.durationMs))
+    }
+
+    @Test
+    fun `una subida que la app deja a medias es una cancelada, con largo o por partes`() {
+        val proxy = proxy(raw { it.getInputStream().readAllBytes() })
+        for (body in listOf("Transfer-Encoding: chunked\r\n\r\n5\r\nhola,\r\n", "Transfer-Encoding: chunked\r\n\r\n5\r\nho", "Content-Length: 100\r\n\r\nhola,")) {
+            proxy.connect("POST http://api.test/subir HTTP/1.1\r\nHost: api.test\r\n$body").use { Thread.sleep(50) }
+        }
+
+        assertEquals(listOf(true, true, true), proxy.calls(3).map { it.cancelled && !it.failed })
+    }
+
+    @Test
+    fun `un puerto que no existe y unos headers sin fin no llegan a ningun lado`() {
+        val reached = CountDownLatch(1)
+        val proxy = proxy(raw { reached.countDown() })
+        assertNull(HttpHead.read(proxy.connect("GET http://api.test:99999/x HTTP/1.1\r\n\r\n").getInputStream()))
+        assertEquals("HTTP/1.1 502 Bad Gateway", HttpHead.read(proxy.connect("CONNECT api.test:99999 HTTP/1.1\r\n\r\n").getInputStream())!!.start)
+        assertEquals(listOf(true, true), proxy.calls(2).map { it.error == "java.io.IOException: 99999 no es un puerto" })
+
+        runCatching { proxy.connect("GET http://api.test/ HTTP/1.1\r\nX: " + "a".repeat(600 * 1024) + "\r\n\r\n").getInputStream().read() }
+        assertEquals(1L, reached.count)
+        assertEquals(2, proxy.exchanges.size)
+    }
+
+    @Test
+    fun `si el servidor cerro la conexion entre dos llamadas, abre otra`() {
+        val connections = java.util.concurrent.atomic.AtomicInteger()
+        val proxy = proxy(raw { connections.incrementAndGet(); HttpHead.read(it.getInputStream()); it.reply("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok") })
+        val app = proxy.connect("GET http://api.test/1 HTTP/1.1\r\nHost: api.test\r\n\r\n")
+        repeat(2) {
+            if (it == 1) { Thread.sleep(100); app.reply("GET http://api.test/2 HTTP/1.1\r\nHost: api.test\r\n\r\n") }
+            assertEquals("HTTP/1.1 200 OK", HttpHead.read(app.getInputStream())!!.start)
+            assertEquals("ok", app.getInputStream().readNBytes(2).decodeToString())
+        }
+
+        assertEquals(2, connections.get())
+        assertEquals(listOf(200, 200), proxy.calls(2).map { it.responseCode })
+    }
+
+    @Test
+    fun `con largo y por partes a la vez, mandan las partes`() {
+        val proxy = proxy(raw { HttpHead.read(it.getInputStream()); it.reply("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nhola\r\n0\r\n\r\n") })
+        val app = proxy.connect("GET http://api.test/ HTTP/1.1\r\nHost: api.test\r\nConnection: close\r\n\r\n")
+
+        assertTrue(app.getInputStream().readAllBytes().decodeToString().endsWith("4\r\nhola\r\n0\r\n\r\n"))
+        assertEquals("hola", proxy.calls(1).single().responseBody)
+    }
+
+    @Test
+    fun `el proxy de la red recibe el usuario y la clave, en HTTPS y en HTTP`() {
+        val seen = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val port = raw { socket ->
+            HttpHead.read(socket.getInputStream())?.let { seen += it.start + " · " + it.value("Proxy-Authorization") }
+            socket.reply("HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        }
+        val environment = listOf("HTTP_PROXY", "HTTPS_PROXY").associateWith { "http://ana:clave@127.0.0.1:$port" }
+        val upstream = Upstream(environment, trust = trust(public), resolve = { throw java.net.UnknownHostException(it) })
+        val proxy = InterceptingProxy(testigo, upstream, { true }).also { it.start(); open.add(it) }
+        for (request in listOf("GET http://api.test/x HTTP/1.1\r\nHost: api.test\r\nProxy-Authorization: Basic otra\r\n\r\n", "CONNECT api.test:443 HTTP/1.1\r\n\r\n")) {
+            HttpHead.read(proxy.connect(request).getInputStream())
+        }
+
+        assertEquals(listOf("GET http://api.test/x HTTP/1.1 · Basic YW5hOmNsYXZl", "CONNECT api.test:443 HTTP/1.1 · Basic YW5hOmNsYXZl"), seen.toList())
+        assertTrue(proxy.exchanges.none { call -> call.requestHeaders.any { it.name == "Proxy-Authorization" } }, "la clave no llega a la evidencia")
+    }
+
+    @Test
+    fun `los bodies tienen un tope entre todos, y de una imagen se guarda solo el principio`() {
+        val room = java.util.concurrent.atomic.AtomicLong(10)
+        val first = BodyCopy(100, room).apply { add(ByteArray(8), 8) }
+        val second = BodyCopy(100, room).apply { add(ByteArray(8), 8); add(ByteArray(1), 1) }
+        assertEquals(listOf(8, false, 0, true, 9L), listOf(first.bytes.size, first.truncated, second.bytes.size, second.truncated, second.size))
+
+        val proxy = proxy(backend(tls = false) { it.answer(200, ByteArray(200_000) { -1 }, "Content-Type" to "image/png") })
+        client(proxy).get("http://api.test/a.png")
+        proxy.calls(1)
+        assertEquals(listOf<Any>(4096, 200_000L), proxy.exchanges.single().responseBody.let { listOf(it.bytes.size, it.size) })
     }
 
     @Test

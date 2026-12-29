@@ -26,6 +26,17 @@ class CertificateAuthorityTest {
     lateinit var tmp: Path
 
     @Test
+    fun `una clave que no es la del certificado no sirve, y se crea otra autoridad`() {
+        val (one, two) = listOf("uno", "dos").map { name -> tmp.resolve(name).also { CertificateAuthority.load(it) } }
+        java.nio.file.Files.copy(two.resolve("testigo-ca.key"), one.resolve("testigo-ca.key"), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        assertEquals(null, CertificateAuthority.existing(one))
+
+        val fresh = CertificateAuthority.load(one)
+        fresh.leaf("api.test").verify(fresh.certificate.publicKey)
+        assertEquals(fresh.certificate, CertificateAuthority.existing(one)!!.certificate)
+    }
+
+    @Test
     fun `se crea una vez por maquina, y la clave solo la lee su dueño`() {
         val first = CertificateAuthority.load(tmp.resolve("proxy"))
         val again = CertificateAuthority.load(tmp.resolve("proxy"))

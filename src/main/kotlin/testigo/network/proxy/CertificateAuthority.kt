@@ -5,6 +5,7 @@ import testigo.util.reason
 import java.io.IOException
 import java.math.BigInteger
 import java.net.InetAddress
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -81,6 +82,8 @@ class CertificateAuthority private constructor(val certificate: X509Certificate,
     companion object {
         const val CERTIFICATE_FILE = "testigo-ca.crt"
         private const val KEY_FILE = "testigo-ca.key"
+        private const val LOCK_FILE = "testigo-ca.lock"
+        private const val SIGNATURE = "SHA256withECDSA"
         private const val SIGNATURE_OID = "1.2.840.10045.4.3.2"
         private val IP = Regex("""\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F:]*:[0-9a-fA-F:.]*""")
         private val CA_LIFE = Duration.ofDays(3650)
@@ -92,10 +95,19 @@ class CertificateAuthority private constructor(val certificate: X509Certificate,
         private val CLOCK_MARGIN = Duration.ofDays(2)
 
         /** La de esta máquina; si no hay, o le queda menos de un mes, crea una. */
-        fun load(dir: Path, now: Instant = Instant.now()): CertificateAuthority = try {
-            read(dir)?.takeIf { it.certificate.notAfter.toInstant() > now.plus(Duration.ofDays(30)) } ?: create(now).also { write(dir, it) }
-        } catch (e: IOException) {
-            throw TestigoException("No pude preparar el certificado del proxy en $dir: ${e.reason()}")
+        fun load(dir: Path, now: Instant = Instant.now()): CertificateAuthority {
+            fun current() = read(dir)?.takeIf { it.certificate.notAfter.toInstant() > now.plus(Duration.ofDays(30)) }
+            return try {
+                current() ?: run {
+                    Files.createDirectories(dir)
+                    // Dos primeras corridas a la vez crearían dos, y quedaría la clave de una con el certificado de la otra.
+                    FileChannel.open(dir.resolve(LOCK_FILE), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+                        channel.lock().use { current() ?: create(now).also { write(dir, it) } }
+                    }
+                }
+            } catch (e: IOException) {
+                throw TestigoException("No pude preparar el certificado del proxy en $dir: ${e.reason()}")
+            }
         }
 
         /** La que ya existe, sin crear nada. */
@@ -112,12 +124,20 @@ class CertificateAuthority private constructor(val certificate: X509Certificate,
             return try {
                 val x509 = CertificateFactory.getInstance("X.509").generateCertificate(certificate.readBytes().inputStream()) as X509Certificate
                 val encoded = Base64.getMimeDecoder().decode(String(key.readBytes()).lines().filterNot { it.startsWith("-----") }.joinToString(""))
-                CertificateAuthority(x509, KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(encoded)))
+                val private = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(encoded))
+                CertificateAuthority(x509, private).takeIf { pair(private, x509.publicKey) }
             } catch (_: GeneralSecurityException) {
-                null // cortados o editados: se crea otra
+                null // cortados, editados o de dos autoridades distintas: se crea otra
             } catch (_: IllegalArgumentException) {
                 null
             }
+        }
+
+        /** Con una clave que no es la del certificado, la app rechazaría todo y nada diría por qué. */
+        private fun pair(private: PrivateKey, public: PublicKey): Boolean {
+            val text = "testigo".toByteArray()
+            val signed = Signature.getInstance(SIGNATURE).run { initSign(private); update(text); sign() }
+            return Signature.getInstance(SIGNATURE).run { initVerify(public); update(text); verify(signed) }
         }
 
         private fun create(now: Instant): CertificateAuthority {
@@ -142,7 +162,6 @@ class CertificateAuthority private constructor(val certificate: X509Certificate,
         }
 
         private fun write(dir: Path, ca: CertificateAuthority) {
-            Files.createDirectories(dir)
             replace(dir.resolve(KEY_FILE), pem("PRIVATE KEY", ca.key.encoded), private = true)
             replace(dir.resolve(CERTIFICATE_FILE), ca.pem, private = false)
         }
@@ -185,7 +204,7 @@ class CertificateAuthority private constructor(val certificate: X509Certificate,
                 publicKey.encoded,
                 Der.explicit(3, Der.sequence(*extensions.toTypedArray())),
             )
-            val signature = Signature.getInstance("SHA256withECDSA").run {
+            val signature = Signature.getInstance(SIGNATURE).run {
                 initSign(signer)
                 update(body)
                 sign()

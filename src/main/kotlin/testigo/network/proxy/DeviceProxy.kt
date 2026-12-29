@@ -26,14 +26,22 @@ internal class DeviceProxy(
     private val open: (List<String>) -> Process = { ProcessBuilder(it).redirectErrorStream(true).start() },
 ) {
     private var watcher: Process? = null
-    private var reversed: Int? = null
     private var before: String? = null
+
+    /** El puerto del dispositivo que llega hasta el proxy, o null. */
+    @Volatile
+    var port: Int? = null
+        private set
+
+    /** adb dejó de contestar durante el flow: el dispositivo quitó el proxy solo, y desde ahí la app salió sin pasar por él. */
+    val lost: Boolean get() = watcher?.isAlive == false && !Cleanup.closing
 
     /** [authority]: con adbd como root, se le suma a las del sistema mientras dure el flow, y ninguna app tiene que cambiar. */
     fun start(port: Int, authority: CertificateAuthority?) {
         before = current()
         val devicePort = reverse(port)
-        reversed = devicePort
+        this.port = devicePort
+        Cleanup.register(this) { unreverse(devicePort) }
         val command = adb("shell", script("127.0.0.1:$devicePort", before, authority))
         val process = Cleanup.start({ open(command) }) { close(it) }
         watcher = process
@@ -45,7 +53,9 @@ internal class DeviceProxy(
         }
         if (lines.lastOrNull() != READY) {
             stop()
-            throw TestigoException("no se pudo poner el proxy en el dispositivo: ${lines.lastOrNull() ?: "adb se cerró"}")
+            val denied = lines.firstOrNull { "Exception" in it }
+            val hint = denied?.let { ": $it. En un Xiaomi, activa «Depuración USB (ajustes de seguridad)» en las opciones de desarrollador" }.orEmpty()
+            throw TestigoException("no se pudo poner el proxy en el dispositivo: ${(lines.lastOrNull() ?: "adb se cerró") + hint}")
         }
     }
 
@@ -56,13 +66,25 @@ internal class DeviceProxy(
             Cleanup.unregister(it)
         }
         watcher = null
-        reversed?.let { runCatching { runner.run(adb("reverse", "--remove", "tcp:$it"), 10.seconds) } }
-        reversed = null
-        if (runCatching { current() }.getOrDefault(before) == before) return null
+        port?.let(::unreverse)
+        port = null
+        Cleanup.unregister(this)
+        if (restored()) return null
         // Sin el script (un Android viejo no le avisa que su entrada se cerró), desde aquí.
         runCatching { runner.run(adb("shell", restore(before)), 15.seconds) }
-        if (runCatching { current() }.getOrNull() == before) return null
-        return "el proxy del dispositivo no se pudo quitar: ejecuta adb -s ${shellQuote(serial)} shell settings put global http_proxy :0"
+        if (restored()) return null
+        return "no se pudo comprobar que el proxy del dispositivo quedó como estaba: si se queda sin internet, ejecuta " +
+            "adb -s ${shellQuote(serial)} shell settings put global http_proxy ${before ?: ":0"}"
+    }
+
+    private fun restored(): Boolean = try {
+        current() == before
+    } catch (_: TestigoException) {
+        false // adb no contesta: no se sabe
+    }
+
+    private fun unreverse(port: Int) {
+        runCatching { runner.run(adb("reverse", "--remove", "tcp:$port"), 10.seconds) }
     }
 
     private fun close(process: Process) {
@@ -70,9 +92,18 @@ internal class DeviceProxy(
         if (!process.waitFor(STOP_S, TimeUnit.SECONDS)) process.destroyForcibly()
     }
 
-    /** El proxy que ya tenía, por ejemplo el de Charles; null si ninguno. */
-    private fun current(): String? =
-        runner.run(adb("shell", "settings", "get", "global", "http_proxy"), 10.seconds).stdout.trim().takeIf { ADDRESS.matches(it) }
+    /**
+     * El proxy que ya tenía, por ejemplo el de Charles; null si ninguno.
+     * @throws TestigoException si adb no contesta, o si lo puso un administrador del dispositivo: ese no se sabe devolver igual.
+     */
+    private fun current(): String? {
+        val result = runner.run(adb("shell", CURRENT), 10.seconds)
+        if (!result.ok) throw TestigoException("no se pudo leer el proxy que tiene el dispositivo: ${result.reason}")
+        val (own, host, script) = (result.stdout.lines().map { it.trim() } + listOf("", "", "")).take(3)
+        if (ADDRESS.matches(own)) return own
+        val other = listOf(host, script).firstOrNull { it.isNotEmpty() && it != "null" } ?: return null
+        throw TestigoException("el dispositivo ya usa otro proxy ($other), puesto por un administrador o por una app, y testigo no lo cambia")
+    }
 
     private fun reverse(port: Int): Int {
         val free = runner.run(adb("reverse", "tcp:0", "tcp:$port"), 10.seconds)
@@ -98,6 +129,9 @@ internal class DeviceProxy(
         private const val START_S = 20L
         private const val STOP_S = 8L
         private val ADDRESS = Regex("""[\w.:\[\]-]+:[1-9]\d*""")
+
+        /** `:0` deja vacío el nombre del segundo. */
+        internal const val CURRENT = "for k in http_proxy global_http_proxy_host global_proxy_pac_url; do settings get global \$k; done"
         private const val SYSTEM = "/system/etc/security/cacerts"
 
         /** Desde Android 14 las autoridades vienen en un módulo que cada app ve por su cuenta, desde zygote. */
@@ -106,18 +140,25 @@ internal class DeviceProxy(
         internal fun script(address: String, before: String?, authority: CertificateAuthority?): String = buildString {
             append("trap '' HUP PIPE INT TERM\n")
             if (authority != null) append(trust(authority))
-            append("settings put global http_proxy $address && echo $READY\n")
+            append("settings put global http_proxy $address\n")
+            // Se mira el ajuste y no el código de salida: si no hay permiso, unos Android dicen que salió bien.
+            append("[ \"$(settings get global http_proxy)\" = $address ] || { ${if (authority != null) UNTRUST.trim().replace("\n", "; ") + "; " else ""}echo 'el dispositivo no dejó cambiar su proxy'; exit 1; }\n")
+            append("echo $READY\n")
             append("cat >/dev/null\n")
             append(restore(before)).append('\n')
             if (authority != null) append(UNTRUST)
         }
 
-        /** `:0` es lo que hace que Android lo suelte en el momento; borrar la clave, solo al reiniciar. */
+        /**
+         * `:0` es lo que hace que Android lo suelte en el momento; borrar la clave, solo al reiniciar. Lo hace un instante después
+         * de que cambia: si para entonces la clave ya no está, se queda con el proxy de antes. Por eso se espera a que lo suelte.
+         */
         internal fun restore(before: String?): String =
             if (before != null) {
                 "settings put global http_proxy '$before'"
             } else {
-                "settings put global http_proxy :0; for k in http_proxy global_http_proxy_host global_http_proxy_port global_http_proxy_exclusion_list; " +
+                "settings put global http_proxy :0; n=0; while [ \$n -lt 10 ]; do h=\$(settings get global global_http_proxy_host); " +
+                    "case \"\$h\" in ''|null) break ;; esac; sleep 0.1; n=\$((n+1)); done; for k in http_proxy global_http_proxy_host global_http_proxy_port global_http_proxy_exclusion_list; " +
                     "do settings delete global \$k; done >/dev/null 2>&1"
             }
 
