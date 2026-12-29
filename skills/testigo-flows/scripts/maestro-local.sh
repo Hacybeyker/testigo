@@ -10,52 +10,69 @@
 set -euo pipefail
 
 blocked() {
-  echo "maestro-local.sh no ejecuta «$1»: puede enviar datos fuera de esta máquina." >&2
-  echo "Acepta hierarchy, check-syntax, test (sin --analyze) y --version." >&2
+  echo "maestro-local.sh no ejecuta «${1}»: puede enviar datos fuera de esta máquina, o no lo conozco." >&2
+  echo "Acepta hierarchy, check-syntax, test <flow.yaml> [-e CLAVE=valor] y --version." >&2
   exit 3
 }
 
-command=""
-previous=""
-review=(run --dry-run) # lo que `testigo` revisa antes de un `test`
-flows=""
+incomplete() {
+  echo "$1" >&2
+  exit 2
+}
+
+# Lo que Maestro abre o envía esté donde esté: un @archivo de argumentos puede traer cualquier comando.
 for arg in "$@"; do
-  # Todos los argumentos, también el valor de una opción: Maestro abre un @archivo esté donde esté.
   case "$arg" in
-    @*) blocked "$arg" ;;
-    --analyze* | --api-key* | --apiKey* | --api-url* | --apiUrl*) blocked "$arg" ;;
+    @* | --analyze* | --api-key* | --apiKey* | --api-url* | --apiUrl*) blocked "$arg" ;;
   esac
-  option="$previous"
-  previous="$arg"
-  if [ -n "$command" ]; then
-    case "$option" in -e | --env) review+=(--env "$arg"); continue ;; esac
-    case "$arg" in
-      --env=*) review+=(--env "${arg#--env=}") ;;
-      -e?*) review+=(--env "${arg#-e}") ;;
-      -*) ;;
-      *) if [ -e "$arg" ]; then review+=(--flows "$arg"); flows=1; fi ;;
-    esac
-    continue
-  fi
-  case "$option" in --device | --udid | --platform | -p) continue ;; esac
+done
+
+# Las opciones globales, hasta el comando.
+position=1
+command=""
+while [ "$position" -le "$#" ] && [ -z "$command" ]; do
+  arg="${!position}"
   case "$arg" in
-    hierarchy | check-syntax | test | --version | -v | --help | -h) command="$arg" ;;
-    --device | --udid | --platform | -p) ;;
-    --device=* | --udid=* | --platform=* | --verbose | --no-ansi) ;;
+    --device | --udid | --platform | -p) position=$((position + 2)) ;;
+    --device=* | --udid=* | --platform=* | --verbose | --no-ansi) position=$((position + 1)) ;;
+    hierarchy | check-syntax | test) command="$arg" ;;
+    --version | -v | --help | -h)
+      [ "$#" -eq "$position" ] || blocked "$*"
+      command="$arg"
+      ;;
     *) blocked "$arg" ;;
   esac
 done
-if [ -z "$command" ]; then
-  echo "Falta el comando: hierarchy, check-syntax, test o --version." >&2
-  exit 2
-fi
+[ -n "$command" ] || incomplete "Falta el comando: hierarchy, check-syntax, test o --version."
 
-# `test` ejecuta el flow, con su JavaScript: antes pasa por la misma política que `testigo run`.
+# `test` ejecuta el flow, con su JavaScript: antes pasa por la misma política que `testigo run`. Solo archivos y las opciones de
+# esta lista: con una carpeta, o con --continuous, Maestro podría ejecutar algo distinto de lo revisado.
 if [ "$command" = test ]; then
-  if [ -z "$flows" ]; then
-    echo "No encuentro el flow que pide test." >&2
-    exit 2
-  fi
+  review=(run --dry-run)
+  flows=0
+  value_of=""
+  for arg in "${@:position+1}"; do
+    case "$value_of" in
+      "") ;;
+      env) review+=(--env "$arg"); value_of=""; continue ;;
+      *) value_of=""; continue ;;
+    esac
+    case "$arg" in
+      -e | --env) value_of="env" ;;
+      --env=*) review+=(--env "${arg#--env=}") ;;
+      --device | --udid | --format | --output | --test-output-dir | --debug-output) value_of=other ;;
+      --device=* | --udid=* | --format=* | --output=* | --test-output-dir=* | --debug-output=*) ;;
+      --reinstall-driver | --no-reinstall-driver | --no-ansi) ;;
+      -*) blocked "test $arg" ;;
+      *.yaml | *.yml)
+        [ -f "$arg" ] || incomplete "No existe el flow $arg."
+        review+=(--flows "$arg")
+        flows=$((flows + 1))
+        ;;
+      *) incomplete "test necesita la ruta de un flow (.yaml), no «${arg}»." ;;
+    esac
+  done
+  [ "$flows" -gt 0 ] || incomplete "test necesita la ruta de un flow (.yaml)."
   code=0
   output=$(testigo "${review[@]}" 2>&1) || code=$?
   if [ "$code" -ne 0 ]; then

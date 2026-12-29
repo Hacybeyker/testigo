@@ -74,6 +74,8 @@ class SkillScriptsTest {
             listOf("cloud", "app.apk", "flows"), listOf("record", "x.yaml"), listOf("login"), listOf("studio"), listOf("--device", "x", "cloud"),
             listOf("test", "--analyze", "x.yaml"), listOf("test", "x.yaml", "--api-key=k"), listOf("test", "--api-url", "https://x"),
             listOf("test", "--apiKey=k"), listOf("test", "--apiUrl", "https://x"), listOf("@argumentos"), listOf("--device", "@argumentos", "test"),
+            listOf("test", "--continuous", "flows/a.yaml"), listOf("test", "-ch", "flows/a.yaml"), listOf("test", "-eA=b", "flows/a.yaml"),
+            listOf("test", "flows/a.yaml", "--config=otro.yaml"), listOf("--version", "cloud"),
         )
         for (args in external) {
             val (code, out) = maestro(*args.toTypedArray())
@@ -87,16 +89,18 @@ class SkillScriptsTest {
     fun `maestro-local revisa la politica antes de ejecutar un flow`() {
         tmp.resolve("flows").createDirectories().resolve("a.yaml").writeText("appId: x\n---\n- back\n")
 
-        assertEquals(0, maestro("test", "-e", "A=b c", "--env=C=d", "-eE=f", "flows/a.yaml").first)
-        assertEquals("run --dry-run --env A=b c --env C=d --env E=f --flows flows/a.yaml", reviewed.readText().trim())
+        assertEquals(0, maestro("--device", "x", "test", "-e", "A=b c", "--env=C=d", "--output", "r.html", "flows/a.yaml").first)
+        assertEquals("run --dry-run --env A=b c --env C=d --flows flows/a.yaml", reviewed.readText().trim())
 
         policyCode = 3
         val (code, out) = maestro("test", "flows/a.yaml")
         assertEquals(3, code, out)
         assertFalse(calls.exists(), "con una violación no llega a Maestro")
         policyCode = 0
-        assertEquals(2, maestro("test", "flows/no.yaml").first)
-        assertFalse(calls.exists())
+        for (args in listOf(listOf("test"), listOf("test", "flows/no.yaml"), listOf("test", "flows"), listOf("test", "-e", "flows/a.yaml"))) {
+            assertEquals(2, maestro(*args.toTypedArray()).first, "$args")
+            assertFalse(calls.exists(), "con una carpeta, Maestro podría ejecutar algo que testigo no revisó: $args")
+        }
     }
 
     @Test
