@@ -127,7 +127,31 @@ valid_version() { printf '%s' "$1" | grep -Eq "$VERSION_PATTERN"; }
 
 # $1 es una versión que puso este instalador, y no una carpeta de otra cosa que se llama igual.
 is_ours() {
-    [ -d "$1" ] && [ ! -L "$1" ] && valid_version "$(basename "$1")" && [ -f "$1/bin/testigo" ] && [ -d "$1/lib" ]
+    [ -d "$1" ] && [ ! -L "$1" ] && valid_version "$(basename "$1")" || return 1
+    # Con su jar también es de testigo, aunque le falte bin/: así una instalación dañada se puede reparar.
+    { [ -f "$1/bin/testigo" ] && [ -d "$1/lib" ]; } || [ -f "$1/lib/testigo-$(basename "$1").jar" ]
+}
+
+# $1 está completa y arranca. Con código 2 también está bien: solo le falta Java, que lo descarga testigo setup.
+works() {
+    # --version no carga todos los jars: se mira que estén los que nombra su arranque.
+    for works_jar in $(sed -n 's/^CLASSPATH=//p' "$1/bin/testigo" 2>/dev/null | tr ':' ' '); do
+        [ -s "$1/lib/${works_jar##*/}" ] || return 1
+    done
+    works_code=0
+    "$1/bin/testigo" --version >/dev/null 2>&1 || works_code=$?
+    [ "$works_code" -eq 0 ] || [ "$works_code" -eq 2 ]
+}
+
+# La versión activa de $1 (una carpeta cli/), si un instalador murió con ella apartada: escribe dónde quedó.
+set_aside() {
+    [ -L "$1/current" ] || return 1
+    aside_name=$(readlink "$1/current")
+    if ! valid_version "$aside_name" || [ -e "$1/$aside_name" ]; then return 1; fi
+    for aside_old in "$1"/.install.*/old; do
+        if [ -f "$aside_old/lib/testigo-$aside_name.jar" ]; then printf '%s' "$aside_old"; return 0; fi
+    done
+    return 1
 }
 
 need_curl() { has curl || fail_env "falta curl. Instálalo con: $(install_hint curl)"; }
@@ -293,6 +317,7 @@ absolute() {
     # shellcheck disable=SC2088 # la ~ llega escrita cuando la variable va entre comillas
     case "$1" in
         /*) absolute_path=$1 ;;
+        "~") absolute_path=$HOME ;;
         "~/"*) absolute_path=$HOME/${1#??} ;;
         *) absolute_path=$PWD/${1#./} ;;
     esac
@@ -301,9 +326,19 @@ absolute() {
 }
 
 resolve_paths() {
-    cli_dir="$(absolute "${TESTIGO_HOME:-$HOME/.testigo}")/cli"
     bin_dir=$(absolute "${TESTIGO_BIN_DIR:-$HOME/.local/bin}")
     link="$bin_dir/testigo"
+    cli_dir="$(absolute "${TESTIGO_HOME:-$HOME/.testigo}")/cli"
+    # Sin TESTIGO_HOME, se sigue en la carpeta que se usó al instalar: el enlace apunta a ella.
+    if [ -z "${TESTIGO_HOME:-}" ] && [ -L "$link" ]; then
+        linked=$(readlink "$link")
+        linked_cli=${linked%/current/bin/testigo}
+        if [ "$linked_cli" != "$linked" ] && [ "$linked_cli" != "$cli_dir" ] && [ "${linked_cli##*/}" = cli ] &&
+            [ -L "$linked_cli/current" ] && { is_ours "$linked_cli/$(readlink "$linked_cli/current")" || set_aside "$linked_cli" >/dev/null; }; then
+            cli_dir=$linked_cli
+            say "testigo está instalado en $(tilde "${cli_dir%/cli}"): sigo ahí."
+        fi
+    fi
     link_target="$cli_dir/current/bin/testigo"
 }
 
@@ -328,6 +363,7 @@ place_version() {
     trap 'cleanup; exit 129' HUP
     trap 'cleanup; exit 130' INT
     trap 'cleanup; exit 143' TERM
+    printf '%s\n' "$$" >"$work/pid"
 
     if [ -n "${TESTIGO_ARCHIVE:-}" ]; then
         verify "$TESTIGO_ARCHIVE" "$TESTIGO_ARCHIVE.sha256"
@@ -345,6 +381,22 @@ place_version() {
     mv "$unpacked" "$cli_dir/$version" || fail "no pude dejar testigo en $(tilde "$cli_dir/$version"). Lo que estaba sigue igual."
 }
 
+# Un kill -9 entre los dos mv de place_version deja la versión activa solo en su carpeta temporal: se devuelve.
+recover() {
+    recover_old=$(set_aside "$cli_dir") || return 0
+    # Si ese instalador sigue corriendo, está justo entre los dos mv: termina él. En Alpine, kill -0 "" responde que sí.
+    recover_pid=$(cat "${recover_old%/old}/pid" 2>/dev/null) || recover_pid=
+    if [ -n "$recover_pid" ] && kill -0 "$recover_pid" 2>/dev/null; then return 0; fi
+    mv "$recover_old" "$cli_dir/$(readlink "$cli_dir/current")"
+}
+
+# Borra $1, una versión. Primero le quita el nombre: si se corta a la mitad, no queda una versión incompleta.
+remove_version() {
+    trash=$(mktemp -d "$cli_dir/.install.XXXXXX") || return 1
+    mv "$1" "$trash/" || { rmdir "$trash"; return 1; }
+    rm -rf "$trash"
+}
+
 install_testigo() {
     resolve_paths
     detect_sha
@@ -358,15 +410,17 @@ install_testigo() {
     valid_version "$version" || fail_env "versión inválida: $version (se espera algo como 0.2.0)."
 
     mkdir -p "$cli_dir" || fail_env "no puedo crear $(tilde "$cli_dir")."
+    recover
     check_cli_dir
     # Lo que dejó una instalación que murió sin poder limpiar (kill -9): de hace más de un día, por si hay otra en marcha.
-    find "$cli_dir/." ! -name . -prune -name '.install.*' -mtime +0 -exec rm -rf {} +
+    find "$cli_dir/." ! -name . -prune -name '.install.*' -mtime +0 -exec rm -rf {} + ||
+        warn "no pude borrar lo que dejó otra instalación en $(tilde "$cli_dir")/.install.*"
 
     previous=""
     if [ -L "$cli_dir/current" ]; then previous=$(readlink "$cli_dir/current"); fi
 
     # Volver a la versión anterior, o repetir la línea de instalación, no necesita bajar nada.
-    if [ -z "${TESTIGO_ARCHIVE:-}" ] && is_ours "$cli_dir/$version"; then
+    if [ -z "${TESTIGO_ARCHIVE:-}" ] && is_ours "$cli_dir/$version" && works "$cli_dir/$version"; then
         say "testigo $version ya está en esta máquina: no hace falta descargarlo."
     else
         place_version
@@ -397,7 +451,7 @@ install_testigo() {
         for old in "$cli_dir"/*; do
             old_name=$(basename "$old")
             if [ "$old_name" = "$version" ] || [ "$old_name" = "$previous" ] || ! is_ours "$old"; then continue; fi
-            rm -rf "$old"
+            remove_version "$old" || warn "no pude borrar $(tilde "$old"), una versión vieja."
         done
     fi
 
@@ -409,11 +463,15 @@ report() {
     report_cli=$1 report_bin=$2 report_link=$3 report_link_ok=$4
     report_exe="$report_cli/current/bin/testigo"
 
-    if report_out=$("$report_exe" --version 2>/dev/null); then
-        say "✔ $report_out"
-    else
-        warn "testigo necesita Java 17 o más y no encontré uno. testigo setup, en una terminal, ofrece descargarlo (sin root)."
-    fi
+    report_code=0
+    report_out=$("$report_exe" --version 2>/dev/null) || report_code=$?
+    case "$report_code" in
+        0) say "✔ $report_out" ;;
+        2)
+            if [ -f /etc/alpine-release ]; then report_java="Instálalo con: apk add openjdk17"; else report_java="testigo setup, en una terminal, ofrece descargarlo (sin root)."; fi
+            warn "testigo necesita Java 17 o más y no encontré uno. $report_java" ;;
+        *) warn "testigo no arranca (código $report_code): $("$report_exe" --version 2>&1 | tail -n 1)" ;;
+    esac
 
     # El que la terminal va a ejecutar es el primero del PATH: esta versión (por cli/current o por el enlace) u otro, como
     # una instalación a mano o la versión anterior, si un setup de antes de la 0.3.0 dejó en el PATH su carpeta.
@@ -465,11 +523,18 @@ uninstall_testigo() {
     fi
 
     removed=false
+    stuck=false
     for old in "$cli_dir"/*; do
-        if is_ours "$old"; then rm -rf "$old"; removed=true; fi
+        if ! is_ours "$old"; then continue; fi
+        if remove_version "$old"; then removed=true; else stuck=true; warn "no pude borrar $(tilde "$old")."; fi
     done
     if [ -L "$cli_dir/current" ] && valid_version "$(readlink "$cli_dir/current")"; then rm -f "$cli_dir/current"; removed=true; fi
-    rm -rf "$cli_dir"/.install.*
+    rm -rf "$cli_dir"/.install.* || stuck=true
+    # Sin el enlace, la próxima vez no hay de dónde saber que la carpeta es otra.
+    if [ "$stuck" = true ]; then
+        if [ "$cli_dir" = "$HOME/.testigo/cli" ]; then again="vuelve a intentar"; else again="repite con TESTIGO_HOME=\"${cli_dir%/cli}\""; fi
+        fail "quedó una parte de testigo en $(tilde "$cli_dir"): revisa sus permisos y ${again}."
+    fi
     rmdir "$cli_dir" 2>/dev/null || true
     if [ "$removed" = false ]; then
         say "No hay nada instalado en $(tilde "$cli_dir")."
@@ -479,7 +544,8 @@ uninstall_testigo() {
     else
         say "✔ quité $(tilde "$cli_dir")"
     fi
-    say "No toqué Java (~/.testigo/jdk), Maestro, el Android SDK ni tus suites. Si testigo setup configuró tu terminal, ~/.testigo/env.sh sigue ahí; puedes dejarlo o quitar su bloque del perfil."
+    home_dir=$(tilde "${cli_dir%/cli}")
+    say "No toqué Java (${home_dir}/jdk), Maestro, el Android SDK ni tus suites. Si testigo setup configuró tu terminal, ${home_dir}/env.sh sigue ahí; puedes dejarlo o quitar su bloque del perfil."
 }
 
 main() {
