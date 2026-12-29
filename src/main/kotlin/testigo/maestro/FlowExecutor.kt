@@ -3,10 +3,12 @@ package testigo.maestro
 import testigo.ExitCode
 import testigo.android.DeviceGuard
 import testigo.logs.LogCollector
+import testigo.logs.LogOutcome
 import testigo.network.NetworkCollector
 import testigo.network.NetworkOutcome
 import testigo.network.StepNetwork
 import testigo.process.Cleanup
+import testigo.TestigoException
 import testigo.redact.EvidenceFiles
 import testigo.redact.EvidenceStatus
 import testigo.redact.Leak
@@ -16,6 +18,7 @@ import testigo.redact.RedactRules
 import testigo.redact.Redactor
 import testigo.report.SelfContainedReport
 import testigo.video.Recorder
+import testigo.video.VideoOutcome
 import testigo.video.VideoSession
 import java.nio.file.Files
 import java.nio.file.Path
@@ -51,6 +54,8 @@ data class FlowResult(
     val videos: List<Path> = emptyList(),
     /** Por qué no hay video, si se pidió y no se pudo grabar. */
     val videoNote: String? = null,
+    /** Lo que hay que saber de la captura de logcat: que faltan líneas o que no se pudo revisar si la app crasheó. */
+    val logsNote: String? = null,
     val logcat: Path? = null,
     /** Resumen del crash de la app (la excepción), si hubo. */
     val crash: String? = null,
@@ -194,12 +199,20 @@ class FlowExecutor(
                     break@rounds
                 }
                 val dir = if (repeat > 1) runDir.resolve(name).resolve(attempt.toString()) else runDir.resolve(name)
-                val result = runFlow(
-                    flow, name, dir, device, env, redactor, appId,
-                    reinstallDriver = position == 1 || freshDriver || check?.restarted == true,
-                    attempt = attempt,
-                    restartedBefore = check?.restarted == true,
-                )
+                val result = try {
+                    runFlow(
+                        flow, name, dir, device, env, redactor, appId,
+                        reinstallDriver = position == 1 || freshDriver || check?.restarted == true,
+                        attempt = attempt,
+                        restartedBefore = check?.restarted == true,
+                    )
+                } catch (e: TestigoException) {
+                    if (e.exitCode != ExitCode.ENVIRONMENT) throw e
+                    // El flow no llegó a correr (adb no contesta, por ejemplo): los siguientes tampoco podrían.
+                    aborted = e.message
+                    progress("  ✗ ${e.message}")
+                    break@rounds
+                }
                 freshDriver = result.timedOut || result.deviceNote != null
                 results += result
                 val crash = if (result.crash != null) " (crash de la app)" else ""
@@ -273,10 +286,17 @@ class FlowExecutor(
         Cleanup.stopIfClosing()
         val duration = (System.nanoTime() - started).nanoseconds
         val restartedDuring = guard?.restartedDuringFlow() == true
-        val videoOutcome = video?.finish(dir)
-        val logOutcome = logCollector?.finish(dir, redactor)
+        // El flow ya corrió: si adb deja de contestar al guardar su evidencia, falta esa parte y se anota, pero el resultado de
+        // este flow y los de los anteriores no se pierden.
+        val videoOutcome = video?.let { orNote({ note -> VideoOutcome(emptyList(), "no se pudo guardar el video: $note") }) { it.finish(dir) } }
+        val logOutcome = logCollector?.let { collector ->
+            orNote({ note ->
+                collector.abort()
+                LogOutcome(null, null, null, "no se pudo guardar, ni revisar si la app se cerró por un error: $note")
+            }) { collector.finish(dir, redactor) }
+        }
         logOutcome?.note?.let { progress("  ! logcat: $it") }
-        val networkOutcome = networkCollector?.finish(dir, redactor)
+        val networkOutcome = networkCollector?.let { orNote({ note -> NetworkOutcome(note = note) }) { it.finish(dir, redactor) } }
         var stepsFile: Path? = null
         val consoleText = try {
             collect(dir, work, redactor).also { stepsFile = stepNetwork(name, networkOutcome, dir, work, redactor) }
@@ -314,6 +334,7 @@ class FlowExecutor(
             reason = reason,
             videos = videoOutcome?.files.orEmpty(),
             videoNote = videoOutcome?.note,
+            logsNote = logOutcome?.note,
             logcat = logOutcome?.logcat,
             crash = logOutcome?.crash,
             crashFile = logOutcome?.crashFile,
@@ -324,6 +345,12 @@ class FlowExecutor(
             timedOut = outcome.timedOut,
             deviceNote = deviceNote,
         )
+    }
+
+    private fun <T> orNote(failed: (String) -> T, action: () -> T): T = try {
+        action()
+    } catch (e: Exception) {
+        failed(e.message ?: e.javaClass.simpleName)
     }
 
     /**
