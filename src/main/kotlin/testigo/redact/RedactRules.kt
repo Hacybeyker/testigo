@@ -2,6 +2,7 @@ package testigo.redact
 
 import testigo.config.RedactConfig
 import testigo.config.RedactPreset
+import java.text.Normalizer
 
 /** Patrones que se buscan en todo el texto, no solo como valor de una clave. */
 enum class TextPattern(val label: String) {
@@ -16,7 +17,7 @@ enum class TextPattern(val label: String) {
 
 /**
  * Qué se enmascara. Claves y headers van normalizados con [normalize]: `access_token`, `accessToken` y
- * `Access-Token` son la misma clave.
+ * `Access-Token` son la misma clave, y `contraseña` es la misma que `contrasena`.
  */
 data class RedactRules(
     val headers: Set<String> = emptySet(),
@@ -28,6 +29,9 @@ data class RedactRules(
     /** De dónde salen: los de `redact.presets`. */
     val presets: Set<RedactPreset> = emptySet(),
 ) {
+    /** La clave declarada que nombra [name], normalizada. null si ninguna. */
+    fun keyOf(name: String): String? = normalize(name).takeIf { it in keys }
+
     companion object {
         /** Sin reglas: solo se enmascaran las variables de los flows. */
         val NONE = RedactRules()
@@ -50,7 +54,14 @@ data class RedactRules(
         /** Seguro por defecto: todos los presets activos. */
         val DEFAULT: RedactRules = of(RedactConfig())
 
-        fun normalize(key: String): String = key.lowercase().filter { it.isLetterOrDigit() }
+        private val ESCAPED = Regex("""\\+u([0-9A-Fa-f]{4})""")
+        private val ACCENTS = Regex("""\p{M}+""")
+
+        fun normalize(key: String): String {
+            val written = if ('\\' in key) ESCAPED.replace(key) { it.groupValues[1].toInt(16).toChar().toString() } else key
+            val plain = if (written.all { it.code < 0x80 }) written else ACCENTS.replace(Normalizer.normalize(written, Normalizer.Form.NFD), "")
+            return plain.lowercase().filter { it.isLetterOrDigit() }
+        }
 
         private fun List<String>.normalized(): Set<String> = map(::normalize).filter { it.isNotEmpty() }.toSet()
     }

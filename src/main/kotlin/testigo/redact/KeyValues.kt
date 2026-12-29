@@ -27,8 +27,7 @@ internal object KeyValues {
     }
 
     /** La clave de un campo de formulario: de `user[password]`, `password`. */
-    fun normalizeField(name: String): String =
-        RedactRules.normalize(if (name.endsWith("]")) name.substringAfterLast('[').removeSuffix("]") else name)
+    fun field(name: String): String = if (name.endsWith("]")) name.substringAfterLast('[').removeSuffix("]") else name
 }
 
 /** Una parte de un JSON que hay que mirar. [start]..[end] es como está escrita, con sus comillas. */
@@ -114,8 +113,7 @@ internal object JsonParts {
                 val start = pos
                 val first = parts.size
                 value()
-                val normalized = RedactRules.normalize(key)
-                if (normalized in rules.keys) declare(key, normalized, start, pos, first..<parts.size)
+                rules.keyOf(key)?.let { declare(key, it, start, pos, first..<parts.size) }
                 if (key == "name" && text[start] == '"') name = decode(start, pos)
                 if (key == "value") {
                     paired = start until pos
@@ -126,8 +124,8 @@ internal object JsonParts {
                 pos++ // ',' o '}'
                 if (last) break
             }
-            val normalized = name?.let(KeyValues::normalizeField)
-            if (normalized != null && paired != null && normalized in rules.keys) declare(name, normalized, paired.first, paired.last + 1, pairedParts)
+            val normalized = name?.let(KeyValues::field)?.let(rules::keyOf)
+            if (normalized != null && paired != null) declare(name, normalized, paired.first, paired.last + 1, pairedParts)
         }
 
         private fun array() {

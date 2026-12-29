@@ -335,6 +335,17 @@ class RunPlannerTest {
     }
 
     @Test
+    fun `avisa si una clave de redact esta escrita como una ruta`() {
+        val project = project(ProjectConfig(app = AppConfig(artifact = "build/app.aab"), redact = RedactConfig(jsonKeys = listOf("user.document", "policyNumber"))))
+
+        val warnings = plan(RunOptions(redact = true), project).warnings
+
+        assertEquals(1, warnings.count { "redact.json_keys" in it })
+        assertTrue(warnings.any { "user.document" in it && "document" in it && "policyNumber" !in it })
+        assertFalse(plan(project = project).warnings.any { "redact.json_keys" in it })
+    }
+
+    @Test
     fun `keep raw genera un aviso`() {
         val plan = plan(RunOptions(keepRaw = true))
 

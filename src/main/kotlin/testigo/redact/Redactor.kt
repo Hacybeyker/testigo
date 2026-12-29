@@ -44,9 +44,9 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
     private fun parameter(pair: String): String {
         val name = pair.substringBefore('=')
         val value = decoded(pair.substringAfter('=', ""), plus = true)
-        val key = KeyValues.normalizeField(decoded(name, plus = true))
+        val key = rules.keyOf(KeyValues.field(decoded(name, plus = true)))
         return when {
-            key in rules.keys && !KeyValues.isMasked(value) && value !in KeyValues.LITERALS -> "$name=" + KeyValues.mask(key, value, rules)
+            key != null && !KeyValues.isMasked(value) && value !in KeyValues.LITERALS -> "$name=" + KeyValues.mask(key, value, rules)
             else -> changed(value)?.let { "$name=" + encode(it) } ?: pair
         }
     }
@@ -129,7 +129,7 @@ class Redactor(val rules: RedactRules, env: Map<String, String> = emptyMap()) {
     /** Un header con nombre de clave declarada (`Authorization`, `apikey`, `token`) se enmascara entero; los demás se revisan. */
     fun header(name: String, value: String): String = when {
         value.isEmpty() -> value
-        RedactRules.normalize(name) in rules.keys -> MASK
+        rules.keyOf(name) != null -> MASK
         URL_START.containsMatchIn(value) -> url(value)
         else -> text(value)
     }

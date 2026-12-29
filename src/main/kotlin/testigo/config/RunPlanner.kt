@@ -97,6 +97,12 @@ class RunPlanner(
             )
         }
 
+        if (redact.value) {
+            config.redact.jsonKeys.filter { '.' in it.trim('.') }.forEach { key ->
+                warnings.add("redact.json_keys busca una clave que se llame «$key», no una ruta. Si es una ruta, deja solo el nombre: ${key.substringAfterLast('.')}.")
+            }
+        }
+
         val repeat = options.repeat ?: Repeat.MIN
         if (repeat !in Repeat.MIN..Repeat.MAX) {
             throw TestigoException("--repeat debe estar entre ${Repeat.MIN} y ${Repeat.MAX}: $repeat")

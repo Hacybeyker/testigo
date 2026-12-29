@@ -1,5 +1,6 @@
 package testigo.redact
 
+import testigo.config.RedactConfig
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -54,6 +55,25 @@ class TextFormatsTest {
             "visa 4111  1111  1111  1111" to "visa ***1111",
             "number=4111+1111+1111+1111" to "number=***1111",
             "id 5012345678901234 6012345678901234" to "id 5012345678901234 6012345678901234",
+        )
+    }
+
+    @Test
+    fun `una clave propia con tilde, con ene o con guion bajo al inicio`() {
+        val own = Redactor(RedactRules.of(RedactConfig(jsonKeys = listOf("contraseña", "teléfono", "número_póliza"))))
+
+        check(
+            """D Http: {"contraseña":"Secreta1","ok":true}""" to """D Http: {"contraseña":"***","ok":true}""",
+            "D Login: Login(user=qa, contraseña=mi clave, teléfono=987654321)" to "D Login: Login(user=qa, contraseña=***, teléfono=***)",
+            "D Login: teléfono: 987654321 listo" to "D Login: teléfono: *** listo",
+            // Sin tildes es la misma clave: un backend las quita, un equipo escribe `redact.json_keys` con ellas.
+            """{"contrasena":"Secreta1","NumeroPoliza":"88-1"}""" to """{"contrasena":"***","NumeroPoliza":"***"}""",
+            // Como lo escribe PHP.
+            """D Http: {"contrase\u00f1a":"Secreta1"}""" to """D Http: {"contrase\u00f1a":"***"}""",
+            """D Http: {\"contrase\\u00f1a\":\"Secreta1\"}""" to """D Http: {\"contrase\\u00f1a\":\"***\"}""",
+            "<login><contraseña>Secreta1</contraseña></login>" to "<login><contraseña>***</contraseña></login>",
+            "D Form: _token=op4c0dfg&año=2026" to "D Form: _token=***&año=2026",
+            redactor = own,
         )
     }
 }

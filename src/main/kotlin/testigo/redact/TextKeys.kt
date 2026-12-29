@@ -14,7 +14,9 @@ import java.util.regex.Pattern
  * (logcat corta las líneas largas) se enmascara hasta el final de la línea; la que sigue ya no dice de qué clave es.
  */
 internal object TextKeys {
-    private val WORD: Pattern = Pattern.compile("""(?<![A-Za-z0-9_\-])[A-Za-z][A-Za-z0-9_\-]*""")
+    /** Una clave puede llevar tildes o ñ. PHP las escribe `\u00f1`. */
+    private const val LETTERS = """\p{L}\p{N}_"""
+    private val WORD: Pattern = Pattern.compile("""(?<![$LETTERS\-])(?!\d)(?:[$LETTERS\-]|\\++u00[c-fC-F][0-9A-Fa-f])++""")
 
     /** Un número en grupos: `987 654 321`, `(01) 555 1234`, `4111 1111 1111 1111`. Una hora o una fecha que siga no es parte de él. */
     private val NUMBER_GROUPS: Pattern = Pattern.compile("""[+(]?\d[\d.\-]*\)?(?: \(?\d{1,4}\)?(?![\d:/.\-]))+""")
@@ -26,7 +28,7 @@ internal object TextKeys {
     private val PHRASE: Pattern = Pattern.compile("""(?:[ \t]+[^\s=,;&()\[\]{}"'<>]+){1,8}?(?=[ \t]+[A-Za-z_][\w.\-]*=)""")
 
     /** Después de un separador, el parámetro o el campo que sigue: `&x=1`, `; Path=/`, `,b:2`. */
-    private val NEXT_PAIR: Pattern = Pattern.compile("""[&;,](?:amp;)?[\w.%\[\]\-]+[=:]""")
+    private val NEXT_PAIR: Pattern = Pattern.compile("""[&;,](?:amp;)?[$LETTERS.%\[\]\-]+[=:]""")
 
     /** Lo que va después de unas comillas que cierran un string de JSON, de un HTML o de un programa. */
     private val AFTER_STRING: Pattern = Pattern.compile("""[\s,:)\]}>/+]|\z""")
@@ -35,7 +37,7 @@ internal object TextKeys {
     private val LAST_QUOTE: Pattern = Pattern.compile("""[)\]},;: \t]*\\?(?:[\r\n]|\z)""")
 
     /** `</i>`, `<br/>`, `<a href=…`. */
-    private val TAG: Pattern = Pattern.compile("""</?[A-Za-z][\w:.\-]*(?:\s|/?>)|<!--""")
+    private val TAG: Pattern = Pattern.compile("""</?\p{L}[$LETTERS:.\-]*(?:\s|/?>)|<!--""")
 
     /** Número, true o false después de una clave entre comillas. */
     private val SCALAR: Pattern = Pattern.compile("""[^\s,{}\[\]"\\]+""")
@@ -44,7 +46,7 @@ internal object TextKeys {
     private val SCHEME: Pattern = Pattern.compile("""(?:bearer|basic|digest|token)[ \t]+""", Pattern.CASE_INSENSITIVE)
 
     /** En un `toString()`, donde empieza el campo siguiente. */
-    private val NEXT_FIELD: Pattern = Pattern.compile(""",\s*[A-Za-z_][\w.\-]*=""")
+    private val NEXT_FIELD: Pattern = Pattern.compile(""",\s*[\p{L}_][$LETTERS.\-]*=""")
 
     /** Una línea de log empieza con su hora: un valor no sigue en ella. */
     private val LOG_LINE: Pattern = Pattern.compile("""[\[(]?(?:\d{4}-)?(?:\d\d-\d\d[ T])?\d\d:\d\d:\d\d""")
@@ -54,13 +56,13 @@ internal object TextKeys {
     /** Con espacios: `network.txt` y logcat ponen sangría también en las líneas vacías. */
     private val BLANK_LINE = Regex("""\r?\n[ \t]*\r?\n[ \t]*""")
     private val BOUNDARY = Regex("""\r?\n[ \t]*--""")
-    private val XML_TAG = Regex("""<((?:[A-Za-z][\w.\-]*:)?([A-Za-z][\w.\-]*))(?:\s[^<>]*)?(?<!/)>""")
+    private val XML_TAG = Regex("""<((?:[A-Za-z][\w.\-]*:)?([\p{L}_][$LETTERS.\-]*))(?:\s[^<>]*)?(?<!/)>""")
 
     /** `<string name="token">…</string>`, `<param name="password" value="…"/>`. */
     private val XML_WITH_ATTRIBUTES = Regex("""<([A-Za-z][\w:.\-]*)(?=\s)""")
     private val NAME_ATTRIBUTES = listOf("name", "key")
     private val HTML = Regex("""^\s*<(?:!doctype\s+html|html)\b""", RegexOption.IGNORE_CASE)
-    private val ANY_TAG = Regex("""<(/?)([A-Za-z][\w:.\-]*)(?=[\s/>])""")
+    private val ANY_TAG = Regex("""<(/?)([\p{L}_][$LETTERS:.\-]*)(?=[\s/>])""")
 
     /** Las etiquetas de HTML que nunca se cierran: `<input name="password">`. */
     private val NEVER_CLOSED = setOf("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr")
@@ -76,8 +78,8 @@ internal object TextKeys {
         var from = 0
         while (from < text.length && words.find(from)) {
             from = words.end()
-            val normalized = RedactRules.normalize(text.substring(words.start(), words.end()))
-            if (normalized !in rules.keys) continue
+            if (text.getOrNull(from) !in AFTER_KEY) continue
+            val normalized = rules.keyOf(text.substring(words.start(), from)) ?: continue
             val hit = Finder(text, words.start(), words.end(), normalized, rules, line).find() ?: continue
             hits += hit
             from = hit.end
@@ -91,7 +93,7 @@ internal object TextKeys {
         val boundaries = Next(text, BOUNDARY)
         return FORM_FIELD.findAll(text).mapNotNull { match ->
             val name = match.groupValues.drop(1).first { it.isNotEmpty() }
-            val normalized = KeyValues.normalizeField(name).takeIf { it in rules.keys } ?: return@mapNotNull null
+            val normalized = rules.keyOf(KeyValues.field(name)) ?: return@mapNotNull null
             val blank = blanks.from(match.range.last) ?: return@mapNotNull null
             // Cortado antes de la línea en blanco: lo que sigue es de otra parte.
             if (boundaries.from(match.range.last)?.let { it.first < blank.first } == true) return@mapNotNull null
@@ -179,12 +181,12 @@ internal object TextKeys {
         val named = XML_WITH_ATTRIBUTES.findAll(text).mapNotNull { match ->
             val (attributes, end) = attributes(text, match.range.last + 1)
             val name = NAME_ATTRIBUTES.firstNotNullOfOrNull { attributes[it] }?.let(text::substring) ?: return@mapNotNull null
-            val normalized = KeyValues.normalizeField(name).takeIf { it in rules.keys } ?: return@mapNotNull null
+            val normalized = rules.keyOf(KeyValues.field(name)) ?: return@mapNotNull null
             val range = attributes["value"] ?: if (text.getOrNull(end - 1) != '>' || text[end - 2] == '/') null else content(match.range.first, end, match.groupValues[1])
             range?.let { whole(it, text.substring(it), name, normalized, rules) }
         }
         return named.toList() + XML_TAG.findAll(text).mapNotNull { match ->
-            val normalized = RedactRules.normalize(match.groupValues[2]).takeIf { it in rules.keys } ?: return@mapNotNull null
+            val normalized = rules.keyOf(match.groupValues[2]) ?: return@mapNotNull null
             val start = match.range.last + 1
             content(match.range.first, start, match.groupValues[1])?.let { whole(it, text.substring(it), match.groupValues[2], normalized, rules) }
         }.toList()
@@ -522,6 +524,9 @@ internal object TextKeys {
     }
 
     private val QUOTES = listOf("\"", "'", "&quot;", "&#34;", "&#39;", "&apos;")
+
+    /** Lo que puede seguir a una clave: su separador, un espacio o las comillas y corchetes que la rodean. */
+    private const val AFTER_KEY = ":= \t\"'\\&]"
     private const val OPENING = "({["
     private const val CLOSING = ")}]"
 

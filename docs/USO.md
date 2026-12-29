@@ -365,7 +365,7 @@ evidence:
 | `alerts.slow_ms` | 3000 | Desde cuántos ms una llamada es lenta. |
 | `redact.enabled` | `false` | Sanitización y leak scan en cada corrida. |
 | `redact.presets` | los tres | Reglas genéricas: `base`, `pii`, `payments`. |
-| `redact.headers`, `redact.json_keys` | — | Headers y claves propios del proyecto que se enmascaran. |
+| `redact.headers`, `redact.json_keys` | — | Headers y claves propios del proyecto que se enmascaran. Una clave es solo su nombre (`document`), no una ruta (`user.document`). |
 | `evidence.dir` | `evidence/` | Carpeta de la evidencia, relativa a `testigo.yaml`. Va en `.gitignore`. |
 | `evidence.ticket_pattern` | `[A-Z]+-\d+` | Cómo encontrar el ticket en el nombre del branch. |
 | `evidence.keep_raw` | `false` | Como `--keep-raw` en cada corrida. |
@@ -547,7 +547,7 @@ Con `--redact`, Maestro, logcat y la base de Chucker escriben primero fuera de `
 | Preset `payments` | Claves `cardNumber`, `pan`, `cvv`, `cvc`, `securityCode`, `expirationDate`; patrón card_luhn (prefijo y largo de una marca real, y Luhn) | `***` y los últimos 4 dígitos de la tarjeta |
 | `redact.headers` y `redact.json_keys` | Lo propio del dominio: número de póliza, ID de cliente | `***` |
 
-Las claves se buscan a cualquier profundidad y sin distinguir mayúsculas ni separadores (`access_token` = `accessToken`): en JSON (un objeto o una lista se enmascara entero), en el nombre de un header, en `clave=valor` (query strings, formularios, `toString()` de Kotlin), en `clave: valor`, en multipart, en XML y en JSON escapado dentro de un log. Un JSON queda igual byte a byte salvo los valores enmascarados. `true`, `false` y `null` no se enmascaran. Los números de los archivos que arman `testigo` y Maestro (duraciones, códigos de estado) tampoco, aunque una variable valga lo mismo.
+Las claves se buscan a cualquier profundidad y sin distinguir mayúsculas, separadores ni tildes (`access_token` = `accessToken`, `contraseña` = `contrasena`): en JSON (un objeto o una lista se enmascara entero), en el nombre de un header, en `clave=valor` (query strings, formularios, `toString()` de Kotlin), en `clave: valor`, en multipart, en XML y en JSON escapado dentro de un log. Un JSON queda igual byte a byte salvo los valores enmascarados. `true`, `false` y `null` no se enmascaran. Los números de los archivos que arman `testigo` y Maestro (duraciones, códigos de estado) tampoco, aunque una variable valga lo mismo.
 
 Después, el **leak scan** vuelve a revisar cada archivo de texto del flow (salvo `raw/`): valores de variables, claves declaradas con su valor a la vista y los patrones activos. Jwt, bearer y clave privada se buscan siempre, aunque el preset `base` esté desactivado. Si encuentra algo, la consola dice archivo, línea y regla (nunca el valor), la evidencia queda **no apta** y la corrida termina con código 4, aunque los flows hayan pasado. También dice qué hacer: la línea de `redact` que falta (`presets: [base, pii]`), si con ella se enmascara, o que lo borres a mano, si `redact` ya lo cubre y no lo reconoció ahí.
 
