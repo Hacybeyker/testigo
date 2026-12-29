@@ -49,13 +49,21 @@ download() {
     (cd "$work/pack" && tar -czf "$work/jdk.tar.gz" "$jdk_name")
     fragment "$(sha "$work/jdk.tar.gz")"
 }
+# Con $work/curl.codes, cada descarga termina con el código de la línea que le toca. Sin --speed-time, una red que no responde
+# lo dejaría colgado: aquí es un error. El sleep falso evita esperar los reintentos.
 cat >"$work/fake/curl" <<EOF
 #!/bin/sh
+case " \$* " in *" --connect-timeout "*" --speed-time "*) ;; *) echo "curl sin tiempo máximo" >&2; exit 97 ;; esac
 while [ \$# -gt 1 ]; do [ "\$1" = -o ] && out=\$2; shift; done
 echo "\$1" >>"$work/curl.log"
+if [ -f "$work/curl.codes" ]; then
+    curl_code=\$(sed -n "\$(awk 'END { print NR }' "$work/curl.log")p" "$work/curl.codes")
+    [ "\${curl_code:-0}" = 0 ] || exit "\$curl_code"
+fi
 cp "$work/jdk.tar.gz" "\$out"
 EOF
-chmod +x "$work/fake/curl"
+printf '#!/bin/sh\n' >"$work/fake/sleep"
+chmod +x "$work/fake/curl" "$work/fake/sleep"
 
 # El fragmento, con las rutas del sistema dentro de $root y el SHA-256 $1 en lugar de los del JDK de verdad.
 fragment() {
@@ -125,6 +133,14 @@ jdk "$home/.testigo/jdk/current" 21.0.12
 check ""
 expect "el de testigo setup" 0 "FOUND=$home/.testigo/jdk/current "
 rm -rf "${root:?}/usr" "$root/Applications" "$home/.testigo"
+# Donde los dejan Homebrew (que no los registra en macOS), SDKMAN, IntelliJ y Toolbox.
+for place in "$root/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" "$root/usr/local/opt/openjdk/libexec/openjdk.jdk/Contents/Home" \
+    "$home/.sdkman/candidates/java/current" "$home/.jdks/temurin-21.0.1" "$home/.local/share/JetBrains/Toolbox/apps/android-studio/jbr"; do
+    jdk "$place" 21.0.3
+    check ""
+    expect "$place" 0 "FOUND=$place "
+    rm -rf "${root:?}/opt" "${root:?}/usr" "$home/.sdkman" "$home/.jdks" "$home/.local"
+done
 ok "busca en orden: el de testigo setup, Android Studio y /usr/lib/jvm"
 
 mkdir -p "$work/otra/cli/1.0.0" "$home/.testigo/cli/1.0.0" "$work/suelta/cli/1.0.0"
@@ -246,4 +262,45 @@ mkdir -p "$root/etc"
 terminal s setup
 said "Alpine" "apk add openjdk17"
 [ ! -e "$work/curl.log" ] || fail "en Alpine descargó algo"
+rm "$root/etc/alpine-release"
 ok "deja el JDK si arranca; si no, o si el SHA-256 no coincide, lo borra"
+
+# --yes es el sí, también sin una terminal (un script, un CI).
+download
+check "PATH=$work/fake:$work/tools" setup --yes
+expect "setup --yes sin terminal" 0 "FOUND=$home/.testigo/jdk/current "
+silent "setup --yes" "Descargarlo ahora"
+rm -rf "$home/.testigo"
+check "PATH=$work/fake:$work/tools" setup --yes --check
+expect "setup --yes --check" 2 "no encontré ninguno"
+[ ! -e "$home/.testigo" ] || fail "setup --check descargó algo"
+ok "con setup --yes descarga el JDK sin preguntar, también sin una terminal"
+
+# Un corte se reintenta. Sin espacio o con un certificado que no se puede comprobar, no sirve de nada: se dice el motivo.
+# Corre setup --yes con un curl que termina con los códigos $2, uno por descarga, y espera $1 descargas.
+failing() {
+    rm -f "$work/curl.log"
+    printf '%s\n' "$2" | tr ' ' '\n' >"$work/curl.codes"
+    check "PATH=$work/fake:$work/tools" setup --yes
+    tries=$(awk 'END { print NR }' "$work/curl.log")
+    [ "$tries" = "$1" ] || { cat "$work/log" >&2; fail "con curl ${2}: $tries descargas, y esperaba $1"; }
+}
+failing 3 "18 28 0"
+expect "dos cortes" 0 "FOUND=$home/.testigo/jdk/current "
+rm -rf "$home/.testigo"
+failing 3 "28 28 28 28"
+expect "una red que no responde" 2 "la red dejó de responder"
+failing 1 23
+expect "sin espacio" 2 "queda espacio"
+failing 1 60
+expect "un certificado desconocido" 2 "CURL_CA_BUNDLE"
+[ -z "$(entries)" ] || fail "una descarga que falló dejó «$(entries)»"
+rm -f "$work/curl.codes"
+printf '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/x 9 9 1000 99%%%% /\\n"\n' >"$work/fake/df"
+chmod +x "$work/fake/df"
+rm -f "$work/curl.log"
+check "PATH=$work/fake:$work/tools" setup --yes
+expect "un disco casi lleno" 2 "hacen falta unos 600 MB"
+[ ! -e "$work/curl.log" ] || fail "sin espacio, descargó igual"
+rm "$work/fake/df"
+ok "reintenta un corte, y si no puede descargar dice por qué"

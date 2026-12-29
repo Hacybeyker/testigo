@@ -134,7 +134,7 @@ Quita las versiones de `~/.testigo/cli` y el enlace `~/.local/bin/testigo`. Si e
 
 ```
 Esta máquina
-  ✔ Java        21.0.12.1 · ~/.testigo/jdk/current · lo encontró testigo; tu terminal no tiene JAVA_HOME
+  ✔ Java        21.0.13.1 · ~/.testigo/jdk/current · lo encontró testigo; tu terminal no tiene JAVA_HOME
   ✖ Maestro     no está instalado
   ✔ Android SDK ~/Library/Android/sdk
   ✔ adb         ~/Library/Android/sdk/platform-tools/adb
@@ -158,7 +158,7 @@ Qué revisa y qué hace con cada cosa:
 
 | Qué | Si falta |
 | --- | --- |
-| **Java 17 o más** | Usa el que encuentre: el de `JAVA_HOME`, el del PATH, uno registrado en macOS o el de Android Studio. Si no hay ninguno, `bin/testigo` ofrece descargar Java 21 (Eclipse Temurin, unos 200 MB) en `~/.testigo/jdk` antes de empezar. |
+| **Java 17 o más** | Usa el que encuentre: el de `JAVA_HOME`, el del PATH, uno registrado en macOS, el de Android Studio, o los de Homebrew, SDKMAN e IntelliJ. Si no hay ninguno, `bin/testigo` ofrece descargar Java 21 (Eclipse Temurin, unos 200 MB) en `~/.testigo/jdk` antes de empezar. |
 | **Maestro** | Descarga del release oficial de GitHub la versión del `testigo.yaml` de la carpeta actual (o la 2.11.0) y la deja en `~/.maestro`, igual que su instalador. Si ya tienes Maestro, solo lo cambia si `testigo.yaml` fija otra versión y está en `~/.maestro` (o en `MAESTRO_DIR`), aunque lo haya puesto su instalador oficial. El de Homebrew no lo toca. |
 | **Android SDK**: Platform-Tools (`adb`) y Build-Tools (`aapt2`) | Si tienes el SDK de Android Studio, agrega solo lo que falta con su `sdkmanager`. Si no hay SDK, descarga las command-line tools de Google en `~/Library/Android/sdk` (en Linux, `~/Android/Sdk`) y con ellas instala lo demás. |
 | **Debug key** (`~/.android/debug.keystore`) | La crea con `keytool`, igual que Android Studio. Con ella se firman los APKs que salen de un AAB. |
@@ -170,7 +170,7 @@ Qué revisa y qué hace con cada cosa:
 
 | Herramienta | Desde | SHA-256 |
 | --- | --- | --- |
-| Java 21 (Eclipse Temurin 21.0.12.1) | `github.com/adoptium/temurin21-binaries` | Fijado en `bin/testigo`. |
+| Java 21 (Eclipse Temurin 21.0.13.1) | `github.com/adoptium/temurin21-binaries` | Fijado en `bin/testigo`. |
 | Maestro | `github.com/mobile-dev-inc/maestro/releases` | Fijado en `testigo` para la 2.11.0; para otra versión, el `checksums_sha256.txt` del mismo release. |
 | Android SDK command-line tools | `dl.google.com/android/repository` | Fijado en `testigo`, el que publica developer.android.com. |
 | Platform-Tools y Build-Tools | `dl.google.com`, con `sdkmanager` | Lo verifica `sdkmanager`. |
@@ -193,7 +193,7 @@ Para deshacerlo, borra el bloque entre `# >>> testigo >>>` y `# <<< testigo <<<`
 ### Si tu empresa restringe la máquina
 
 - **No puedes editar `~/.zshrc`:** `testigo setup` lo avisa y deja igual `~/.testigo/env.sh`. Cárgalo en cada terminal con `. ~/.testigo/env.sh`, o agrega esa línea al archivo de inicio que sí puedas editar. Sin `~/.testigo`, `eval "$(testigo setup --print-env)"` hace lo mismo.
-- **No te dejan instalar Java:** si tienes Android Studio, `testigo` usa el Java que trae (`jbr`) sin instalar nada ni definir `JAVA_HOME`; lo busca en `/Applications` y en `~/Applications`, también en las versiones Preview. Si Android Studio está en otra carpeta, apunta `JAVA_HOME` a su `jbr`, por ejemplo `export JAVA_HOME="/ruta/Android Studio.app/Contents/jbr/Contents/Home"` (en Linux, `…/android-studio/jbr`). `testigo setup` solo ofrece descargar Java si no encuentra ninguno, y nunca sin preguntar.
+- **No te dejan instalar Java:** si tienes Android Studio, `testigo` usa el Java que trae (`jbr`) sin instalar nada ni definir `JAVA_HOME`; lo busca en `/Applications` y en `~/Applications`, también en las versiones Preview. Si Android Studio está en otra carpeta, apunta `JAVA_HOME` a su `jbr`, por ejemplo `export JAVA_HOME="/ruta/Android Studio.app/Contents/jbr/Contents/Home"` (en Linux, `…/android-studio/jbr`). `testigo setup` solo ofrece descargar Java si no encuentra ninguno, y nunca sin preguntar, salvo que le pases `--yes`.
 - **No quieres tocar nada de la terminal:** no hace falta. `testigo` encuentra Java (incluido el de Android Studio), Maestro y el Android SDK en sus carpetas por defecto aunque no estén en el PATH. Basta con ejecutarlo con su ruta completa, o con un alias.
 - **No se puede descargar nada, o hay proxy:** las descargas usan `curl`, que respeta `HTTPS_PROXY`. Si están bloqueadas, instala Java, Maestro o Android Studio por el canal de tu empresa (Self Service, Homebrew o lo que usen) y vuelve a ejecutar `testigo setup`: lo detecta y solo configura lo que falte.
 - **Solo quieres ver qué falta:** `testigo setup --check` no instala ni cambia nada y termina con código 2 si falta algo que `testigo` necesita.
