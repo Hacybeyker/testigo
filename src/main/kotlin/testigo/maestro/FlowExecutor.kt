@@ -391,7 +391,7 @@ class FlowExecutor(
             outcome.exitCode == 0 -> "Maestro terminó sin generar report.html"
             else -> lastLines(consoleText) ?: "Maestro terminó con código ${outcome.exitCode}"
         }
-        // Lo que explica un fallo de Maestro sin que sea de la app. Con un crash o un ANR, la causa ya se sabe.
+        // Maestro falló y no se sabe por qué: con un crash o un ANR, la causa es esa.
         val unexplained = maestroReason != null && logOutcome?.crash == null && logOutcome?.anr == null
         val deviceNote = listOfNotNull(
             "el dispositivo se reinició antes de este flow".takeIf { restartedBefore },
@@ -402,6 +402,7 @@ class FlowExecutor(
         val failure = listOfNotNull(
             logOutcome?.crash?.let { "crash de la app: $it" },
             logOutcome?.anr?.let { "la app dejó de responder (ANR): $it" },
+            logOutcome?.exit?.takeIf { unexplained },
             maestroReason,
         )
         val reason = (listOfNotNull(deviceNote?.takeIf { failure.isNotEmpty() }?.let { "$it: no lo tomes como un defecto de la app" }) + failure)

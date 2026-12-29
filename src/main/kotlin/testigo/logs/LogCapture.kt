@@ -31,6 +31,8 @@ data class LogOutcome(
     /** Por qué Android dijo que la app no respondía (ANR), si pasó, y el archivo con su mensaje. */
     val anr: String? = null,
     val anrFile: Path? = null,
+    /** Por qué terminó la app, si se cerró sin un crash ni un ANR. Solo explica un fallo: cerrarse puede ser lo esperado. */
+    val exit: String? = null,
 )
 
 /** Captura de logs alrededor de un flow. Una interfaz para poder probar sin dispositivo. */
@@ -93,6 +95,9 @@ class LogCapture(
     /** Los crashes y ANR que ya estaban en los buffers, si no se pudieron limpiar: no son de este flow. */
     private var earlier: Set<String> = emptySet()
 
+    /** Los cierres de la app de antes del flow. */
+    private var earlierExits: Set<String> = emptySet()
+
     override fun start(dir: Path) {
         try {
             begin()
@@ -110,6 +115,7 @@ class LogCapture(
             earlier = (crashBuffer().stdout.lines() + anrBuffer().stdout.lines()).toSet()
             notes += "el dispositivo no dejó limpiar logcat (logcat -c): logcat.txt puede traer líneas de antes del flow"
         }
+        earlierExits = exits().map { it.id }.toSet()
         val _ = Cleanup.start(
             open = {
                 val file = Files.createTempFile("testigo-logcat-", ".txt").also { raw = it }
@@ -150,11 +156,13 @@ class LogCapture(
         // Primero se leen los buffers: devolverlos a un tamaño menor poda lo más viejo de cada uno.
         var crash: String? = null
         var anr: String? = null
+        var exit: String? = null
         var checking = "si la app se cerró por un error, ni si dejó de responder"
         try {
             crash = readCrash()
             checking = "si la app dejó de responder (ANR)"
             anr = readAnr()
+            exit = AppExits.explain(exits().filter { it.id !in earlierExits })
         } catch (e: TestigoException) {
             notes += "no pude revisar $checking: ${redactor.text(e.message.orEmpty())}"
         } finally {
@@ -171,6 +179,7 @@ class LogCapture(
             disconnected = disconnected,
             anr = anr?.let { redactor.text(AnrLog.summary(it)) },
             anrFile = anr?.let { write("anr.txt", it) },
+            exit = exit,
         )
     }
 
@@ -179,6 +188,13 @@ class LogCapture(
         // El uid es el mismo en todos los procesos de la app, también en uno con otro nombre.
         val own = if (uidFilter.isEmpty()) emptyList() else crashBuffer(uidFilter).takeIf { it.ok }?.stdout.orEmpty().lines()
         return CrashLog.extract(buffer, packageName, CrashLog.pids(own.filter { it !in earlier }))
+    }
+
+    /** Los cierres que Android recuerda de la app. Vacío si no los guarda (antes de Android 11) o no contesta: es solo una ayuda. */
+    private fun exits(): List<AppExits.Exit> {
+        if ((sdk ?: 0) < AppExits.MIN_SDK) return emptyList()
+        return runCatching { runner.run(adb(listOf("shell", "dumpsys activity exit-info $packageName")), 15.seconds) }
+            .getOrNull()?.takeIf { it.ok }?.let { AppExits.parse(it.stdout) }.orEmpty()
     }
 
     private fun readAnr(): String? = AnrLog.extract(read(anrBuffer()), packageName)

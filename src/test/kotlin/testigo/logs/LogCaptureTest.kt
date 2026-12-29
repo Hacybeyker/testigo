@@ -434,6 +434,21 @@ class LogCaptureTest {
 
     @Test
     @DisabledOnOs(OS.WINDOWS)
+    fun `solo cuenta los cierres de la app que pasaron durante el flow`() {
+        fun exit(pid: Int) = "ApplicationExitInfo #0:\n timestamp=2026-12-29 10:46:20.047 pid=$pid user=0\n process=x reason=1 (EXIT_SELF) subreason=0 (UNKNOWN) status=$pid\n importance=100"
+        fun device(vararg dumps: String) = object : CommandRunner {
+            private var reads = 0
+
+            override fun run(command: List<String>, timeout: Duration) =
+                CommandResult(0, if ("exit-info" in command.last()) dumps[reads++] else if ("-g" in command) EMULATOR_SIZES else "", "")
+        }
+
+        assertNull(outcome(device(exit(1), exit(1))).exit)
+        assertEquals("la app se cerró sola, sin un crash (System.exit, código 2)", outcome(device(exit(1), exit(2) + "\n" + exit(1))).exit)
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
     fun `si no se puede leer si hubo un ANR, el crash no se pierde`() {
         val outcome = outcome(systemBuffer { throw TestigoException("adb logcat no terminó en 30s.") })
 

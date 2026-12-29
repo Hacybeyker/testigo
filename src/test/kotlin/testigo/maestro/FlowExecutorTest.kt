@@ -298,6 +298,15 @@ class FlowExecutorTest {
     }
 
     @Test
+    fun `una app que se cierra sin crash explica el fallo, pero no hace fallar un flow que paso`() {
+        val closed = LogOutcome(null, null, null, exit = "la app se cerró sola")
+
+        assertEquals("la app se cerró sola", runWith(closed).reason!!.lines().first())
+        assertNull(runWith(closed, file = "ok.yaml").reason, "puede ser lo que el flow prueba")
+        assertFalse(runWith(closed.copy(crash = "java.lang.Error: x")).reason!!.contains("se cerró sola"))
+    }
+
+    @Test
     fun `si adb pierde el dispositivo a mitad, el fallo no se toma como de la app`() {
         val cut = LogOutcome(null, null, null, note = "adb perdió la conexión", disconnected = true)
 
