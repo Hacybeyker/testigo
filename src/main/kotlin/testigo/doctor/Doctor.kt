@@ -16,6 +16,7 @@ import testigo.artifact.ArtifactInspector
 import testigo.artifact.Bundletool
 import testigo.artifact.DebugKeystore
 import testigo.artifact.NativeLibs
+import testigo.config.EnvFile
 import testigo.config.LoadedProject
 import testigo.config.NetworkMode
 import testigo.config.ProjectConfig
@@ -33,6 +34,7 @@ import testigo.process.ProcessCommandRunner
 import testigo.setup.InstallKind
 import testigo.setup.Machine
 import testigo.util.displayFrom
+import testigo.util.readTextOrFail
 import testigo.util.resolvePath
 import java.nio.file.Files
 import java.nio.file.Path
@@ -299,10 +301,10 @@ class Doctor(
 
     private fun projectSection(): DoctorSection {
         projectError?.let { error ->
-            return DoctorSection(
-                "Proyecto",
-                listOf(Check(ProjectLocator.FILE_NAME, CheckStatus.FAIL, error.lines().first(), "Corrige ${ProjectLocator.FILE_NAME}; testigo run falla igual.")),
-            )
+            // Con varios errores, la primera línea solo dice de qué archivo son.
+            val lines = error.lines().map { it.trim().removePrefix("- ") }.filter { it.isNotEmpty() }
+            val fix = lines.drop(1).joinToString("; ").ifEmpty { "Corrígelo" } + ". Sin eso, testigo run falla igual."
+            return DoctorSection("Proyecto", listOf(Check(ProjectLocator.FILE_NAME, CheckStatus.FAIL, lines.firstOrNull().orEmpty(), fix)))
         }
         val project = project
         if (project?.file == null) {
@@ -324,12 +326,14 @@ class Doctor(
         checks += flows(project)
         val (buildCheck, app) = build(project)
         checks += buildCheck
-        signing(project, app)?.let { checks += it }
+        val (envCheck, variables) = envFile(project)
+        signing(project, app, variables)?.let { checks += it }
         pages(app)?.let { checks += it }
         val packageName = app?.packageName ?: config.app.packageName.takeIf { it != "auto" }
         val installed = installed(packageName, app).also { checks += it.first }.second
         val files = runAs(packageName, installed, chucker).also { checks += it.first }.second
         checks += chuckerDb(packageName, files, chucker, config.network.chuckerDb)
+        envCheck?.let { checks += it }
         gitignore(project)?.let { checks += it }
         return DoctorSection("Proyecto · ${project.file.displayFrom(cwd)}", checks)
     }
@@ -416,15 +420,21 @@ class Doctor(
     }
 
     /** Solo para un AAB: los APKs que genera bundletool se firman con app.signing o con la debug key. */
-    private fun signing(project: LoadedProject, app: ArtifactInfo?): Check? {
+    private fun signing(project: LoadedProject, app: ArtifactInfo?, variables: Set<String>): Check? {
         if (app?.artifact?.format != ArtifactFormat.AAB) return null
         val signing = project.config.app.signing
         if (signing != null) {
             val keystore = project.dir.resolvePath(signing.keystore)
-            return if (keystore.isRegularFile()) {
-                Check("Firma", CheckStatus.OK, "app.signing · ${keystore.displayFrom(cwd)} (${signing.alias})")
-            } else {
-                Check("Firma", CheckStatus.FAIL, "no existe el keystore de app.signing: ${keystore.displayFrom(cwd)}", "Corrige app.signing.keystore en $configName.")
+            return when {
+                !keystore.isRegularFile() ->
+                    Check("Firma", CheckStatus.FAIL, "no existe el keystore de app.signing: ${keystore.displayFrom(cwd)}", "Corrige app.signing.keystore en $configName.")
+                signing.passwordEnv !in variables && env[signing.passwordEnv] == null -> Check(
+                    "Firma",
+                    CheckStatus.WARN,
+                    "app.signing · falta la variable ${signing.passwordEnv}, con la clave de ${keystore.displayFrom(cwd)}",
+                    "Agrégala a $ENV_FILE o a tu entorno, o pásala a testigo run con --env-file.",
+                )
+                else -> Check("Firma", CheckStatus.OK, "app.signing · ${keystore.displayFrom(cwd)} (${signing.alias})")
             }
         }
         val debugKey = DebugKeystore.locate(env, home.toString()) ?: return Check(
@@ -547,10 +557,12 @@ class Doctor(
         } catch (e: TestigoException) {
             return Check("Chucker", CheckStatus.FAIL, "no pude listar databases/: ${e.message}")
         }
-        if (!listing.ok) {
+        // Android crea databases/ con la primera base: en una app recién instalada todavía no está.
+        val noFolder = !listing.ok && "No such file" in listing.output
+        if (!listing.ok && !noFolder) {
             return Check("Chucker", CheckStatus.FAIL, "no pude listar databases/: ${listing.output.lines().firstOrNull().orEmpty()}")
         }
-        val files = listing.stdout.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val files = if (noFolder) emptyList() else listing.stdout.lines().map { it.trim() }.filter { it.isNotEmpty() }
         val name = ChuckerCapture.databaseName(files, configured)
             ?: return if (configured == "auto") {
                 Check(
@@ -601,6 +613,20 @@ class Doctor(
         }
     }
 
+    /** Las variables de `.env.testigo`, solo sus nombres, y un aviso si `testigo run` no lo va a entender como se escribió. */
+    private fun envFile(project: LoadedProject): Pair<Check?, Set<String>> {
+        val file = project.dir.resolve(ENV_FILE)
+        if (!file.isRegularFile()) return null to emptySet()
+        return try {
+            val text = file.readTextOrFail(file.displayFrom(cwd))
+            val variables = EnvFile.parse(text, file.displayFrom(cwd)).keys
+            val warning = EnvFile.warnings(text, file.displayFrom(cwd)).firstOrNull()
+            warning?.let { Check(ENV_FILE, CheckStatus.WARN, it.substringBefore(". "), it.substringAfter(". ")) } to variables
+        } catch (e: TestigoException) {
+            Check(ENV_FILE, CheckStatus.FAIL, e.message.orEmpty(), "Corrígelo: testigo run falla igual.") to emptySet()
+        }
+    }
+
     /**
      * Si la suite está en un repo de git, `.env.testigo` (los usuarios de prueba) tiene que estar en el `.gitignore`.
      * `evidence/` no hace falta: el runner le crea su propio `.gitignore`. Solo lee git local.
@@ -611,7 +637,15 @@ class Doctor(
         val git = { args: List<String> -> runner.run(listOf("git", "-C", project.dir.toString()) + args, 10.seconds) }
         return try {
             if (!git(listOf("rev-parse", "--is-inside-work-tree")).ok) return null
-            if (git(listOf("check-ignore", "-q", ENV_FILE)).ok) {
+            // Para git, un archivo versionado nunca está ignorado, aunque el .gitignore lo tenga.
+            if (git(listOf("ls-files", "--error-unmatch", ENV_FILE)).ok) {
+                Check(
+                    ".gitignore",
+                    CheckStatus.WARN,
+                    "$ENV_FILE está versionado en git: los usuarios de prueba se suben con el repo",
+                    "Sácalo con git rm --cached $ENV_FILE, agrégalo al .gitignore y cambia esas claves: siguen en el historial.",
+                )
+            } else if (git(listOf("check-ignore", "-q", ENV_FILE)).ok) {
                 Check(".gitignore", CheckStatus.OK, "$ENV_FILE no se sube al repo")
             } else {
                 Check(

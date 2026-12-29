@@ -217,12 +217,13 @@ Qué revisa, y cuándo es un problema (✖) o un aviso (!):
 | | Xiaomi (solo MIUI o HyperOS) | — | «Instalar vía USB» está apagado o no se pudo leer: el teléfono pide confirmar cada instalación, también la del driver de Maestro en cada corrida, y sin confirmar falla con `INSTALL_FAILED_USER_RESTRICTED` |
 | Proyecto | Flows | no existe la carpeta de `flows`, un flow viola la política local-only o un archivo no tiene la forma que Maestro exige | no hay flows o un header no se puede leer |
 | | Build | `app.artifact` no existe o no se puede leer, o el package no coincide con `app.package` | `testigo.yaml` no define `app.artifact`, o el build no es debuggable y se usa la red |
-| | Firma (solo AAB) | no hay `app.signing` ni `~/.android/debug.keystore`, o no existe el keystore de `app.signing` | — |
+| | Firma (solo AAB) | no hay `app.signing` ni `~/.android/debug.keystore`, o no existe el keystore de `app.signing` | la variable de `app.signing.password_env` no está en `.env.testigo` ni en el entorno |
 | | 16 KB (solo si el dispositivo usa páginas de 16 KB) | — | alguna lib nativa (`.so`) de la ABI del dispositivo no está alineada a 16 KB: Android muestra «Android App Compatibility» sobre la app y `clearState` lo vuelve a mostrar en cada flow. Revisa los segmentos `LOAD` del ELF y, en un APK con la lib sin comprimir, dónde empieza dentro del zip |
 | | Instalada | — | la app todavía no está en el dispositivo (`testigo run` la instala) |
 | | run-as | falla, adbd no corre como root y la red usa Chucker | falla con `network.capture: none` |
-| | Chucker | no se puede copiar, o la tabla `transactions` no tiene el esquema de Chucker 4.x | todavía no hay base: la app no hizo ninguna llamada |
-| | .gitignore | — | la suite está en git y `.env.testigo` no está ignorado |
+| | Chucker | no se puede copiar, o la tabla `transactions` no tiene el esquema de Chucker 4.x | todavía no hay base: la app no hizo ninguna llamada, o no se abrió desde que se instaló |
+| | .env.testigo (solo si hay algo que decir) | una línea no es `CLAVE=valor`: `testigo run` termina con código 2 | un valor sin comillas tiene un `#` que parece un comentario |
+| | .gitignore | — | la suite está en git y `.env.testigo` no está ignorado, o ya está versionado |
 
 Lo que depende de algo que falló queda sin revisar (`–`): sin dispositivo no se revisa la app instalada, y sin `run-as` no se revisa Chucker.
 

@@ -14,7 +14,7 @@ object DoctorRenderer {
         appendLine()
         appendLine(section.title)
         section.checks.forEach { check ->
-            appendLine("  ${symbol(check.status)} ${check.name.padEnd(LABEL_WIDTH)}${check.detail}".trimEnd())
+            appendLine("  ${symbol(check.status)} ${check.name.padEnd(LABEL_WIDTH - 1)} ${check.detail}".trimEnd())
             check.fix?.let { appendLine(" ".repeat(4 + LABEL_WIDTH) + "→ $it") }
         }
     }

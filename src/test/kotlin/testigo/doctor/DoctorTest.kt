@@ -13,6 +13,7 @@ import testigo.config.MaestroConfig
 import testigo.config.NetworkConfig
 import testigo.config.NetworkMode
 import testigo.config.ProjectConfig
+import testigo.config.SigningConfig
 import testigo.maestro.FlowHeader
 import testigo.maestro.FlowHeaderReader
 import testigo.policy.FlowProblem
@@ -48,8 +49,10 @@ class DoctorTest {
         var installed = true
         var runAs: CommandResult = ok("uid=10234(u0_a234) gid=10234(u0_a234)\n")
         var databases = "chucker.db\nchucker.db-shm\nchucker.db-wal\n"
+        var databasesError = ""
         var root = false
         var envIgnored = true
+        var envTracked = false
         var miui = ""
         var hyperOs = ""
         var adbInstall = ""
@@ -73,7 +76,8 @@ class DoctorTest {
                 program.endsWith("/adb") -> adb(args.let { if (it.first() == "-s") it.drop(2) else it })
                 program.endsWith("/aapt2") -> ok("package: name='$pkg' versionCode='70' versionName='7.0.0-qa'\napplication-debuggable\n")
                 program == "git" && "rev-parse" in args -> ok("true\n")
-                program == "git" && "check-ignore" in args -> CommandResult(if (envIgnored) 0 else 1, "", "")
+                program == "git" && "check-ignore" in args -> CommandResult(if (envIgnored && !envTracked) 0 else 1, "", "")
+                program == "git" && "ls-files" in args -> CommandResult(if (envTracked) 0 else 1, "", "")
                 else -> error("comando inesperado: $command")
             }
         }
@@ -93,7 +97,7 @@ class DoctorTest {
                 "getprop ro.miui.ui.version.name; getprop ro.mi.os.version.name; getprop persist.security.adbinstall" ->
                     ok("$miui\n$hyperOs\n$adbInstall\n")
                 "getconf PAGE_SIZE; getprop ro.product.cpu.abi" -> ok("$pageSize\narm64-v8a\n")
-                "run-as $pkg ls databases", "ls /data/data/$pkg/databases" -> ok(databases)
+                "run-as $pkg ls databases", "ls /data/data/$pkg/databases" -> if (databasesError.isEmpty()) ok(databases) else CommandResult(1, "", databasesError)
                 else -> error("shell inesperado: $shell")
             }
             else -> error("adb inesperado: $args")
@@ -295,6 +299,29 @@ class DoctorTest {
         val conClave = doctor(load = aab).check("Firma")
         assertEquals(CheckStatus.OK, conClave.status)
         assertEquals("debug key · ~/.android/debug.keystore", conClave.detail)
+
+        file("suite/qa.jks")
+        val signed = { aab().let { it.copy(config = it.config.copy(app = it.config.app.copy(signing = SigningConfig("qa.jks", "qa", "TESTIGO_KS_PASS")))) } }
+        val sinVariable = doctor(load = signed).check("Firma")
+        assertEquals(CheckStatus.WARN, sinVariable.status)
+        assertTrue("falta la variable TESTIGO_KS_PASS" in sinVariable.detail, sinVariable.detail)
+        file("suite/.env.testigo").writeText("TESTIGO_KS_PASS=secreta\n")
+        assertEquals("app.signing · suite/qa.jks (qa)", doctor(load = signed).check("Firma").detail)
+    }
+
+    @Test
+    fun `un env testigo que run no puede leer es un problema, sin mostrar valores`() {
+        val env = file("suite/.env.testigo")
+        env.writeText("USER=qa\nPASSWORD hunter2\n")
+        val roto = doctor()
+        assertEquals(CheckStatus.FAIL, roto.check(".env.testigo").status)
+        assertEquals("suite/.env.testigo, línea 2: se esperaba KEY=VALOR", roto.check(".env.testigo").detail)
+        assertEquals(ExitCode.ENVIRONMENT, roto.exitCode)
+
+        env.writeText("PASSWORD=hunter2 # la de qa\n")
+        val dudoso = doctor().check(".env.testigo")
+        assertEquals(CheckStatus.WARN, dudoso.status)
+        assertTrue("línea 1" in dudoso.detail && "hunter2" !in dudoso.detail + dudoso.fix, "$dudoso")
     }
 
     @Test
@@ -331,6 +358,12 @@ class DoctorTest {
         val sinBase = doctor(FakeTools().apply { databases = "otra.db\n" }).check("Chucker")
         assertEquals(CheckStatus.WARN, sinBase.status)
         assertEquals("todavía no hay base de Chucker en $pkg", sinBase.detail)
+
+        val sinAbrir = doctor(FakeTools().apply { databasesError = "ls: databases: No such file or directory\n" })
+        assertEquals(CheckStatus.WARN, sinAbrir.check("Chucker").status, "una app recién instalada todavía no tiene databases/")
+        assertEquals(ExitCode.OK, sinAbrir.exitCode)
+        val sinPermiso = doctor(FakeTools().apply { databasesError = "ls: databases: Permission denied\n" }).check("Chucker")
+        assertEquals("no pude listar databases/: ls: databases: Permission denied", sinPermiso.detail)
     }
 
     @Test
@@ -357,12 +390,22 @@ class DoctorTest {
         val invalido = doctor(load = { throw TestigoException("testigo.yaml, línea 3, columna 1: clave desconocida 'netwrok'") })
         assertEquals(CheckStatus.FAIL, invalido.check("testigo.yaml").status)
         assertEquals(ExitCode.ENVIRONMENT, invalido.exitCode)
+
+        val varios = doctor(load = { throw TestigoException("suite/testigo.yaml tiene errores:\n  - video.bitrate_mbps debe estar entre 4 y 8: 99\n  - alerts.slow_ms debe ser mayor que 0") })
+        assertEquals("suite/testigo.yaml tiene errores:", varios.check("testigo.yaml").detail)
+        assertEquals(
+            "video.bitrate_mbps debe estar entre 4 y 8: 99; alerts.slow_ms debe ser mayor que 0. Sin eso, testigo run falla igual.",
+            varios.check("testigo.yaml").fix,
+        )
+        assertTrue("testigo.yaml suite/testigo.yaml" in DoctorRenderer.section(varios.sections.last()), "el nombre no se pega al mensaje")
     }
 
     @Test
     fun `avisa si los usuarios de prueba de env testigo no estan en el gitignore`() {
-        file("suite/.env.testigo")
+        file("suite/.env.testigo").writeText("USER=qa\n")
         assertEquals(CheckStatus.OK, doctor().check(".gitignore").status)
+        val tracked = doctor(FakeTools().apply { envTracked = true }).check(".gitignore")
+        assertTrue("está versionado en git" in tracked.detail && "git rm --cached .env.testigo" in tracked.fix.orEmpty(), "$tracked")
 
         val report = doctor(FakeTools().apply { envIgnored = false })
         assertEquals(CheckStatus.WARN, report.check(".gitignore").status)

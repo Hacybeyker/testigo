@@ -50,6 +50,8 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - En `testigo setup`, una carpeta sin permiso ya no termina en un stacktrace: dice cuál es, sigue con lo demás y termina con código 2.
 - `testigo setup`, `doctor` y `run` usan el mismo Android SDK. Con `ANDROID_HOME` vacía o a una carpeta que ya no existe, usan el de la ruta por defecto y `setup` lo avisa: antes ofrecía instalar otro, o `run` no encontraba ninguno.
 - Si `testigo.yaml` tiene un error, `testigo setup` lo dice en vez de ofrecer otra versión de Maestro. Y si `sdkmanager` termina sin instalar lo pedido, es un error.
+- `testigo doctor` ya no da un problema con una app instalada que todavía no se abrió: es el aviso de que aún no hay base de Chucker. Y si `testigo.yaml` tiene varios errores, los muestra.
+- `testigo doctor` revisa `.env.testigo` y la variable de `app.signing.password_env`: decía «Todo listo» y `testigo run` terminaba con código 2. Si `.env.testigo` ya está versionado en git, dice cómo sacarlo en vez de culpar al `.gitignore`.
 
 ## 0.4.0 - 2026-11-09
 
