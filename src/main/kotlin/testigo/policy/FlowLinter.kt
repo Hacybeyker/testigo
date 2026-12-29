@@ -167,7 +167,7 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
             val text = read(file, "tags")?.removePrefix(EnvFile.BOM) ?: return
             val document = YamlDocuments.split(text).firstOrNull() ?: return
             try {
-                header(file, parser.parse(document.text), document.firstLine - 1)
+                header(file, parser.parse(document.text), document.firstLine - 1, hooks = false)
             } catch (e: YamlSyntaxException) {
                 problem(file, document.firstLine + e.line - 1, "YAML inválido: no se pueden leer sus tags para saber si va en esta corrida", "${cause(e, document)}.")
             }
@@ -181,7 +181,7 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
         }
 
         /** `name` y `tags`, que Maestro lee antes de empezar, y los comandos de los hooks. */
-        private fun header(file: Path, config: TreeNode, lineOffset: Int) {
+        private fun header(file: Path, config: TreeNode, lineOffset: Int, hooks: Boolean = true) {
             for ((key, value) in (config as? TreeMap)?.entries.orEmpty()) {
                 val line = lineOffset + key.line
                 when (key.text) {
@@ -194,7 +194,7 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
                             listOf("tags: [${(value as? TreeScalar)?.text ?: "smoke"}]"),
                         )
                     }
-                    "onFlowStart", "onFlowComplete" -> if (value !is TreeNull) commands(file, value, lineOffset)
+                    "onFlowStart", "onFlowComplete" -> if (hooks && value !is TreeNull) commands(file, value, lineOffset)
                 }
             }
         }
