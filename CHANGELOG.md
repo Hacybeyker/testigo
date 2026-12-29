@@ -25,6 +25,7 @@ Los cambios importantes de `testigo`, de la versión más nueva a la más vieja.
 - Dos flows ya no comparten carpeta de evidencia: pasaba con nombres que solo cambian en las mayúsculas (`Login` y `login`, que en macOS son la misma carpeta) o cuando uno ya se llama como el sufijo del otro (`a`, `a`, `a-2`), y el segundo borraba la evidencia del primero.
 - Con `--keep-raw`, la evidencia vuelve a traer `network-steps.txt`.
 - Después de un flow cortado por el tiempo máximo, los siguientes ya no fallan con `Device server died`, tampoco los de otra corrida: `testigo` le pide a Maestro que se cierre en vez de matarlo, así que suelta el dispositivo.
+- Un crash en un proceso propio de la app (`android:process=":push"`) también hace fallar el flow. Y si el dispositivo no deja limpiar logcat, el crash de un flow ya no se le carga al siguiente.
 
 ## 0.4.0 - 2026-11-09
 

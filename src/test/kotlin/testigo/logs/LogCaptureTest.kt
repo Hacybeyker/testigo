@@ -1,5 +1,6 @@
 package testigo.logs
 
+import testigo.TestigoException
 import testigo.process.CommandResult
 import testigo.process.CommandRunner
 import testigo.redact.RedactRules
@@ -267,5 +268,61 @@ class LogCaptureTest {
     private companion object {
         const val EMULATOR_SIZES = "main: ring buffer is 256 KiB (13 KiB consumed), max entry is 5120 B, max payload is 4068 B\n" +
             "system: ring buffer is 256 KiB (1 KiB consumed), max entry is 5120 B, max payload is 4068 B\n"
+    }
+
+    @Test
+    fun `un crash en otro proceso de la app tambien es de la app`() {
+        val java = """
+            10-16 15:10:05.200  1299  1299 E AndroidRuntime: FATAL EXCEPTION: main
+            10-16 15:10:05.200  1299  1299 E AndroidRuntime: Process: com.empresa.app:push, PID: 1299
+            10-16 15:10:05.200  1299  1299 E AndroidRuntime: java.lang.IllegalStateException: sin token
+        """.trimIndent()
+        assertEquals("java.lang.IllegalStateException: sin token", CrashLog.summary(CrashLog.extract(java, "com.empresa.app")!!))
+
+        val native = "10-16 15:20:00.000  7777  7777 F DEBUG   : pid: 6666, tid: 6666, name: app  >>> com.empresa.app:video <<<"
+        assertTrue(CrashLog.extract(native, "com.empresa.app") != null)
+        assertNull(CrashLog.extract(java.replace("com.empresa.app:push", "com.empresa.app.demo:push"), "com.empresa.app"), "otra app")
+    }
+
+    /** Un dispositivo que no deja limpiar logcat ([clearOk] en false) o que deja de responder al final ([hangs]). */
+    private class StubbornAdb(private val crashes: List<String>, private val clearOk: Boolean = true, private val hangs: Boolean = false) : CommandRunner {
+        private var reads = 0
+
+        override fun run(command: List<String>, timeout: Duration): CommandResult = when {
+            "-g" in command -> CommandResult(0, EMULATOR_SIZES, "")
+            "-c" in command -> CommandResult(if (clearOk) 0 else 1, "", if (clearOk) "" else "failed to clear the 'main' log")
+            "-d" in command -> if (hangs) throw TestigoException("adb logcat no terminó en 30s.") else CommandResult(0, crashes[reads++.coerceAtMost(crashes.lastIndex)], "")
+            else -> CommandResult(0, "", "")
+        }
+    }
+
+    private fun outcome(adb: CommandRunner): LogOutcome {
+        val capture = LogCapture(
+            adb = Path.of("/sdk/platform-tools/adb"), serial = "NJ4", packageName = "com.empresa.app", uid = 10234, sdk = 33, runner = adb,
+            startProcess = { _, output -> output.writeText("linea de la app\n").let { ProcessBuilder("sleep", "30").start() } },
+        )
+        capture.start(tmp)
+        return capture.finish(tmp, Redactor(RedactRules.NONE))
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `si logcat no se pudo limpiar, un crash anterior al flow no se le carga`() {
+        val old = outcome(StubbornAdb(listOf(crashBuffer, crashBuffer), clearOk = false))
+        assertNull(old.crash)
+        assertTrue(old.note!!.contains("logcat -c"), old.note)
+
+        val fresh = crashBuffer.replace("5555", "6001").replace("15:10:05", "15:12:00")
+        assertTrue(outcome(StubbornAdb(listOf(crashBuffer, crashBuffer + "\n" + fresh), clearOk = false)).crash != null, "uno nuevo sí cuenta")
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    fun `si adb no responde al leer los crashes, el logcat queda y la nota lo dice`() {
+        val outcome = outcome(StubbornAdb(emptyList(), hangs = true))
+
+        assertEquals("linea de la app\n", outcome.logcat!!.readText())
+        assertNull(outcome.crash)
+        assertTrue(outcome.note!!.contains("no pude revisar si la app se cerró por un error"), outcome.note)
     }
 }
