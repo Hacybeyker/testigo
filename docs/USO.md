@@ -514,11 +514,13 @@ Antes de tocar el dispositivo o Maestro, `testigo run` revisa cada flow, sus sub
 - credenciales escritas en el YAML: valores fijos en `env` para claves como `PASSWORD` o `TOKEN`, también como respaldo (`${PASSWORD || '…'}`), texto fijo en un campo de contraseña, o tokens JWT;
 - lo que no se puede revisar: una ruta dinámica, un archivo que no existe, un YAML inválido, o un script que no se entiende o que llega a `http` por otro camino (`globalThis[…]`, `constructor`, `eval`, `load`).
 
+**Si algo se le escapa.** Maestro corre además con un proxy local en el que no escucha nadie (`127.0.0.1:9`): lo que un flow pida por HTTP o HTTPS a otra máquina falla ahí, sin salir. `localhost` sigue funcionando. No toca la red de la app ni la del dispositivo.
+
 **Lo que no cubre.** La revisión evita descuidos; no es un aislamiento contra código escrito para esquivarla. Tampoco mira lo que hacen la app y el navegador: la red de la propia app sigue igual, y un `openLink` a una web abre esa web, con lo que lleve el enlace.
 
 Solo usan internet `install.sh`, para bajar `testigo` de sus releases en GitHub, y [`testigo setup`](#testigo-setup), para descargar herramientas de sus sitios oficiales después de tu confirmación. Ninguno envía nada de tus apps, tus flows ni tu evidencia. `testigo init` y el resto no se conectan a nada.
 
-Cada proceso de Maestro se lanza con `MAESTRO_CLI_NO_ANALYTICS=1`, `MAESTRO_DISABLE_UPDATE_CHECK=true`, `MAESTRO_API_URL` y `MAESTRO_CLOUD_API_URL` en `http://127.0.0.1:9`, y `MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true`, sin `MAESTRO_CLI_AI_*` ni `MAESTRO_CLOUD_API_KEY`. Solo se ejecutan `maestro test` y `maestro --version`.
+Cada proceso de Maestro se lanza con `MAESTRO_CLI_NO_ANALYTICS=1`, `MAESTRO_DISABLE_UPDATE_CHECK=true`, `MAESTRO_API_URL` y `MAESTRO_CLOUD_API_URL` en `http://127.0.0.1:9`, y `MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true`, con el proxy cerrado al final de `MAESTRO_OPTS` y, si hace falta, de `_JAVA_OPTIONS` y `JAVA_TOOL_OPTIONS` (lo que ya tenías ahí se conserva), y sin `MAESTRO_CLI_AI_*` ni `MAESTRO_CLOUD_API_KEY`. Solo se ejecutan `maestro test` y `maestro --version`.
 
 ## Instalación
 

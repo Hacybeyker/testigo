@@ -19,6 +19,24 @@ object MaestroEnvironment {
         "MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED" to "true",
     )
 
+    private const val JVM_OPTIONS = "MAESTRO_OPTS"
+
+    /** La JVM las aplica después de la línea de comandos: un proxy que venga aquí ganaría. */
+    private const val LAST_OPTIONS = "_JAVA_OPTIONS"
+
+    /** La lee la JVM, sin pasar por el script de arranque de Maestro. */
+    private const val TOOL_OPTIONS = "JAVA_TOOL_OPTIONS"
+
+    /**
+     * Un proxy local donde no escucha nadie: lo que Maestro o el JavaScript de un flow pidan por HTTP o HTTPS a otra máquina
+     * falla ahí, aunque la revisión de los flows no lo haya visto. Esta máquina va directo, y por ahí avisan los hooks del video:
+     * a `localhost` la JVM le suma siempre `127.*` y `[::1]`, aunque `JAVA_OPTS` traiga otra lista. Un dominio que empiece con
+     * `127.` también iría directo, y de ese se encarga la revisión, que exige la dirección exacta. Solo aquí, no en [REQUIRED]: `testigo setup` escribe esas
+     * en el entorno de la terminal, y con este proxy el Maestro que se use a mano no podría descargar nada.
+     */
+    const val NO_NETWORK: String = "-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=9 -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=9 " +
+        "-Dhttp.nonProxyHosts=localhost"
+
     /** Variables que habilitan envíos fuera de la máquina: la clave de los comandos de IA y la de Maestro Cloud. */
     private val REMOVED_PREFIXES = listOf("MAESTRO_CLI_AI_")
     private val REMOVED_NAMES = setOf("MAESTRO_CLOUD_API_KEY")
@@ -29,7 +47,18 @@ object MaestroEnvironment {
     fun applyTo(env: MutableMap<String, String>) {
         env.keys.removeAll { isRemoved(it) }
         env.putAll(REQUIRED)
+        // Al final: si se repite una propiedad, la JVM toma la última.
+        env.append(JVM_OPTIONS)
+        if (!env[LAST_OPTIONS].isNullOrBlank()) env.append(LAST_OPTIONS)
+        // Con una comilla sin cerrar, el script de arranque pierde todas las opciones y abre Java igual. Solo entonces: con esta
+        // variable la JVM agrega una línea a la salida.
+        if (listOf("JAVA_OPTS", JVM_OPTIONS).any { name -> env[name].orEmpty().any { it in "'\"\\" } }) env.append(TOOL_OPTIONS)
     }
+
+    private fun MutableMap<String, String>.append(name: String) {
+        this[name] = listOfNotNull(this[name]?.takeIf { it.isNotBlank() }, NO_NETWORK).joinToString(" ")
+    }
+
 
     /** Variables de [current] que el runner quitará. Solo nombres, para avisar en `--dry-run`. */
     fun removedFrom(current: Map<String, String>): List<String> = current.keys.filter { isRemoved(it) }.sorted()

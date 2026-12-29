@@ -92,6 +92,17 @@ export MAESTRO_DISABLE_UPDATE_CHECK=true
 export MAESTRO_API_URL=http://127.0.0.1:9
 export MAESTRO_CLOUD_API_URL=http://127.0.0.1:9
 export MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true
+# Un proxy local donde no escucha nadie, como en testigo run: por HTTP, Maestro solo llega a esta máquina.
+no_network="-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=9 -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=9 -Dhttp.nonProxyHosts=localhost"
+# Con una comilla sin cerrar, el script de arranque de Maestro pierde todas las opciones; esta variable no pasa por él.
+case "${JAVA_OPTS:-}${MAESTRO_OPTS:-}" in
+  *[\'\"\\]*) export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} $no_network" ;;
+esac
+export MAESTRO_OPTS="${MAESTRO_OPTS:-} $no_network"
+# La JVM la aplica después de la línea de comandos: un proxy que venga aquí ganaría.
+if [ -n "${_JAVA_OPTIONS:-}" ]; then
+  export _JAVA_OPTIONS="$_JAVA_OPTIONS $no_network"
+fi
 
 # El mismo orden de búsqueda que testigo: PATH, $MAESTRO_DIR/bin y ~/.maestro/bin.
 bin=$(command -v maestro || true)
