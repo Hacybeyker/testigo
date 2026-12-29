@@ -264,4 +264,15 @@ class RunPlannerTest {
         assertEquals(home.resolve("x/app.apk"), plan(RunOptions(app = Path.of("~/x/app.apk"))).artifact.value.path)
         assertEquals(suite.resolve("~raro.apk"), plan(RunOptions(app = Path.of("~raro.apk"))).artifact.value.path)
     }
+
+    @Test
+    fun `una ruta de --flows que falta es un error, y la carpeta de testigo yaml, un aviso`() {
+        val error = assertThrows<TestigoException> {
+            plan(RunOptions(flows = listOf(Path.of("flows"), Path.of("no-existe.yaml"), Path.of("tampoco"))))
+        }
+        assertTrue(error.message!!.contains("no-existe.yaml") && error.message!!.contains("tampoco"), error.message)
+
+        val config = ProjectConfig(app = AppConfig(artifact = "build/app.aab"), flows = "casos/")
+        assertTrue(plan(project = project(config)).warnings.any { "No existe la ruta de flows" in it })
+    }
 }

@@ -53,6 +53,10 @@ class RunPlanner(
 
         val flowRoots = resolveFlowRoots(options.flows, config.flows, project)
         val discovery = FlowDiscovery.discover(flowRoots.value, headerReader)
+        if (flowRoots.source == Source.FLAG && discovery.missingRoots.isNotEmpty()) {
+            // Se pidió ejecutar algo que no está: seguir con el resto daría un verde que no lo corrió.
+            throw TestigoException("No existe la ruta de --flows: ${discovery.missingRoots.joinToString { it.displayFrom(cwd) }}")
+        }
         discovery.missingRoots.forEach { warnings.add("No existe la ruta de flows: ${it.displayFrom(cwd)}") }
         discovery.unreadable.forEach { (path, reason) ->
             warnings.add("No pude leer el header de ${path.displayFrom(cwd)}: $reason")

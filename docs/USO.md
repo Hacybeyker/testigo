@@ -57,9 +57,9 @@ Lo que tiene una sola opción no se pregunta. Si la terminal no permite listas d
 | `--config` | ruta | el `testigo.yaml` más cercano, desde la carpeta actual hacia arriba | Usa otro `testigo.yaml`, por ejemplo una variante de la suite. |
 | `--profile` | `smoke`, `dev`, `evidencia` | `defaults.profile` de `testigo.yaml`; si no, `dev` | Activa de una vez video, red y logs según el perfil (ver [Perfiles](#perfiles)). |
 | `--app` | ruta a `.apk` o `.aab` | `app.artifact` de `testigo.yaml` | App a probar. Se instala solo si cambió. Un AAB se convierte localmente con `bundletool`. |
-| `--flows` | archivo o carpeta, repetible | `flows` de `testigo.yaml`; si no, `flows/` | Flows a ejecutar. Una carpeta se recorre entera, salvo `subflows/`, `config.yaml` y lo oculto. |
-| `--tags` | lista separada por comas | todos los flows | Solo los flows con alguno de estos tags (los `tags` del header del flow). |
-| `--exclude-tags` | lista separada por comas | ninguno | Quita los flows con alguno de estos tags. |
+| `--flows` | archivo o carpeta, repetible | `flows` de `testigo.yaml`; si no, `flows/` | Flows a ejecutar. Una carpeta se recorre entera, salvo `subflows/`, `config.yaml` y lo oculto. Si una de las rutas no existe, no se ejecuta nada y termina con código 2. |
+| `--tags` | lista separada por comas, repetible | todos los flows | Solo los flows con alguno de estos tags (los `tags` del header del flow). |
+| `--exclude-tags` | lista separada por comas, repetible | ninguno | Quita los flows con alguno de estos tags. |
 | `--device` | serial de adb | el único dispositivo conectado | Dispositivo o emulador. Con más de uno conectado es obligatorio. |
 
 **Qué capturar**
@@ -264,7 +264,7 @@ Lista los flows de la suite: el archivo, el nombre (el `name` del header o, si n
 | --- | --- | --- | --- |
 | `--config` | ruta | el `testigo.yaml` más cercano | Lista la suite de otro `testigo.yaml`. |
 | `--flows` | archivo o carpeta, repetible | `flows` de `testigo.yaml`; si no, `flows/` | Qué listar. Una carpeta se recorre entera, salvo `subflows/`, `config.yaml` y lo oculto, igual que en `testigo run`. |
-| `--tags` | lista separada por comas | todos los flows | Solo los flows con alguno de estos tags. |
+| `--tags` | lista separada por comas, repetible | todos los flows | Solo los flows con alguno de estos tags. |
 | `--exclude-tags` | lista separada por comas | ninguno | Quita los flows con alguno de estos tags. |
 
 ```
