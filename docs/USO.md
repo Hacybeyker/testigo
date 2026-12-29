@@ -350,7 +350,7 @@ evidence:
 | `evidence.ticket_pattern` | `[A-Z]+-\d+` | Cómo encontrar el ticket en el nombre del branch. |
 | `evidence.keep_raw` | `false` | Como `--keep-raw` en cada corrida. |
 
-**Variables de los flows.** Los flows usan `${USER}`, `${PASSWORD}`, etc. Los valores salen de `.env.testigo` (formato `KEY=VALOR`, junto a `testigo.yaml`, en `.gitignore`) y de `--env`, que gana. Nunca van escritos en el YAML: el lint lo bloquea. Con `--redact`, sus valores aparecen como `****` en la evidencia.
+**Variables de los flows.** Los flows usan `${USER}`, `${PASSWORD}`, etc. Los valores salen de `.env.testigo` (formato `KEY=VALOR`, junto a `testigo.yaml`, en `.gitignore`) y de `--env`, que gana. Nunca van escritos en el YAML: el lint lo bloquea. En `.env.testigo`, un comentario va en su propia línea o después de un valor entre comillas (`PASSWORD="abc" # la de qa`): sin comillas, el `#` y lo que sigue son parte del valor, y el plan lo avisa. Con `--redact`, sus valores aparecen como `****` en la evidencia.
 
 ## Evidencia de una corrida
 
