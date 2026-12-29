@@ -257,13 +257,13 @@ class FlowExecutorTest {
     }
 
     /** Corre y, cuando arranca el Maestro número [flows], hace lo que hace la JVM al recibir un Ctrl+C. Devuelve lo que se informó. */
-    private fun interrupted(executor: FlowExecutor, script: Path, files: List<FlowFile>, flows: Int, seen: (RunResult) -> Unit = {}): List<RunResult> {
+    private fun interrupted(executor: FlowExecutor, script: Path, files: List<FlowFile>, flows: Int, repeat: Int = 1, seen: (RunResult) -> Unit = {}): List<RunResult> {
         val reported = CopyOnWriteArrayList<RunResult>()
         val calls = script.resolveSibling("calls.txt")
         val run = thread {
             Cleanup.watch()
             runCatching {
-                executor.run(files, "emulator-5554", mapOf("PASSWORD" to "s3cret-99"), tmp.resolve("evidence"), "com.empresa.app", report = { seen(it); reported += it })
+                executor.run(files, "emulator-5554", mapOf("PASSWORD" to "s3cret-99"), tmp.resolve("evidence"), "com.empresa.app", repeat = repeat, report = { seen(it); reported += it })
             }
         }
         try {
@@ -302,6 +302,19 @@ class FlowExecutorTest {
         assertEquals(2, result.unscanned, "los dos videos")
         assertTrue(progress.any { "guardo lo que hay de cuelga" in it }, progress.toString())
         assertEquals(0, Cleanup.pending())
+    }
+
+    @Test
+    fun `con --repeat, al cortarse dice la ronda y cuenta las que faltaron`() {
+        Cleanup.runAll()
+        val script = fakeMaestro()
+        val progress = CopyOnWriteArrayList<String>()
+
+        val result = interrupted(FlowExecutor(MaestroCli(script), progress = { progress += it }), script, listOf(flow("ok.yaml", null), flow("cuelga.yaml", null)), flows = 2, repeat = 3).single()
+
+        assertTrue(progress.any { "guardo lo que hay de cuelga/1 (" in it }, progress.toString())
+        assertEquals("cuelga", result.interrupted!!.name)
+        assertEquals(4, result.notRun, "6 en total: una corrió y otra quedó a medias")
     }
 
     @Test

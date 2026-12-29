@@ -280,7 +280,7 @@ class FlowExecutor(
             interrupted = ledger.interrupted?.let { it.copy(title = titles[names.indexOf(it.name)]) },
         )
         Cleanup.beforeClosing {
-            report(result(saveInterrupted(ledger), cancelled = true))
+            report(result(saveInterrupted(ledger, runDir), cancelled = true))
             if (Cleanup.pending() > 0) progress("! Dejo el dispositivo como estaba (si adb no contesta, puede tardar)")
         }
         heldSession = stale?.close()?.let { closed ->
@@ -387,18 +387,22 @@ class FlowExecutor(
      * testigo se está cerrando con un flow en marcha: cierra Maestro y le da un momento al hilo de la corrida para que guarde
      * lo que haya. Devuelve cómo contarlo. Lo que no se llegó a sanitizar y revisar no se queda.
      */
-    private fun saveInterrupted(ledger: Ledger): String {
+    private fun saveInterrupted(ledger: Ledger, runDir: Path): String {
         val cut = "se cortó antes de terminar, con Ctrl+C o porque algo cerró testigo."
         val dir = ledger.running
         if (dir == null) {
             progress("! La corrida se cortó")
             return cut
         }
-        progress("! La corrida se cortó: guardo lo que hay de ${dir.fileName} (puede tardar unos segundos)")
+        // Con --repeat, la carpeta es la de la ronda: `entrar/2`.
+        val name = runDir.relativize(dir)
+        progress("! La corrida se cortó: guardo lo que hay de $name (puede tardar unos segundos)")
         ledger.maestro?.let { MaestroCli.close(it, MaestroCli.CLOSE_GRACE) }
         if (Cleanup.awaitRun(saveLimit) && (ledger.interrupted != null || ledger.running == null)) return cut
+        // El hilo de la corrida sigue vivo: que no traiga nada más del dispositivo.
+        Cleanup.saving = false
         if (rules != null) deleteTree(dir)
-        return "$cut No se alcanzó a guardar la evidencia de ${dir.fileName}, que estaba corriendo."
+        return "$cut No se alcanzó a guardar la evidencia de $name, que estaba corriendo."
     }
 
     private fun runFlow(
@@ -505,7 +509,11 @@ class FlowExecutor(
             null
         }
         val screenshotFile = captured?.let { saving { Files.move(it, dir.resolve(SCREENSHOT), StandardCopyOption.REPLACE_EXISTING) } }
-        val lastStep = if (outcome.timedOut || cut || outcome.exitCode >= SIGNALED) LastStep.describe(rawOutput, terminalEnv + env, redactor::text) else null
+        val lastStep = if (outcome.timedOut || cut || outcome.exitCode >= SIGNALED) {
+            LastStep.describe(rawOutput, terminalEnv + env, redactor::text)
+        } else {
+            null
+        }
         // Antes de recoger, que con --keep-raw mueve los crudos: el motivo de un fallo tiene que salir aunque no se pueda guardar nada.
         val consoleText = saving { console.takeIf { it.exists() }?.let { redactor.text(EvidenceFiles.read(it)) } }.orEmpty()
         var bodySkipped = false
