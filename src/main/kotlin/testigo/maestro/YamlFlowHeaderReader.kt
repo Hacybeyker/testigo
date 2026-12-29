@@ -5,6 +5,7 @@ import com.charleskorn.kaml.Yaml
 import com.charleskorn.kaml.YamlConfiguration
 import com.charleskorn.kaml.YamlException
 import kotlinx.serialization.Serializable
+import testigo.config.EnvFile
 import java.nio.file.Path
 import kotlin.io.path.readText
 
@@ -22,7 +23,7 @@ class YamlFlowHeaderReader : FlowHeaderReader {
     private data class Fields(val appId: String? = null, val name: String? = null, val tags: List<String>? = null)
 
     override fun read(path: Path): FlowHeader {
-        val header = FlowHeaderText.extract(path.readText())
+        val header = FlowHeaderText.extract(path.readText().removePrefix(EnvFile.BOM))
         if (header.isBlank()) return FlowHeader()
         return try {
             yaml.decodeFromString(Fields.serializer(), header).let { FlowHeader(it.appId, it.name, it.tags.orEmpty()) }

@@ -1,5 +1,6 @@
 package testigo.policy
 
+import testigo.config.EnvFile
 import java.io.IOException
 import java.nio.file.Path
 import kotlin.io.path.isRegularFile
@@ -106,7 +107,7 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
 
         /** [parentAppId]: el appId del flow que llama a este archivo con runFlow, para sugerirlo si a este le falta. */
         fun yamlFile(file: Path, parentAppId: String?) {
-            val text = read(file, "yaml") ?: return
+            val text = read(file, "yaml")?.removePrefix(EnvFile.BOM) ?: return
             text.indexOfAny(INVISIBLE_BREAKS).takeIf { it >= 0 }?.let { index ->
                 addViolation(
                     file, text.take(index).lines().size, PolicyRule.UNVERIFIABLE,
@@ -219,7 +220,8 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
                                 add(
                                     value,
                                     PolicyRule.CREDENTIAL,
-                                    "inputText escribe un texto fijo en el campo `$secretField`; usa una variable de .env.testigo",
+                                    "inputText escribe un texto fijo en el campo `$secretField`; usa una variable de .env.testigo " +
+                                        "(si no pide una credencial, selecciónalo de otra forma)",
                                 )
                             }
                             secretField = null
@@ -301,6 +303,17 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
         private val SECRET_FIELD =
             Regex("password|passwd|passcode|contrase|clave|secret|token|(^|[^a-z])(pass|pwd|pin|otp|cvv|cvc)([^a-z]|$)")
 
+        /** Palabras y frases comunes que contienen una de las de arriba. Enteras: `secretaryPassword` no es una. */
+        private val INNOCENT = Regex(
+            "secretar(?:[ií]as?|ios?|iados?|y|ies|iats?|ial(?:es)?)(?![a-záéíóú])|(?<![a-z])(?:auto|en|c[oó]n)claves?(?![a-z])|palabras?[ _\u0000-]?claves?(?![a-z])|" +
+                "clavel(?:es)?(?![a-z])|boarding[ _\u0000-]?pass(?![a-z])",
+        )
+        private val CAMEL = Regex("([a-z0-9])([A-Z])")
+
+        /** Un selector en minúsculas y sin las palabras de [INNOCENT]. `conClave` son dos palabras, y `pinCode` sigue siendo una. */
+        private fun plainWords(text: String): String =
+            text.replace(CAMEL, "$1\u0000$2").lowercase().replace(INNOCENT, " ").replace("\u0000", "")
+
         /** Para YAML 1.1, que usa Maestro, cortan la línea; para el lector de la revisión, no. */
         private val INVISIBLE_BREAKS = charArrayOf('\u0085', '\u2028', '\u2029')
         private val FALLBACK_SYMBOLS = setOf("|", "||", "?", "??", ":")
@@ -317,8 +330,9 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
             name.length > "WithAI".length && name.endsWith("WithAI", ignoreCase = true) && name.all { it.isLetter() }
 
         fun isSecretName(name: String): Boolean {
-            val words = name.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2")
+            val words = name.replace(CAMEL, "$1_$2")
                 .lowercase()
+                .replace(INNOCENT, " ")
                 .split(Regex("[^a-z0-9ñ]+"))
                 .filter { it.isNotEmpty() }
             val joined = words.joinToString("")
@@ -343,7 +357,7 @@ class FlowLinter internal constructor(private val parser: YamlTreeParser) {
                 is TreeMap -> selector.entries.filter { it.first.text in SELECTOR_KEYS }.mapNotNull { (it.second as? TreeScalar)?.text }
                 else -> emptyList()
             }
-            return texts.firstOrNull { SECRET_FIELD.containsMatchIn(it.lowercase()) }
+            return texts.firstOrNull { SECRET_FIELD.containsMatchIn(plainWords(it)) }
         }
 
         /** `inputText: "x"` o `inputText: { text: "x" }`. */

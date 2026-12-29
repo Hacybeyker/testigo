@@ -217,11 +217,33 @@ class FlowLinterTest {
     }
 
     @Test
+    fun `una palabra que solo contiene la de una credencial no bloquea`() {
+        fun lint(selector: String, key: String = "USER") =
+            lint(file("flows/caso.yaml", "appId: com.empresa.app\nenv:\n  $key: Lima\n---\n- tapOn: \"$selector\"\n- inputText: \"qa\"")).violations.size
+
+        for (text in listOf("Secretaría", "Autoclave", "Buscar por palabra clave", "Palabras_clave", "Secretarial services", "boarding_pass_search")) assertEquals(0, lint(text), text)
+        for (key in listOf("SECRETARIA", "secretariaId", "PALABRA_CLAVE", "BOARDING_PASS")) assertEquals(0, lint("Nombre", key), key)
+        for (field in listOf("secretaryPassword", "secretariaClave", "secretariatToken", "conClave", "enClave")) assertEquals(1, lint(field), field)
+        for (field in listOf("secretariaNombre", "palabraClave", "cónclave", "enclave", "pinCode")) assertEquals(0, lint(field), field)
+        assertEquals(1, lint("Nombre", "SECRETARIAPASSWORD"))
+        for (text in listOf("Clave", "nuevaClave", "imagenClave", "Ingresa tu clave", "clientSecret", "input_pass")) assertEquals(1, lint(text), text)
+        for (key in listOf("SECRETARIA_PASSWORD", "CLIENT_SECRET", "CLAVE", "USER_PASS")) assertEquals(1, lint("Nombre", key), key)
+    }
+
+    @Test
     fun `un salto de linea que solo ve Maestro no esconde un comando`() {
         for (char in listOf('\u2028', '\u2029', '\u0085')) {
             val violation = lint(file("flows/caso.yaml", "appId: com.empresa.app\n---\n- back # x$char- runScript: ../malo.js")).violations.single()
             assertEquals(PolicyRule.UNVERIFIABLE to 3, violation.rule to violation.line)
         }
+    }
+
+    @Test
+    fun `un flow guardado con BOM es un flow normal`() {
+        val result = lint(file("flows/caso.yaml", "\uFEFFappId: com.empresa.app\n---\n- back"))
+
+        assertEquals(emptyList<FlowProblem>(), result.problems)
+        assertTrue(result.passed)
     }
 
     @Test
