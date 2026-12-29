@@ -73,8 +73,11 @@ object ShellEnv {
             ?: home.resolve(".bash_profile")
     }
 
-    /** El archivo de entorno para [kind], con [entries] en orden: las carpetas, de la última a la primera en el PATH. */
-    fun render(kind: ShellKind, entries: List<EnvEntry>, shellHome: Path, loadedFrom: Path?): String = buildString {
+    /**
+     * El archivo de entorno para [kind], con [entries] en orden: las carpetas, de la última a la primera en el PATH.
+     * [completions]: la carpeta con el autocompletado de testigo, que genera el build.
+     */
+    fun render(kind: ShellKind, entries: List<EnvEntry>, shellHome: Path, loadedFrom: Path?, completions: Path? = null): String = buildString {
         appendLine("# Entorno de testigo. Lo genera `testigo setup`: no lo edites a mano, vuelve a ejecutar testigo setup para cambiarlo.")
         appendLine("# Solo variables de tu usuario, sin root." + (loadedFrom?.let { " Lo carga ${it.tilde(shellHome)}." }.orEmpty()))
         val variables = entries.filterIsInstance<EnvEntry.Variable>()
@@ -98,6 +101,16 @@ object ShellEnv {
                 dirs.forEach { appendLine("testigo_path_add ${shQuote(it.dir.toString(), shellHome)}    # ${it.tag}") }
                 appendLine("unset -f testigo_path_add")
                 appendLine("export PATH")
+            }
+            if (completions != null) {
+                val bash = shQuote(completions.resolve("testigo.bash").toString(), shellHome)
+                val zsh = shQuote(completions.resolve("testigo.zsh").toString(), shellHome)
+                appendLine("# Autocompletado de testigo con Tab. En zsh, solo si tu perfil ya llamó a compinit.")
+                appendLine("case \$- in *i*)")
+                appendLine("    if [ -n \"\${BASH_VERSION:-}\" ] && [ -f $bash ]; then . $bash")
+                appendLine("    elif [ -n \"\${ZSH_VERSION:-}\" ] && command -v compdef >/dev/null && [ -f $zsh ]; then . $zsh")
+                appendLine("    fi ;;")
+                appendLine("esac")
             }
         }
     }

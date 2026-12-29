@@ -104,6 +104,9 @@ data class MachineState(
 
     fun show(path: Path): String = path.tilde(home)
 
+    /** El autocompletado que trae esta instalación, por la misma ruta que el PATH: así sigue a cada actualización. */
+    val completions: Path? get() = pathBin?.resolveSibling("completions")?.takeIf { it.isDirectory() }
+
     /** El bloque que carga el entorno, como se compara con [profileText]. */
     val profileBlock: String get() = ShellEnv.raw(ShellEnv.block(shell.envFile, shellHome))
 }
@@ -395,7 +398,7 @@ object SetupPlan {
     }
 
     fun rendered(s: MachineState, entries: List<EnvEntry>): String =
-        ShellEnv.render(s.shell.kind, entries, s.shellHome, s.shell.profile)
+        ShellEnv.render(s.shell.kind, entries, s.shellHome, s.shell.profile, s.completions)
 
     /** El entorno generado ya es el que corresponde y el perfil lo carga. */
     fun terminalUpToDate(s: MachineState, entries: List<EnvEntry>): Boolean =

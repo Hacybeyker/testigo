@@ -58,6 +58,12 @@ ok "SHA256SUMS coincide ($version)"
 run ".tar.gz" env TESTIGO_ARCHIVE="$tarball" sh "$installer"
 installed ".tar.gz con sh ($(command -v sh))"
 
+# shellcheck disable=SC2016 # lo expande el bash de adentro.
+completed=$(bash -c '. "$1"; COMP_WORDS=(testigo setup --pr); COMP_CWORD=2; _testigo; echo "${COMPREPLY[*]}"' _ "$TESTIGO_HOME/cli/current/completions/testigo.bash")
+[ "$completed" = --print-env ] || fail "el autocompletado de «testigo setup --pr» dice «${completed}»"
+if grep -qx compinit "$TESTIGO_HOME/cli/current/completions/testigo.zsh"; then fail "el autocompletado de zsh llama a compinit: haría más lenta cada terminal"; fi
+ok "trae el autocompletado de bash y zsh"
+
 run ".zip" env TESTIGO_ARCHIVE="$zip" bash "$installer"
 installed ".zip con bash $(bash -c 'echo "$BASH_VERSION"')"
 

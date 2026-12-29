@@ -287,6 +287,17 @@ class SetupPlanTest {
     }
 
     @Test
+    fun `el autocompletado sale de cli current, y es el de la version activa`() {
+        installEverything()
+        val active = installScript("0.6.0")
+        fun rendered(): String = inspect(clean(), appHome = active).let { SetupPlan.rendered(it, SetupPlan.envEntries(it)) }
+        assertFalse("completions" in rendered(), "una versión que no lo trae no lo nombra")
+
+        active.resolve("completions").createDirectories()
+        assertTrue("\"\$HOME/.testigo/cli/current/completions/testigo.zsh\"" in rendered(), rendered())
+    }
+
+    @Test
     fun `una version de install sh que no es la activa, o una instalacion a mano, ponen su propia carpeta`() {
         val old = installScript("0.2.0")
         installScript("0.3.0")

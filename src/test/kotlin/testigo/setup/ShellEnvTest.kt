@@ -71,6 +71,32 @@ class ShellEnvTest {
     }
 
     @Test
+    fun `el entorno carga el autocompletado solo en una terminal interactiva, y no falla en un sh`() {
+        val completions = home.resolve(".testigo/cli/current/completions").also { it.toFile().mkdirs() }
+        completions.resolve("testigo.bash").writeText("echo cargado bash\n")
+        completions.resolve("testigo.zsh").writeText("echo cargado zsh\n")
+        val envSh = home.resolve("env.sh")
+        envSh.writeText(ShellEnv.render(ShellKind.ZSH, emptyList(), home, null, completions))
+
+        fun load(vararg command: String): String {
+            val process = ProcessBuilder(*command).redirectErrorStream(true).also { it.environment()["HOME"] = home.toString() }.start()
+            process.outputStream.close()
+            return process.inputStream.bufferedReader().readText().trim()
+        }
+        assertTrue("cargado bash" in load("bash", "--norc", "-i", "-c", "set -u; . '$envSh'"))
+        assertEquals("", load("bash", "-c", "set -u; . '$envSh'"), "un script no lo necesita")
+        assertEquals("", load("sh", "-c", ". '$envSh'"))
+        if (Path.of("/bin/zsh").toFile().canExecute()) {
+            // Sin compinit, zsh no tiene autocompletado: cargarlo desde aquí haría más lenta cada terminal.
+            assertTrue("cargado" !in load("/bin/zsh", "-f", "-i", "-c", ". '$envSh'"))
+            assertTrue("cargado zsh" in load("/bin/zsh", "-f", "-i", "-c", "compdef () { :; }; . '$envSh'"))
+        }
+
+        assertFalse("completions" in ShellEnv.render(ShellKind.FISH, emptyList(), home, null, completions))
+        assertFalse("completions" in ShellEnv.render(ShellKind.SH, emptyList(), home, null), "sin la carpeta, no la nombra")
+    }
+
+    @Test
     fun `el bloque del perfil se agrega una vez y se actualiza en su lugar`() {
         val block = ShellEnv.block(home.resolve(".testigo/env.sh"), home)
         assertEquals(

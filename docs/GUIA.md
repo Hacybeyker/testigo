@@ -152,7 +152,7 @@ Qué hago en esta máquina
 1. **Elige** con **Espacio** qué hacer (todo viene marcado) y confirma con **Enter**.
 2. **Revisa** el detalle: qué se descarga, de dónde, y qué líneas se escriben en cada archivo.
 3. **Confirma** con *Sí, hacerlo*. Con *No* o con Ctrl+C no cambia nada.
-4. **Abre una terminal nueva** al terminar. Desde ahí, `testigo`, `maestro` y `adb` funcionan desde cualquier carpeta.
+4. **Abre una terminal nueva** al terminar. Desde ahí, `testigo`, `maestro` y `adb` funcionan desde cualquier carpeta, y Tab completa los comandos y opciones de `testigo` ([en zsh, con `compinit`](USO.md#testigo-setup)).
 
 Qué revisa y qué hace con cada cosa:
 
